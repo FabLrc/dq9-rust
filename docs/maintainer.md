@@ -125,7 +125,7 @@ template supplies the fields.
 | `re: classify the next ARM9 NitroSDK routines` | re | yes | Method in [`re/nitro-sdk.md`](re/nitro-sdk.md); no attribution by prefix. |
 | `core: model the next shop beyond Angel Falls` | core | yes | Roadmap J5; needs a parity reference or a real save. |
 | `app: companions on the battle scene` | app | yes | Open item in status; formation and models. |
-| `re: script native 571 bit 0x10` | re | yes | Precise unknown in the roadmap; needs a cutscene that exercises it. |
+| `re: establish script native 554` | re | yes | It writes the message window's `+0x99c`; find the reader and the effect. |
 
 Check for an existing issue first; the template supplies the fields.
 
