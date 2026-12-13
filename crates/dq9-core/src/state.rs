@@ -625,6 +625,7 @@ impl GameState {
             .collect();
         ranges.push(slot.set_bag(&bag).ok_or(StateError::BadParty)?);
         ranges.push(slot.set_gold_on_hand(self.party.gold));
+        ranges.push(slot.set_gold_in_bank(self.party.gold_in_bank));
         ranges.sort_by_key(|range| (range.start, range.end));
         ranges.dedup();
         Ok(ranges)
@@ -1264,6 +1265,37 @@ mod tests {
         assert_eq!(resumed.map, base.map);
         assert_eq!(resumed.placement, Placement::MapStart);
         assert!(!resumed.events().as_bytes().is_empty());
+    }
+
+    /// The bank's word (`Main+0x2c34`, slot `11452`) goes back with the purse (`11448`) and
+    /// comes back as the party's `gold_in_bank`: a transfer through
+    /// [`crate::facility::bank`] is what the file then holds.
+    #[test]
+    fn a_bank_transfer_round_trips_through_the_slot() {
+        use crate::facility::bank;
+        let bytes = played_save();
+        let mut state = GameState::from_save(&Save::parse(&bytes).unwrap()).unwrap();
+        state.party.gold = 12_345;
+        state.party.gold_in_bank = 40_000;
+        bank::deposit(&mut state.party, 7_000).unwrap();
+        bank::withdraw(&mut state.party, 1_000).unwrap();
+        assert_eq!(
+            (state.party.gold, state.party.gold_in_bank),
+            (6_345, 46_000)
+        );
+        let mut save = Save::parse(&bytes).unwrap();
+        {
+            let mut slot = save.slot_mut(0).unwrap();
+            state.write_into(&mut slot).unwrap();
+            slot.seal();
+        }
+        let slot = save.slot(0).unwrap();
+        assert_eq!(slot.gold_on_hand(), 6_345);
+        assert_eq!(slot.gold_in_bank(), 46_000);
+        let live = GameState::from_slot(&slot).unwrap();
+        assert_eq!(live.party.gold, 6_345);
+        assert_eq!(live.party.gold_in_bank, 46_000);
+        assert_eq!(live.party, state.party);
     }
 
     #[test]

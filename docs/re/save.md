@@ -286,7 +286,7 @@ state 1 writes that buffer from `+0x10` at slot 0's `0x10` for a normal save (th
 (0 for a normal save), the exists byte 1, the `save013` constant and the day timer — and the
 modelled blocks from `GameState`; the `Main` block's own map word (`11476`) is always
 written, from the live map. Everything serialization does not rewrite keeps the bytes the
-buffer took from **slot 1**: `Main`'s remainder (bank, medals, visited places…), `QuestLog`,
+buffer took from **slot 1**: `Main`'s remainder (medals, visited places… — the bank word `11452` is written from the live party), `QuestLog`,
 `QuestTimers`, `Hints`, `Monsters`, `Alchemy`, `Accolades`, `Zone`, `DqvcMessages`,
 `TreasureMaps`, `Profile`, `Dqvc`, `Misc` and the `Warp` block (a normal save writes no pose
 there; a normal reader never reads it). Those are the quick save log's blocks, i.e. the live
@@ -646,6 +646,7 @@ save test runs when `DQ9_SAVE` names one).
 | held items (`set_held_items`) | `7578 + 18 i` | `member.held_items` |
 | bag (`set_bag`: capacity, ids, quantities) | `7652`, `0x1d4` bytes | `party.bag` |
 | gold (`set_gold_on_hand`) | 11448 | `party.gold` |
+| gold in the bank (`set_gold_in_bank`) | 11452 | `party.gold_in_bank` (the bank screen's transfers, `docs/re/facility.md` § "The bank"; `Save_UnpackMain` reads it into party `+0xf68`, the purse into `+0xf6c`) |
 
 The **current** HP and MP are saved: `func_020830cc` writes the member's `+0x1c`/`+0x1e`
 into `+0x14c` fields 7 and 8 and the maxima (`+0x6c`/`+0x6e`) into fields 9 and 10, and
@@ -773,7 +774,7 @@ adventure log keeps its own bytes instead, and a fresh container has no target; 
 `--save-out` on a suspend-only container writes a `Valid` slot 0 with its checksums, a `None`
 `Warp`, slot 1 as its mirror, the same bytes on a second write, and a reload
 (`GameState::from_save`) equal to the state written — map, story, party, gold, clock, flags and
-`Placement::MapStart`, with the opaque bank and medal words taken from slot 1; a
+`Placement::MapStart`, with the medal words taken from slot 1 (the bank word is the live party's since `j5-bank`); a
 normal+suspend container still updates the normal log without mixing the suspend image in.
 Evidence: `build/evidence/v3-suspend-saveout/`.
 

@@ -679,6 +679,8 @@ pub struct Party {
     pub members: Vec<Character>,
     /// Gold on hand (`Main+0x2c30`, `GameState+0x3970`).
     pub gold: u32,
+    /// Gold in the bank (`Main+0x2c34`, `GameState+0x396c`; `docs/re/facility.md`, § "The bank").
+    pub gold_in_bank: u32,
     pub bag: Bag,
     /// The other members on the field, behind the leader ([`PartyField`]).
     pub field: PartyField,
@@ -690,6 +692,7 @@ impl Party {
         Self {
             members: vec![Character::hero()],
             gold: 0,
+            gold_in_bank: 0,
             bag: Bag::empty(BAG_CAPACITY),
             field: PartyField::default(),
         }
@@ -713,6 +716,7 @@ impl Party {
         Ok(Self {
             members,
             gold: slot.gold_on_hand(),
+            gold_in_bank: slot.gold_in_bank(),
             bag: Bag::from_main(slot.block(Block::Main))?,
             field: PartyField::default(),
         })

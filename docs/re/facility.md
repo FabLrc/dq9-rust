@@ -1,10 +1,10 @@
-# Facilities: inn, church, shop and treasure
+# Facilities: inn, church, shop, bank and treasure
 
-Implementation: `crates/dq9-formats/src/facility/` (`shop.rs`, `inn_church.rs`, `treasure.rs`)
-and `crates/dq9-core/src/facility/` (`inn.rs`, `church.rs`, `shop.rs`, `treasure.rs`); real-ROM
+Implementation: `crates/dq9-formats/src/facility/` (`shop.rs`, `inn_church.rs`, `bank.rs`, `treasure.rs`)
+and `crates/dq9-core/src/facility/` (`inn.rs`, `church.rs`, `shop.rs`, `bank.rs`, `treasure.rs`); real-ROM
 tests `crates/dq9-formats/tests/facility_rom.rs` and `crates/dq9-core/tests/facility_rom.rs`.
 The data are read from `data/bin/menu/shopdata1.bin`, `data/prm/itemdt_*.gp2`,
-`data/scenario/str_in<k>.gp2`, `data/scenario/str_ch<k>.gp2` and
+`data/scenario/str_in<k>.gp2`, `data/scenario/str_ch<k>.gp2`, `data/bin/menu/str_bank.gp2` and
 `data/scenario/treasure.nsarc`; the rules cite the game's code.
 
 Everything below was checked on the European release (`YDQP`). The wiki pages read are
@@ -17,7 +17,8 @@ through the [dqix-decomp](https://github.com/DQIX/dqix-decomp).
 
 `func_0206f550` strips a service tag off a talk line and `func_0206f6cc` switches on the code
 it leaves (wiki *Text events*): `<INN=n>` and `<CHURCH=n>` open the files `str_in<n − 1>` and
-`str_ch<n − 1>`, `<SHOP=n>` the shop numbered *n*. The tag number is the shop's own number
+`str_ch<n − 1>`, `<SHOP=n>` the shop numbered *n*, and `<BANK>` — no number — the bank
+(§ "The bank" below). The tag number is the shop's own number
 (value 0 of its record), with no indirection.
 
 Chapter 2's talk files are `M01B0`, `S01B0` and `D01B0` (letter B is chapter 2: `TalkTask_Update`,
@@ -348,6 +349,121 @@ a container naming `--save`, and the container itself replaced when no `--save-o
 still reloading. Evidence: `build/evidence/v3-save-menu/` — the flow log `confession.log`
 (`dc81ea6db300`), the write's byte ranges `confession-diff.txt` (`ddfd2b93169a`), the numbers
 and words `message-ids.txt` (`11c227fbdac6`) and the whole file `str_ch0.txt` (`9e8411c6ede4`).
+
+## The bank — `data/bin/menu/str_bank.gp2`
+
+Implementation: `crates/dq9-formats/src/facility/bank.rs` (the file's lines), `crates/dq9-core/src/facility/bank.rs`
+(the rules and the amount window's digits), `crates/dq9-app/src/app/services/bank.rs` (the screen) and its
+tests `services/bank/tests.rs`. The save word is `Party::gold_in_bank` (`docs/re/save.md`, the writer table).
+
+**The entry.** `func_0206f550` (EU `0x0206f560`; the corpus names carry the USA address) copies a talk line
+and strips the tags of a 12-entry table; the table pointer is the literal at `0x0206f6d8`, which holds
+`0x020f0afc`. Read on the European ARM9, the prefixes at the table's slots 1 to 12 are `<INN=` (1),
+`<CHURCH=` (2), **`<BANK>` (3)**, `<SHOP=` (4), `<LUIDA>`, `<RIKKA>`, `<RENKIN>`, `<LAVIELL>`, `<DAMA>`,
+`<DAMA_SATORI>`, `<ARKSANDY>`, `<RIKKAFIRST>`. The strip records the code of each tag it meets (at most
+four) and reads a number after the prefix only for the codes 1, 2 and 4: **`<BANK>` carries no number**.
+`func_0206f6cc` (EU `0x0206f6dc`) then switches on the code; **code 3 calls `ov_003::0217e300`**, which
+fills a task record of **kind `0x11`** (`ov_003::0217e334`) in the game resources (`+0x3730`) and links it
+into the task list (`+0x36fc`). The task's update, `ov_003::0217e3b8`, loads the screen object of
+`ov_003::021680d4`/`021681c8` and runs `ov_003::02168438` every frame until it reports mode 6. The other
+codes call other overlay functions (`<INN>` `ov_017::021bac24`, `<CHURCH>` `ov_017::021ba8e0`, `<SHOP>`
+`ov_017::021b2c24`). The switch is `build/evidence/j5-bank/talk-tags-dispatch_0206f6cc.c`, the strip
+`talk-tags-strip_0206f550.c` and the record's reset `talk-tags-init_0206f510.c`; the dispatch's `BL`
+instructions decoded from the ARM9 image are in `talk-tags-dispatch-bl-targets.txt` (`0x0206f760: BL
+0x0217e300` is case 3).
+
+**The caller.** `TalkTask_Update` (`ov_017::021b8e8c`), state 1, after `Talk_SelectLine`: it resets the
+record (`func_0206f510`), strips the line (`func_0206f550`) and, when the strip recorded a tag,
+dispatches the **first recorded one** (`func_0206f6cc(record, 0)`). If the strip found no tag, or the
+dispatch returned non-zero (code 0 or an unknown code), the task goes to state 3 and opens the message
+window (states 3, 4, 2…); **if a service was started it goes to state 8**, which plays the same fade
+(`func_02094b34`, `0x6f`), waits for it and ends the talk task. So in the original the message window states
+are never entered for a line that records a service tag; the service's own task runs instead
+(`build/evidence/j5-bank/talktask-state1-state8.c`). What the facility itself draws of the stripped text is
+**not read**: the port keeps its window-first order for the inn, the church and the shop, whose lines have
+words (unchanged), and drops the window only for the bank's bare line, which has none (below).
+
+**The file.** The screen loads `data/bin/menu/str_bank.gp2` and its member `str_bank_<LG>.nat` (the literals
+at `0x02168b34` and `0x02168b38` of overlay 3, in `ov_003::02168654` state 0; the same function loads
+`bg_tm.pac` and `cell_inst.pac`, `0x02168b44` and `0x02168b48`). Its 25 messages (English; numbers in the
+file's own order): **0, 1, 2** the labels Deposit, Withdrawal, Leave; **10, 11** the amount window's Confirm
+and Cancel; 100 a newline; 101, 102 the amount printed with `<G>`; **1000** the greeting (three pages, the
+units of one thousand and "no handling fees"); **1001** nothing banked, **1002** the balance (`<val_1>`), both
+ending `<ADD>`; **1010** the deposit question; **1011** paid (`<val_1>` the amount); **1012** not that much on
+hand; **1013** under one unit on hand; **1014** the vault's room (`<val_1>`); **1015** the vault is full;
+**1020** the withdrawal question (`<val_1>` the balance); **1021** paid; **1022** more than the balance;
+**1023** nothing banked; **1024** more than the purse can manage; **1030** a changed mind; **1090** the
+farewell with nothing banked and **1091** with the balance (`<val_1>`). A line's tag `<LEADER>` is the leader's
+name. The speaker is written as `//Ginny//`.
+
+**The state machine** (`ov_003::02168438`, object `+0x4ec`): 0 loads the files (`02168654`, five sub-states);
+1 builds the greeting (`02168b50`: message 1000, then 1001 if the account word `+0xf68` is 0 else 1002 with
+the number, `<ADD>` so the menu follows); 2 the three labels (`02168cc8`: choice 0 → mode 3, 1 → mode 4,
+2 or B → mode 5); **3 a deposit** and **4 a withdrawal**, both `02168d3c` with the question's number (**1010**
+and **1020**; `0x02168558` and `0x3fc`); 5 the farewell alone (`02169430`); 6 the end (the function returns
+true and the task ends). Every end appends the farewell (`02168d3c` and `02169430` call `0216abd8`: **1090**
+when `+0xf68` is 0, else **1091** with the balance).
+
+**The two words.** `Save_UnpackMain` (`0x020a95b4`, `build/evidence/j5-bank/save-unpack.txt`) writes party
+`+0xf6c` from `Main+0x2c30` (slot offset 11448) and **`+0xf68` from `Main+0x2c34` (slot 11452)**. The bank
+screen's tests read `+0xf68` as the account (message 1002 prints it as the balance, `02168d3c` adds the
+amount to it in the deposit branch, takes it off in the withdrawal one) and `+0xf6c` as the purse (`ov_003::02169938` adds a signed amount to it and refuses a negative result). So the account is `gold_in_bank` (11452) and the purse `gold` (11448), as the
+documents already said; the order of the two in `save.md`'s copy table (bank first) is the destinations'
+order, `+0xf68` before `+0xf6c`.
+
+**The rules** (`ov_003::02168d3c`, constants read from its literal pool at `0x02169418..0x0216942c`):
+
+| literal | value | meaning |
+|---|---:|---|
+| `uRam0216941c` | 999,999,000 | the account's ceiling (see below) |
+| `uRam02169420` | 9,999,000 | a purse at or above it takes no withdrawal |
+| `iRam02169424` | 9,999 | the most units the amount window holds |
+| `uRam0216942c`, `uRam02169978` | 9,999,999 | the purse's ceiling, `GOLD_MAX` |
+| `0x3e8` | 1,000 | the unit (also the divisor of the window's digits) |
+
+*Everything moves in units of 1,000*: the window has four editable digits followed by a printed `000`
+(`02169d10`) and the greeting says it (1000).
+
+- *Deposit door* (state 0, `param_3 == 1010`): account ≥ 999,999,000 → **1015**; else purse < 1000 →
+  **1013**; else the window opens with its largest amount = purse ÷ 1000.
+- *Withdrawal door* (`param_3 == 1020`): account 0 → **1023**; else purse ≥ 9,999,000 → **1024**; else
+  the window opens with its largest = min(account ÷ 1000, 9,999 − purse ÷ 1000), and shows 1020 with the
+  account.
+- *Deposit confirm* (state 2): account + amount > 999,999,000 → **1014** with `<val_1>` = 999,999,000 −
+  account; else `02169938(−amount)` fails when the purse is smaller → **1012** and the window asks again
+  (digits and amount reset); else account += amount, purse −= amount → **1011**.
+- *Withdrawal confirm*: amount > account → **1022**, asks again; else purse + amount > 9,999,999 → **1024**;
+  else account −= amount, purse += amount → **1021**.
+- An amount of 0 or B on the window → **1030**. *A paid transfer, a refusal that does not ask again and 1030 all
+  end in the farewell and leave the bank*: one transfer is made a visit.
+
+**The ceiling on the account is 999,999,000** by the confirm's test (`bank + amount > 0x3b9ac618`). A sum
+above it is refused, so the vault can hold at most 999,999,000 after a deposit, and the door at
+999,999,000 already refuses. **[hypothesis]** whether the cartridge's own account word can ever exceed
+that (a save edited above it keeps its value; the port reads it as it is and refuses deposits).
+
+**The amount window** (`02169eec`, `021696f4`; keys `0x1` A, `0x2` B, `0x10` Right, `0x20` Left, `0x40` Up,
+`0x80` Down, `0x400` X): four columns, the cursor on the first; Up and Down turn the column's digit
+through 0..9 — except that, once the digits before it equal the largest amount's and the column is past the
+first significant digit of that amount, through 0..the amount's digit; **Left on the first column sets the
+largest amount, Right on the last column clears it**; an amount above the largest snaps back to it; A or
+X confirms, B cancels; an amount of 0 is a cancel. Which of Up/Down is +1 and whether the cursor wraps round
+the columns are **[unknown]** (the widget `func_0205bf58`/`func_0205d794` was not read): the port has
+Up = +1 and no wrap (`dq9_core::facility::bank::Amount`).
+
+**Where the line is.** `<BANK>` occurs once in each of the 48 talk files `R01`..`R04` × `C D E G I J K L M N
+O Q` (`build/evidence/j5-bank/bank-lines.txt`), always as NPC 212's record 0, and as the **whole** line:
+`212_en.bin#0: <BANK>` — no text and no `<ADD>`. The `R01`..`R04` families are the four Stornway rooms
+(`R01M01` "Lobby Interior 1", …, `docs/re/maplist.md`). The talk file's letter is
+`"ABCDEFGHIJSTKLMNOPQ"[chapter − 1]` (`TalkTask_Update`), and each of `R01`..`R04` exists for the letters
+`B C D E G I J K L M N O Q` only (read over the English text dump): **there is no talk file for `A`, `F`,
+`H`, `S`, `T` or `P`** (chapters 1, 6, 8, 11, 12 and 18), `B` (chapter 2) has the file but no bank line, and
+the twelve letters `C D E G I J K L M N O Q` — **chapters 3, 4, 5, 7, 9, 10, 13, 14, 15, 16, 17 and 19** —
+carry the bank line. **The chapter 2 area the pilot plays has no bank.** The caller dispatches a recorded
+service tag without opening the message window (§ "The caller"), and the line has no words, so the port
+opens the bank screen as soon as the line is chosen (`Talk::start`, `is_bare_bank`): no empty window, and
+the conversation's end (trigger event 1) waits for the screen like any service's. A line that has words
+before a `<BANK>` would still open its window first (none is known).
 
 ## Treasure — `data/scenario/treasure.nsarc`
 
@@ -685,6 +801,25 @@ party gets control. Voice 3 opens nothing. The line keeps its bytes (`*:` is dra
 game's `MsgWin_ParseSpeakerName` only sets an arrow byte for it); the window is the notice's
 geometry **[hypothesis]**. The gold halving has no line (above).
 
+**Bank.** `<BANK>` opens `Screen::Bank` (`app/services/bank.rs`; the rules in
+`dq9_core::facility::bank`, § "The bank" above). The talk line's tag is caught by
+`talk::service_tag` — now the **earliest** tag of the line wins, as the original's strip tries its table
+at every `<`, where it used to be the first tag *kind* — and the conversation's end waits for the screen like
+the other services'. Flow: the greeting's pages (1000), the balance line (1001/1002) with Deposit,
+Withdrawal and Leave (Up/Down, Enter; X leaves), the amount window (Up/Down turn the column's digit,
+Left/Right move the column, Left on the first column takes the largest amount and Right on the last clears
+it, Enter confirms, X cancels), one line for the answer and the farewell (1090 with nothing banked, else
+1091 with the balance). A paid transfer, a refusal and a cancel all end the visit, as in the original;
+the two refusals that ask again (1012 and 1022) reopen the window on 0000. The bank's two words are
+`Party::gold_in_bank` (11452) and `Party::gold` (11448); the field's HUD reads the purse as it always did.
+**Not modelled**: the stylus, the DS's separate gold window and the original's layout (the window is the
+port's own, like every facility screen here), and the amount window's Up/Down direction and column wrap,
+which are **[unknown]**. **No bank is reachable in the chapter 2 area the port plays** (the bank line exists
+for chapters 3, 4, 5, 7, 9, 10, 13 to 17 and 19 only, § "The bank"); the tests drive the screen from the real
+line read from `R01C0`, NPC 212, not from a
+walked route. The change is to the live party: no save is written; the Quick Save and the Confession write
+the account with the purse (`GameState::write_into`).
+
 **Open.** The window geometry, colours and title/footer are **[hypotheses]**: the menu uses
 the field message window's rectangle grown to the DS screen, drawn on the screen the field
 does not use. The field action of an item is the record's first action number, read here
@@ -820,7 +955,11 @@ Names added to `re/symbols.txt` by this batch (each is a function start in
 `0x0207c388`, `HeldItem_ClearSlot` `0x0208387c`, `Equip_ClearWorn` `0x02052d8c`,
 `Field_ApplyAction` `ov_002::021536ec`, `FieldMenu_UseItem` `ov_002::02157634`,
 `FieldMenu_ConsumeItem` `ov_002::0215a7b4`, `Church_SetMode` `ov_003::02159174`,
-`Church_CureFlow` `ov_003::0215a740`, `Church_QuickLine` `ov_003::0215af9c`.
+`Church_CureFlow` `ov_003::0215a740`, `Church_QuickLine` `ov_003::0215af9c`; by `j5-bank`:
+`Talk_StripServiceTags` `0x0206f560`, `Talk_OpenService` `0x0206f6dc`, `Bank_Update`
+`ov_003::02168438`, `Bank_AmountFlow` `ov_003::02168d3c`, `Bank_AdjustPurse` `ov_003::02169938`,
+`Bank_AmountWindow` `ov_003::02169eec`, `Bank_StartTask` `ov_003::0217e300` and `Bank_TaskUpdate`
+`ov_003::0217e3b8`.
 
 Still proposed:
 
@@ -866,3 +1005,17 @@ releases (`AGENTS.md`); they are still unconfirmed against `re/functions.txt`.
   skips the field on a loss and `--new-game` conflicts with `--screenshot`, so the scene cannot
   be reached by the screenshot driver; `priest-line-font.png` (`d5f8626c732d`) is line 1082
   drawn with the game font, not the window.
+- Bank (`build/evidence/j5-bank/`, `manifest.json`): `tag-table.txt` (`ce417b1a2870`), the 12 tag
+  prefixes read from the ARM9 table; `talk-tags-init_0206f510.c` (`df6dfd85419c`, the record's reset),
+  `talk-tags-strip_0206f550.c` (`5b7b07e1bfc8`, the strip) and `talk-tags-dispatch_0206f6cc.c`
+  (`e7dfa01e2f29`, the switch), with `talk-tags-dispatch-bl-targets.txt` (`77bb98ab2287`, its `BL`s decoded
+  from the ARM9 image: `0x0206f760 → 0x0217e300`) and `talktask-state1-state8.c` (`03dfb3a027f1`, the
+  caller's dispatch and state 8); `ov003-bank-start.c` (`0c38dc7487ed`), the task start;
+  `bank-literals.txt` (`468d128178a4`), the limits and message numbers of the flow;
+  `save-unpack.txt` (`db9f0ff6228a`), the two words' copy; `bank-lines.txt` (`5d96aa230973`), the 48
+  talk lines; `str_bank-numbers.txt` (`372ff7fa8566`); the tests `tests-core-bank.log`
+  (`0ec2f00f0152`) and `tests-app-bank.log` (`94cb99ca246b`, 18 tests: the bank screen's 16 and the
+  talk-level test, the ROM ones driving the real `R01C0` line through a deposit, a withdrawal, the refusals
+  and a save round trip); `verify.log` (`e87666cc2fa0`, `verify.ps1 -RequireRom` all green) and `parity.log`
+  (`dcf21655992d`, 2/2). The decompiled functions of the screen (`ov_003::02168438`..`02169eec`) were read
+  from the corpus, not kept; the amount window's Up/Down direction was not established.

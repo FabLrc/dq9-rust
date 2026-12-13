@@ -10,6 +10,7 @@
 //! church, overlay 17 for the treasure) and from the wiki; every one cites its original and
 //! marks what is inferred. The notes are in `docs/re/facility.md`.
 
+pub mod bank;
 pub mod church;
 pub mod inn;
 pub mod shop;

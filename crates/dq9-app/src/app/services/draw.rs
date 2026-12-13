@@ -26,7 +26,7 @@ use dq9_render::ui::Atlas;
 use dq9_render::ui::Quad;
 
 /// The lines of a message as glyphs, through the game's own layout (`talk::prepare`).
-fn glyph_lines(font: &Font<'_>, text: &[u8], width: i32) -> Vec<Vec<(u8, i32)>> {
+pub(super) fn glyph_lines(font: &Font<'_>, text: &[u8], width: i32) -> Vec<Vec<(u8, i32)>> {
     let script = dq9_core::talk::prepare(font, text, &Names::default(), width);
     let mut lines = vec![Vec::new()];
     for op in script.ops {
@@ -100,7 +100,7 @@ fn draw_rows(
     out
 }
 
-fn atlas_text(
+pub(super) fn atlas_text(
     atlas: &Atlas,
     font: &Font<'_>,
     bytes: &[u8],
@@ -458,6 +458,7 @@ impl Services {
                 footer.extend_from_slice(b"Enter: answer   X: back");
             }
             Screen::Confession => return Some(self.confession_quads(atlas, font)),
+            Screen::Bank => return Some(self.bank_quads(atlas, font, party)),
             Screen::Notice => {}
             Screen::Priest => {}
         }

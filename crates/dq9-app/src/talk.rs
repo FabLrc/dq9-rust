@@ -214,7 +214,7 @@ impl HeroIdentity {
 }
 
 /// A service tag ending a talk line (`func_0206f550`, wiki *Text events*): `<INN=n>`,
-/// `<CHURCH=n>` and `<SHOP=n>`. The compiler drops the tag from the displayed text
+/// `<CHURCH=n>`, `<SHOP=n>` and `<BANK>`. The compiler drops the tag from the displayed text
 /// (`dq9_formats::message::SKIPPED`); the conversation keeps it here so that the application
 /// opens the facility once the window closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,37 +225,57 @@ pub enum ServiceTag {
     Church(u16),
     /// `<SHOP=n>` opens the shop numbered `n`.
     Shop(u16),
+    /// `<BANK>`, tag code 3 of `func_0206f550`'s table (`0x020f0afc`): no number, and
+    /// `func_0206f6cc` starts the bank task (`ov_003::0217e300`). Opens `str_bank`.
+    Bank,
 }
 
-/// The first service tag of a talk line, as `func_0206f550` strips it. Tags are matched as
-/// written on the cartridge (upper case) and their number is read up to `>`.
+/// Whether a talk line is a lone `<BANK>`: nothing else would be said (the 48 real bank lines,
+/// NPC 212 of the `R01`..`R04` talk files, all read so).
+fn is_bare_bank(text: &[u8]) -> bool {
+    text.trim_ascii() == b"<BANK>"
+}
+
+/// The first service tag of a talk line, as `func_0206f550` strips it: the table's prefixes
+/// are tried at every `<` in the text, so the earliest tag in the line wins. Tags are matched
+/// as written on the cartridge (upper case); `<INN=`, `<CHURCH=` and `<SHOP=` read their
+/// number up to `>` (a tag with no digits names nothing), `<BANK>` carries none.
 pub fn service_tag(text: &[u8]) -> Option<ServiceTag> {
-    let (at, prefix, kind) = [
-        (b"<INN=".as_slice(), 0u8),
-        (b"<CHURCH=".as_slice(), 1),
-        (b"<SHOP=".as_slice(), 2),
-    ]
-    .into_iter()
-    .find_map(|(prefix, kind)| {
-        text.windows(prefix.len())
-            .position(|window| window == prefix)
-            .map(|at| (at, prefix, kind))
-    })?;
-    let mut number = 0u32;
-    let mut read = false;
-    for &byte in &text[at + prefix.len()..] {
-        let Some(digit) = char::from(byte).to_digit(10) else {
-            break;
-        };
-        number = number.saturating_mul(10).saturating_add(digit);
-        read = true;
+    let mut rest = text;
+    // Another tag (`<PAGE>`, `<,>`…) or a stray `<` is stepped over.
+    while let Some(at) = rest.iter().position(|&byte| byte == b'<') {
+        rest = &rest[at..];
+        for (prefix, kind) in [
+            (b"<INN=".as_slice(), 0u8),
+            (b"<CHURCH=".as_slice(), 1),
+            (b"<BANK>".as_slice(), 2),
+            (b"<SHOP=".as_slice(), 3),
+        ] {
+            if !rest.starts_with(prefix) {
+                continue;
+            }
+            if kind == 2 {
+                return Some(ServiceTag::Bank);
+            }
+            let mut number = 0u32;
+            let mut read = false;
+            for &byte in &rest[prefix.len()..] {
+                let Some(digit) = char::from(byte).to_digit(10) else {
+                    break;
+                };
+                number = number.saturating_mul(10).saturating_add(digit);
+                read = true;
+            }
+            let tag = u16::try_from(number).ok().filter(|_| read)?;
+            return Some(match kind {
+                0 => ServiceTag::Inn(tag),
+                1 => ServiceTag::Church(tag),
+                _ => ServiceTag::Shop(tag),
+            });
+        }
+        rest = &rest[1..];
     }
-    let tag = u16::try_from(number).ok().filter(|_| read)?;
-    Some(match kind {
-        0 => ServiceTag::Inn(tag),
-        1 => ServiceTag::Church(tag),
-        _ => ServiceTag::Shop(tag),
-    })
+    None
 }
 
 /// A closed conversation, as trigger event 1 sees it.
@@ -886,6 +906,26 @@ impl Talk {
         // not take cannot release it.
         self.turn_back = false;
         self.service = service_tag(text);
+        if is_bare_bank(text) {
+            // `TalkTask_Update` (`ov_017::021b8e8c`) state 1, the branch after `Talk_SelectLine`:
+            // a line that records a service tag has `func_0206f6cc` start the service and goes to
+            // state 8, which only waits for the screen fade and ends the task; the message
+            // window states 2 to 7 are never entered. A lone `<BANK>` has no words to say, so
+            // the port opens the bank at once instead of an empty window, and the conversation's
+            // end waits for the screen like any service's.
+            self.service = None;
+            self.conversation = None;
+            self.balloon = None;
+            self.balloon_npc = None;
+            self.pending_service = Some(ServiceTag::Bank);
+            self.deferred = Some(Ended {
+                npc,
+                context,
+                answer: None,
+            });
+            self.active = None;
+            return Ok(());
+        }
         // A new conversation: `TalkTask_Update` saves the speaker and its heading, and the
         // leading `<EXC>`/`<QES>` of the line (`0x0206a3d0`) raises its balloon with it.
         self.balloon = None;
@@ -1644,6 +1684,36 @@ mod turn_tests {
             );
         }
         assert!(!talk.is_active());
+    }
+
+    /// The real bank line is a lone `<BANK>` (NPC 212 of `R01C0`, `docs/re/facility.md`): the
+    /// conversation opens no message window, hands the tag over at once and holds its end
+    /// back for the bank screen, as `TalkTask_Update` does for a recorded service tag.
+    #[test]
+    fn a_line_that_is_only_a_bank_tag_opens_no_window_and_hands_the_tag_over() {
+        let Some(rom) = testrom::load() else {
+            eprintln!("skipping: DQ9_ROM missing");
+            return;
+        };
+        let mut talk = Talk::default();
+        talk.set_rom(rom);
+        let mut state = dq9_core::trigger::State::default();
+        let track = state.track;
+        state.tracks[track].chapter = 3; // letter `C`
+        state.tracks[track].step = 1; // the record is step 1..=99, group 1 (`dq9re talk --zone 80`: the record's group 1)
+        talk.start(rom, "R01M01", &mut state, 212, 80)
+            .expect("NPC 212 of R01C0 speaks");
+        assert!(!talk.is_active(), "no empty window");
+        assert_eq!(talk.take_service(), Some(super::ServiceTag::Bank));
+        assert!(talk.take_ended().is_none(), "the end waits for the screen");
+        talk.finish_service();
+        let ended = talk
+            .take_ended()
+            .expect("the conversation ends after the bank");
+        assert_eq!((ended.npc, ended.context, ended.answer), (212, 80, None));
+        // A line with words and a tag still opens its window first.
+        assert!(!super::is_bare_bank(b"Hello.<ADD><BANK>"));
+        assert!(super::is_bare_bank(b" <BANK>\n"));
     }
 }
 

@@ -1,5 +1,3 @@
-//! The field menu and the facilities a talk line opens: items, equipment, attributes, the
-//! learned healing spells, the inn, the shop and the church.
 //!
 //! The rules are the ones already written in `dq9_core::facility` (prices and effects) and
 //! `dq9_core::party` (the bag, held slots, equipment); this module is the application side:
@@ -8,7 +6,7 @@
 //! (`crate::talk::WINDOW`) on the screen the field does not use; the real overlay's layout is
 //! not read, so every position here is a **[hypothesis]** (`docs/re/facility.md`).
 //!
-//! A talk line's `<INN=n>`, `<CHURCH=n>` or `<SHOP=n>` tag ([`crate::talk::ServiceTag`]) opens
+//! A talk line's `<INN=n>`, `<CHURCH=n>`, `<SHOP=n>` or `<BANK>` tag ([`crate::talk::ServiceTag`]) opens
 //! the screen of that number once the message window closes. The conversation's end is held
 //! back until the screen is over ([`crate::talk::Talk::finish_service`]), so trigger event 1
 //! and the talk counters keep the order the game's talk task gives them.
@@ -31,6 +29,7 @@
 //! record's `+0x08` bit 19, `func_020ddb20`). A herb on a full-HP member is therefore kept.
 
 mod actions;
+mod bank;
 pub(crate) mod containers;
 mod draw;
 mod open;
@@ -105,6 +104,9 @@ enum Screen {
     Shop,
     Inn,
     Church,
+    /// The bank a talk line's `<BANK>` opens ([`bank`]): the greeting, the menu, an amount
+    /// window and the answers (`ov_003::02168438`).
+    Bank,
     ChurchMembers,
     ChurchConfirm,
     /// The church's Confession: its own lines and the "Yes"/"No" answers between them
@@ -359,6 +361,8 @@ pub struct Services {
     inn: Option<InnState>,
     church: Option<ChurchState>,
     confession: Option<ConfessionState>,
+    /// The bank: its lines and where the visit is (`<BANK>`, [`bank`]).
+    bank: Option<bank::State>,
     /// The Confession reached 110: the application ends the session once it is taken.
     end_session: bool,
     priest: Option<PriestState>,
@@ -381,6 +385,7 @@ impl Services {
         self.notice = None;
         self.priest = None;
         self.confession = None;
+        self.bank = None;
         self.skillup = None;
         self.pending = None;
         self.held_item = None;
@@ -610,6 +615,10 @@ impl Services {
                     }
                     Button::Cancel => self.screen = Screen::Menu,
                 }
+                Effect::None
+            }
+            Screen::Bank => {
+                self.press_bank(button, party);
                 Effect::None
             }
             Screen::SkillUp => self.press_skillup(button, party),
@@ -1298,6 +1307,9 @@ impl Services {
         if self.screen == Screen::Shop {
             self.shop_mode = if right { ShopMode::Sell } else { ShopMode::Buy };
             self.cursor = 0;
+        }
+        if self.screen == Screen::Bank {
+            self.bank_side(right);
         }
         if self.screen == Screen::SkillUp {
             self.skillup_side(right);

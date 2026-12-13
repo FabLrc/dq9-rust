@@ -1017,6 +1017,8 @@ ov_017::021b1ca8 Field_SetDisplaySwap      # POWCNT1 bit 15: 1 on field entry (o
 
 # --- Items, equipment and the church (docs/re/item.md, docs/re/facility.md) ---
 0x02052d8c Equip_ClearWorn          # (member, save slot 0-9, -1): clears a worn place
+0x0206f560 Talk_StripServiceTags    # copies a talk line without the 12 tags of the table at 0x020f0afc; records each code (<=4) and the number of codes 1, 2, 4
+0x0206f6dc Talk_OpenService         # switches on a recorded tag code: 1 inn, 2 church, 3 <BANK> (ov_003::0217e300), 4 shop, 5-12 the other services
 0x0207c388 Bag_Add                  # first stack of the item else the first empty slot, held to 99
 0x0208387c HeldItem_ClearSlot       # slot -> 0xffff, then every later slot shifts one rank down
 0x020dd4d4 Equip_RefusalMask        # 0 = may wear: 0x001 tree, 0x002 vocation, 0x008 category, 0x010 level, 0x020 member, 0x080 sex, 0x100 hero only, 0x200 item
@@ -1029,6 +1031,12 @@ ov_002::0215a7b4 FieldMenu_ConsumeItem # spends the used copy: the bag (actor 4)
 ov_003::02159174 Church_SetMode     # +0x587 = mode; the wipe-out task ov_017::021ba998 is its only found caller
 ov_003::0215a740 Church_CureFlow    # member list, price, prayer, then the cure (Resurrection, Purification, Benediction)
 ov_003::0215af9c Church_QuickLine   # state 10: str_ch line 1080 + mode, then ends the visit
+ov_003::02168438 Bank_Update        # the bank screen's per-frame state machine (+0x4ec: 0 load, 1 greeting, 2 menu, 3 deposit, 4 withdrawal, 5 farewell, 6 end); true at 6
+ov_003::02168d3c Bank_AmountFlow    # state 3/4: the door's checks, the amount window, the transfer and its line (param_3 1010 deposit, 1020 withdrawal)
+ov_003::02169938 Bank_AdjustPurse   # purse (+0xf6c) += signed amount, 0 when it would go negative, held to 9,999,999
+ov_003::02169eec Bank_AmountWindow  # the four-digit amount window: -1 open, -2 cancel or 0, 0 confirmed (amount in thousands at +0x5a0)
+ov_003::0217e300 Bank_StartTask     # talk tag code 3 (<BANK>): initialises the kind-0x11 task (gameres+0x3730) and links it into the task list (+0x36fc)
+ov_003::0217e3b8 Bank_TaskUpdate    # the kind-0x11 task's update: loads the screen object, runs Bank_Update, tears it down at mode 6
 
 # --- Cross-checked against DQ9Recompiled (docs/re/dq9recompiled.md; our ROM, European addresses) ---
 0x01ffd348 g_OverlayLoadBank       # DQ9Recompiled dq9_scene.h: u32 bank index of the loaded-overlay table (Overlay_Load 0x020a1950)

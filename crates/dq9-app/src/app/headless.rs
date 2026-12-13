@@ -880,7 +880,8 @@ mod tests {
 
     /// A container that holds only the quick save log: slot 0's header A is empty (a resumed
     /// log's deletion, or a cartridge that never confessed) and slot 1 is the suspend save,
-    /// with two markers in blocks `write_into` does not carry (the bank and the medals).
+    /// with a marker in the medals block, which `write_into` does not carry; the bank word
+    /// (`Party::gold_in_bank`) is carried: the loaded state holds slot 1's 777 and writes it back.
     fn suspend_only_bytes() -> Vec<u8> {
         let mut save = Save::parse(&save_bytes()).unwrap();
         {
@@ -958,7 +959,7 @@ mod tests {
         assert_eq!(
             slot.gold_in_bank(),
             777,
-            "the opaque block came from slot 1"
+            "the bank word loaded from slot 1 and written back by write_into"
         );
         assert_eq!(slot.mini_medals(), 12);
         // `Save_WriteStep` state 2 copies slot 0's 0x10..0x6ff4 (`MIRROR_LEN`), not the whole
