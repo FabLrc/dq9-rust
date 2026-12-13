@@ -16,6 +16,7 @@ caf = "caf"       # `ebbca9caf9d0`
 ede = "ede"       # `9e8411c6ede4`
 afe = "afe"       # `d35afe4cfb87`
 daa = "daa"       # `aab6daa`, a commit hash
+abd = "abd"       # `0216abd8`, an ARM9 call target
 
 # Project and game vocabulary.
 ths = "ths"             # `1024ths`, a fraction of an Obj3D radius
@@ -26,6 +27,7 @@ PN = "PN"               # `PNGs`
 NOTSE = "NOTSE"         # message tokens `<YESNO_NOTSE>` and `<YESNO_NOTSE_IIE>`
 ADDRESSE = "ADDRESSE"   # the data's own typo, quoted in docs/re/text.md
 criticals = "criticals" # "Woosh criticals", one per hit
+heros = "heros"         # the test name `the_heros_items_pick_their_ramps`
 
 # Quoted wording, kept verbatim: GBATEK's "Anti-Aliasing is (accidently)" in
 # docs/re/lighting.md. Left for a docs batch that may paraphrase it.
