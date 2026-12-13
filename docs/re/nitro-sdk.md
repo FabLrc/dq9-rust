@@ -1,6 +1,6 @@
-# NitroSDK ARM9: first and second verified batches (86 routines)
+# NitroSDK ARM9: first, second and third verified batches (112 routines)
 
-These **86 routines of the European `Module::Main`** are classified **Platform**, not
+These **112 routines of the European `Module::Main`** are classified **Platform**, not
 ported: they will be replaced, not translated. No SDK or ROM code is
 reproduced here. The translated-function counters do not increase.
 
@@ -201,3 +201,75 @@ identified by reference to the source, only by their observed behaviour.
 
 These candidates remain unclassified. The Platform count only increases by the routines
 listed above.
+
+## Third batch: 26 functions of the decompilation's `src/NitroSDK` sources
+
+This batch adds **26 routines** (1,320 bytes of code) whose decompilation source body and
+European instructions agree operation by operation. The **source name** is the function
+name of the decompilation's `src/NitroSDK` file; the earlier batches' canonical reference
+names are not reassigned here. **[hypothesis]** A matching canonical NitroSDK 4.x name
+(e.g. a `G2_`/`GX_` wrapper) has not been read for these routines, so the decompilation
+name is kept as is.
+
+Method per row, and why it is not an attribution by name, prefix or proximity:
+
+1. the USA symbol map gives the name, address and size (`config/usa/arm9/symbols.txt`);
+2. `config/usa/arm9/delinks.txt` assigns that exact address to the named
+   `src/NitroSDK/<file>.cpp` `.text` range — the Platform provenance:
+   `NSBXX/TEX.cpp` `0x020b2e3c..0x020b36c0`, `VRAM.cpp` `0x020c3a4c..0x020c4c74`,
+   `BGBases.cpp` `0x020c4c74..0x020c50e4`, `ColorEffects.cpp` `0x020c50e4..0x020c516c`;
+3. the European address is the USA one `+0x10` (`AGENTS.md`), and `re/functions.txt`
+   lists a function start there, of the same name and size;
+4. the European body was disassembled in full and compared with the decompilation source:
+   the register writes, masks, shifts, constants, branch structure and structure-field
+   offsets are those of the source function, in the same order. Hardware addresses quoted
+   below are literal-pool reads in the European ARM9.
+
+Evidence: `build/evidence/j0-nitro-sdk-next/disasm.txt` (full disassembly of all 26 rows,
+sha256 `ea76a0b487d2`), `checks.txt` (address, size, source, signature, sha256
+`655b5f7b5708`), `identity.txt` (ROM and ARM9 digests, sha256 `48e3779a0c97`).
+
+| EUR address | Size | Source | Signature | Structural evidence |
+|---|---:|---|---|---|
+| `0x020b2e4c` | `0x14` | `NSBXX/TEX.cpp:6` | `int NSBXX_Tex_GetBlock1Length(NSBXXTex* tex)` | D/I — null test; halfword at `+0xc` shifted by 3; zero otherwise. |
+| `0x020b2e60` | `0x14` | `NSBXX/TEX.cpp:11` | `int NSBXX_Tex_GetBlock2Length(NSBXXTex* tex)` | D/I — same shape at `+0x1c` (block 2 has as many 4-byte values). |
+| `0x020b2e74` | `0x14` | `NSBXX/TEX.cpp:16` | `void NSBXX_Tex_WriteImageVRAMOffsets(NSBXXTex* tex, int block1, int block2_3)` | D/I — non-zero `block1` stored at `+8`, non-zero `block2_3` at `+0x18`; no store for zero. |
+| `0x020b2f40` | `0x14` | `NSBXX/TEX.cpp:62` | `int NSBXX_Tex_GetBlock4Length(NSBXXTex* tex)` | D/I — null test; halfword at `+0x30` shifted by 3. |
+| `0x020b2f54` | `0x8` | `NSBXX/TEX.cpp:67` | `void NSBXX_Tex_WritePaletteVRAMOffset(NSBXXTex* tex, int offset)` | D/I — one word store at `+0x2c`, then return. |
+| `0x020b2f5c` | `0x50` | `NSBXX/TEX.cpp:72` | `void NSBXX_Tex_LoadPaletteToVRAM(NSBXXTex* tex, bool needsMapping)` | D/I — conditional `0x020c6698` map; loads `+0x2c`, `+0x30`, `+0x38`, calls `0x020c66cc`; sets bit 0 of the halfword at `+0x32`; conditional `0x020c6738` unmap. |
+| `0x020c3a5c` | `0x60` | `VRAM.cpp:17` | `void InitializeVRAM(void)` | D/I — thirteen halfword clears of the usage block at `0x02111224..+0x18`; VRAMCNT `0x04000240` word clear, bytes at `+4/+5/+6`, halfword at `+8`. |
+| `0x020c3abc` | `0xb8` | `VRAM.cpp:41` | `void InternalMapVRAMBanksToLCDC(int banks)` | D/I — nine `tst` of bits `1..0x100`; each writes byte `0x80` to `0x04000240..0x04000249` in A–G, H, I order. |
+| `0x020c45a0` | `0x20` | `VRAM.cpp:402` | `void MapVRAMBanksToLCDC(int banks)` | D/I — OR into the halfword at `0x02111224`, tail call `0x020c3abc` with the same argument. |
+| `0x020c47d8` | `0x34` | `VRAM.cpp:494` | `unsigned short ResetAssignedVRAMBanksByUsage(unsigned short* usage)` | D/I — loads `*usage`, clears it, ORs the old value into `0x02111224`, calls `0x020c3abc`, returns the old banks. |
+| `0x020c480c` | `0x14` | `VRAM.cpp:503` | `unsigned short ReleaseMainBGVRAMBanks(void)` | D/I — tail call `0x020c47d8` with `0x02111226` (`mainBGBanks_`). |
+| `0x020c49fc` | `0x14` | `VRAM.cpp:583` | `unsigned int DisableMainBGVRAMBanks(void)` | D/I — tail call `0x020c491c` with `0x02111226`. |
+| `0x020c4b48` | `0x10` | `VRAM.cpp:652` | `unsigned short GetMainBGVRAMBanks(void)` | D/I — halfword load at `0x02111224+2`. |
+| `0x020c4b58` | `0x10` | `VRAM.cpp:653` | `unsigned short GetMainObjVRAMBanks(void)` | D/I — halfword load at `0x02111224+4`. |
+| `0x020c4be8` | `0x54` | `VRAM.cpp:663` | `unsigned int GetTotalComponentVRAMSize(int banks)` | D/I — nine `tst` with `addne`: `0x20000` for A–D, `0x10000` E, `0x4000` F, `0x4000` G, `0x8000` H, `0x4000` I. |
+| `0x020c4c84` | `0x34` | `BGBases.cpp:17` | `unsigned int GetMainBG0ScreenBase(void)` | D/I — BG0CNT `0x04000008` `&0x1f00 >>8`; DISPCNT `0x04000000` `&0x38000000 >>27 <<16`; `+0x06000000`, `+bg0*2048`. |
+| `0x020c4cb8` | `0x20` | `BGBases.cpp:26` | `unsigned int GetSubBG0ScreenBase(void)` | D/I — BG0CNT B `0x04001008` `&0x1f00 >>8`, `*2048`, `+0x06200000`. |
+| `0x020c4cd8` | `0x34` | `BGBases.cpp:31` | `unsigned int GetMainBG1ScreenBase(void)` | D/I — same as BG0 with BG1CNT `0x0400000a`. |
+| `0x020c4d2c` | `0x84` | `BGBases.cpp:45` | `unsigned int GetMainBG2ScreenBase(void)` | D/I — DISPCNT mode switch table at `0x020c4d58`; modes 0–4 `+bg2*2048`, mode 5 `256`-colour `*16K` or `*2048`, mode 6 `0x06000000`, other 0. |
+| `0x020c4f1c` | `0x34` | `BGBases.cpp:151` | `unsigned int GetMainBG0CharacterBase(void)` | D/I — BG0CNT `&0x3c >>2 *16K`; DISPCNT `&0x07000000 >>24 <<16`; `+0x06000000`. |
+| `0x020c4f50` | `0x20` | `BGBases.cpp:162` | `unsigned int GetSubBG0CharacterBase(void)` | D/I — BG0CNT B `&0x3c >>2 <<14`, `+0x06200000`. |
+| `0x020c4fc4` | `0x50` | `BGBases.cpp:185` | `unsigned int GetMainBG2CharacterBase(void)` | D/I — mode `<5` or not (BG2CNT `&0x80`) path with `&0x3c >>2 <<14`; otherwise 0. |
+| `0x020c5014` | `0x40` | `BGBases.cpp:199` | `unsigned int GetSubBG2CharacterBase(void)` | D/I — same test against DISPCNT B `0x04001000` and BG2CNT B `0x0400100c`; otherwise 0. |
+| `0x020c50f4` | `0x1c` | `ColorEffects.cpp:9` | `void ColorEffect_ConfigureAlphaBlend(intptr_t control, unsigned int pixel1Source, unsigned int pixel2Source, unsigned int pixel1Alpha, unsigned int pixel2Alpha)` | D/I — `p1 \| 0x40 \| (p2 << 8) \| ((a1 \| (a2 << 8)) << 16)` stored as one word. |
+| `0x020c5110` | `0x28` | `ColorEffects.cpp:17` | `void ColorEffect_ConfigureBrightnessAdjust(intptr_t control, unsigned int pixelSource, int adjust)` | D/I — `adjust >= 0`: halfword `\|0x80`, `adjust` at `+4`; negative: `\|0xc0`, `-adjust` at `+4`. The source's no-op hint is absent from the European build (build difference, not identity). |
+| `0x020c5138` | `0x44` | `ColorEffects.cpp:33` | `void ColorEffect_ChangeBrightness(intptr_t control, int newBrightness)` | D/I — reads the halfword, isolates `0xc0`, swaps `0x80`↔`0xc0` only when the sign changes, writes `newBrightness`'s magnitude at `+4`. |
+
+Checks over all rows: `cargo test -p dq9re` (the symbol-start test), `cargo dq9re
+coverage` (unchanged: the 26 were already `platform` through the delinks ranges; this
+batch adds no `VERIFIED_SDK` entry, so the counters do not move), `scripts/verify.ps1
+-RequireRom`.
+
+### Third batch corrections and limits
+
+- The decompilation marks `LoadToMainObjVRAM` and `LoadToSubObjVRAM` "not quite a match";
+  they are not part of this batch.
+- `GetMainBG2ScreenBase`'s mode-5 branch tests `BGCNT_MASK_PALETTE_256` (`0x80`) on the
+  halfword, exactly as the source; the 16 KiB scaling is a shift by 14 applied to the
+  masked 5-bit base, not a multiply by 16 then by 1024.
+- The 26 rows cite the decompilation's names. Their canonical NitroSDK equivalents stay
+  **[hypothesis]** until the reference source is read for them; the European bytes and the
+  decompiled body are the positive evidence, not the naming.

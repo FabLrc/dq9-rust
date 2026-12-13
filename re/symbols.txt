@@ -571,7 +571,35 @@ ov_017::021d6148 StbArg_SetFloat    # writes through an address argument (type 3
 0x020e2b38 Disp_SetWinoutBBits         # WINOUT B 0x0400104a bits 0-5
 0x020e2b60 Disp_SetWinoutABits         # WINOUT A 0x0400004a bits 0-5
 0x020e2b88 Disp_SetDispcntBBits13To15  # DISPCNT B bits 13-15
-0x020e2bbc Disp_GetDispcntBBits13To15  # DISPCNT B bits 13-15
+0x020e2bbc Disp_GetDispcntBBits13To15   # DISPCNT B bits 13-15
+
+# --- NitroSDK ARM9: third batch, 26 routines of the decompilation's src/NitroSDK (docs/re/nitro-sdk.md) ---
+0x020b2e4c NSBXX_Tex_GetBlock1Length
+0x020b2e60 NSBXX_Tex_GetBlock2Length
+0x020b2e74 NSBXX_Tex_WriteImageVRAMOffsets
+0x020b2f40 NSBXX_Tex_GetBlock4Length
+0x020b2f54 NSBXX_Tex_WritePaletteVRAMOffset
+0x020b2f5c NSBXX_Tex_LoadPaletteToVRAM
+0x020c3a5c InitializeVRAM
+0x020c3abc InternalMapVRAMBanksToLCDC
+0x020c45a0 MapVRAMBanksToLCDC
+0x020c47d8 ResetAssignedVRAMBanksByUsage
+0x020c480c ReleaseMainBGVRAMBanks
+0x020c49fc DisableMainBGVRAMBanks
+0x020c4b48 GetMainBGVRAMBanks
+0x020c4b58 GetMainObjVRAMBanks
+0x020c4be8 GetTotalComponentVRAMSize
+0x020c4c84 GetMainBG0ScreenBase
+0x020c4cb8 GetSubBG0ScreenBase
+0x020c4cd8 GetMainBG1ScreenBase
+0x020c4d2c GetMainBG2ScreenBase
+0x020c4f1c GetMainBG0CharacterBase
+0x020c4f50 GetSubBG0CharacterBase
+0x020c4fc4 GetMainBG2CharacterBase
+0x020c5014 GetSubBG2CharacterBase
+0x020c50f4 ColorEffect_ConfigureAlphaBlend
+0x020c5110 ColorEffect_ConfigureBrightnessAdjust
+0x020c5138 ColorEffect_ChangeBrightness
 
 # --- Save file (docs/re/save.md) ---
 0x02075920 Save_BackupRead          # (offset, dst, len, async): reads the DS backup memory
