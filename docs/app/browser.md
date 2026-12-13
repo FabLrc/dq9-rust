@@ -42,8 +42,9 @@ The `.github/workflows/pages.yml` workflow builds the optimized wasm version on 
 to `main` that touches the web binary (`crates/**`, `Cargo.toml`, `Cargo.lock`,
 `rust-toolchain*`) or the workflow itself, as well as on manual dispatch: a
 documentation commit redeploys nothing. It installs the `wasm-bindgen-cli` version from `Cargo.lock`
-and deploys only `index.html` and the JavaScript/WebAssembly bindings to GitHub Pages.
-An allowlist checks the artifact before upload (only `index.html` and
+and deploys only `index.html`, its `icon.svg` (the page's `<link rel="icon">`, so the browser
+requests the icon and no `/favicon.ico`) and the JavaScript/WebAssembly bindings to GitHub Pages.
+An allowlist checks the artifact before upload (only `index.html`, `icon.svg` and
 `pkg/*.js`/`pkg/*.wasm`): any ROM, save, screenshot or other file fails the
 job. Deployment is conditioned on `refs/heads/main`, so a manual dispatch on a
 branch publishes nothing. The repository remains private; the site and the compiled program are public.
@@ -235,3 +236,5 @@ realigns the clock; the cause is **[unknown]**, the state those checkpoints carr
 differ. Evidence: `build/evidence/j4-web-show/hosted-instant/` (`console.log` `6e2b7e6c6a7a`,
 `checkpoints.jsonl` `8ce4af30e497`, `report.txt` `bfc5f168dfd3`, 13 screenshots); the only
 console error is again the `favicon.ico` 404.
+Since the page links its own `crates/dq9-app/web/icon.svg` (an original mark, no game art; issue
+#39), the artifact ships that file and the browser requests it instead of `/favicon.ico`.

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Original mark: the port's two stacked screens, a 16:9 field over a status strip. -->
+  <rect width="64" height="64" rx="12" fill="#111"/>
+  <rect x="10" y="13" width="44" height="26" rx="3" fill="#9ccc65"/>
+  <rect x="10" y="43" width="44" height="8" rx="2" fill="#9ccc65"/>
+</svg>
