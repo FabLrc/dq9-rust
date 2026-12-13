@@ -22,6 +22,8 @@
     #recordsave:enabled { color: #ffd54f; }
     main { flex: 1; min-height: 0; position: relative; }
     canvas#dq9 { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; outline: none; }
+    canvas#dq9:focus-visible { outline: 2px solid #ffd54f; outline-offset: -2px; }
+    .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
   </style>
 </head>
 <body>
@@ -79,11 +81,11 @@
     <label>Play recording (.dq9rec): <input type="file" id="recordfile" accept=".dq9rec" disabled></label>
     <button id="recordsave" type="button" disabled>Save recording</button>
     <span id="recording" hidden></span>
-    <label>Time: <select id="time" disabled>
+    <label>Time: <select id="time" aria-label="Time of day" disabled>
       <option value="0">night</option><option value="1">morning</option>
       <option value="2">day</option><option value="3">evening</option>
     </select></label>
-    <label>Screens: <select id="layout" disabled>
+    <label>Screens: <select id="layout" aria-label="Screens layout" disabled>
       <option value="enhanced">Enhanced</option>
       <option value="enhanced-reactive">Enhanced (reactive, experimental)</option>
       <option value="stacked">stacked</option>
@@ -101,15 +103,24 @@
       <label><input type="checkbox" data-fx="edge-accent" checked disabled> edge accent</label>
       <label><input type="checkbox" data-fx="glass" checked disabled> glass panels</label>
     </div>
-    <label>Field: <select id="screens" disabled>
+    <label>Field: <select id="screens" aria-label="Field screen assignment" disabled>
       <option value="port">3D on top (port)</option>
       <option value="original">3D at the bottom (original)</option>
     </select></label>
     <button id="newgame" type="button" disabled>New game</button>
-    <span id="status" role="status" aria-live="polite" data-kind="info">loading the engine…</span>
+    <span id="status" data-kind="info">loading the engine…</span>
     <span id="session" hidden></span>
+    <!-- What a screen reader announces: the page's own messages (see the script), not the
+         engine's status lines that also scroll through #status. -->
+    <div id="announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="alerter" class="sr-only" role="alert"></div>
   </header>
-  <main><canvas id="dq9" tabindex="0"></canvas></main>
+  <main>
+    <canvas id="dq9" tabindex="0" role="application" aria-label="Dragon Quest IX game screen"
+            aria-describedby="keys-help"></canvas>
+    <p id="keys-help" class="sr-only">Arrow keys walk, Enter or Space talk and advance messages,
+      I opens the field menu, Q and E turn the camera, M mutes the sound. Tab leaves the game.</p>
+  </main>
   <script type="module">
     // The record download (web.rs calls this through `Reflect`): a Blob the browser saves, so
     // a recorded session never leaves the machine and the wasm side touches no filesystem.
@@ -145,6 +156,61 @@
         event.preventDefault();
       }
     }, { capture: true });
+    // Tab must leave the canvas: the game also reads Tab (camera mode, `app/input.rs`) and winit
+    // prevents the default of every key it handles, which would trap the keyboard there. The
+    // page keeps the key for itself, so the game no longer sees Tab (its camera-mode toggle is
+    // a developer feature, not part of the page's help).
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Tab" && event.target.id === "dq9") {
+        event.stopPropagation();
+      }
+    }, { capture: true });
+    // web.rs hands the keyboard to the canvas after every change of a setting. That suits the
+    // mouse; a keyboard user who changes a select or a checkbox must stay on it to go on
+    // (arrow through the options, toggle the next effect). Handlers on the control itself and
+    // on #fx run before this one, so the focus is put back after web.rs moved it.
+    let byKeyboard = false;
+    document.addEventListener("keydown", () => { byKeyboard = true; }, { capture: true });
+    document.addEventListener("pointerdown", () => { byKeyboard = false; }, { capture: true });
+    document.addEventListener("change", (event) => {
+      const control = event.target;
+      if (byKeyboard && control.matches("header select, header input[type=checkbox]") &&
+          document.activeElement?.id === "dq9") {
+        control.focus();
+      }
+    });
+    // Screen-reader announcements. web.rs writes the player's own messages ("announce") and the
+    // engine's progress lines ("status": music, events, sound effects) to #status alike, so a
+    // live region on #status would read the engine's chatter aloud and a message the engine
+    // overwrites in the same task would never be heard. #status stays the visible text; the
+    // hidden #announcer receives the page's own messages (listed below, from web.rs `announce`)
+    // and #alerter every error. Hook `textContent` to see every write, not only the last.
+    const announcer = document.querySelector("#announcer");
+    const alerter = document.querySelector("#alerter");
+    const pageMessages = [
+      /^Choose your Dragon Quest IX ROM/, /^Reading .*\u2026/, /^ROM read locally/,
+      /^Save read locally/, /^Recording this session/, /^Record saved as /,
+      /: replaying \d+ recorded steps/, /: \d+ recorded steps \(seed/,
+      /^New game: loading the prologue/, /^Play recording: choose/,
+    ];
+    const textContent = Object.getOwnPropertyDescriptor(Node.prototype, "textContent");
+    Object.defineProperty(status, "textContent", {
+      configurable: true,
+      get() { return textContent.get.call(this); },
+      set(value) {
+        textContent.set.call(this, value);
+        if (pageMessages.some((pattern) => pattern.test(value))) {
+          // A fresh text node each time: the same message twice is announced twice.
+          announcer.textContent = "";
+          setTimeout(() => { announcer.textContent = value; }, 50);
+        }
+      },
+    });
+    // web.rs sets the kind after the text: report an error once both are there.
+    new MutationObserver(() => {
+      const text = status.dataset.kind === "error" ? status.textContent : "";
+      if (alerter.textContent !== text) alerter.textContent = text;
+    }).observe(status, { attributes: true, attributeFilter: ["data-kind"], childList: true });
     try {
       const { default: init } = await import("./pkg/dq9-app.js");
       await init();

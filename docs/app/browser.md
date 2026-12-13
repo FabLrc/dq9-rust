@@ -33,6 +33,13 @@ key set, so the hero does not keep walking. Errors (unreadable file,
 ROM that is not `YDQP01`, missing graphics engine) are shown in red in `#status`;
 a rejected ROM disables "New game" again.
 
+Keyboard and screen readers (audit below): after a change of a setting **made with the keyboard** the
+focus stays on the control (the keyboard returns to the canvas only for a mouse change); **Tab leaves
+the canvas** (the game no longer sees Tab, whose only use was the developer camera-mode toggle); the
+canvas is announced as an application named "Dragon Quest IX game screen" and shows a yellow outline
+when it has the focus from the keyboard; a hidden live region announces the page's own messages and
+errors, never the engine's status lines.
+
 The ROM and save fields are cleared as soon as a file is read: choosing the same
 path again (same ROM after an error, same save after "New game") therefore triggers
 a new `change` and replaces the current game. Without this the browser sends no
@@ -275,3 +282,55 @@ Evidence: `build/evidence/j5-web-title/run2/` (`console.log`, `network.log`, `st
 window boots on the title and the creation screen when none of `--new-game`, `--save`, `--map`,
 `--event` or `--battle` is given; the page always starts a field (or, from "New game" or
 `?newgame=1`, the prologue with the default hero).
+
+## Keyboard and accessibility audit (`web-accessibility`, December 13, 2026)
+
+**Tool.** `node scripts/web-accessibility.mjs --out <dir> [--rom <ROM>]`: Edge 159.0.4402.55 over the
+DevTools protocol (Node 22+, no npm package), the page served from `crates/dq9-app/web` on 127.0.0.1
+with the debug wasm bundle (`cargo build -p dq9-app --target wasm32-unknown-unknown`, then
+`wasm-bindgen` as above), so the real `web.rs` handlers run. Every key is a real key event
+(`Input.dispatchKeyEvent`); the accessibility tree is Chromium's (`Accessibility.getFullAXTree`), the
+data NVDA/JAWS read. "What a screen reader hears" is the script's composition of name, role and
+state from that tree (**an emulation: no real NVDA or JAWS was run**). Chromium localises native
+controls: the file inputs' "no file selected" text is French in the evidence. The script exits 1
+when a check fails; with `--rom` the ROM is chosen through the page's own `<input type=file>`.
+No request left the page's origin in either run.
+
+**Focus order** (Tab, no ROM; with a ROM "New game" joins, as `web.rs` enables it): details summary
+(help) > ROM > Save > Play recording > Time of day > Screens layout > the nine effect checkboxes
+(FXAA ... glass panels) > Field screen assignment > New game > the game canvas. That is the visual
+order. Disabled controls are skipped (the page enables them after the engine loads; New game
+after the ROM is read). Space/Enter operate the file buttons, the checkboxes and New game;
+arrows change the selects. Every control but the canvas showed the browser's default focus ring.
+
+**Defects found** (`before/`: the unchanged page, 12 failed checks) **and fixed** (`after/`, 0):
+
+| Defect | Before | Fix in `index.html` |
+|---|---|---|
+| Keyboard trap | on the canvas, Tab never moved the focus (`defaultPrevented` true): winit prevents the default of Tab (the game also reads it) | the page stops `Tab` before it reaches the canvas; Shift+Tab goes to New game |
+| Canvas not exposed | role Canvas, no name, `outline: none`: nothing said or shown on focus | `role=application`, `aria-label`, a hidden key description, `canvas:focus-visible` outline (2 px yellow, inside the edge) |
+| Focus stolen by the keyboard | every change of a select or checkbox (`focus_canvas`) sent the focus to the canvas: one ArrowDown in a select, one Space on a checkbox, and the keyboard user lost their place | a `change` listener after the handlers gives the focus back to the control when the last input was a key (a mouse change still hands the game the keyboard) |
+| Messages never heard | `#status` was the live region, and the engine overwrites the player's message in the same task: "ROM read locally" and "New game: loading the prologue…" were replaced by "battle: world generators seeded…" before any announcement; the engine's lines (music, events, sound effects: 5 in one session) were announced instead | `#status` is plain visible text; a hidden `role=status` `#announcer` gets the page's own messages (matched in the script, they come from `web.rs` `announce`), a `role=alert` `#alerter` every error; the `textContent` of `#status` is hooked to see every write |
+| Ambiguous names | "Time", "Screens" (the layout) and "Field" (the screens assignment) | `aria-label` "Time of day", "Screens layout", "Field screen assignment": each contains its visible label |
+
+**What a screen reader announces now** (`after/ax-outline-rom-read.txt`, `after/live-region.json`):
+"ROM (.nds):, button" ... "Time of day, combo box, night", "Screens layout, combo box, Enhanced",
+"FXAA, check box, checked", "Field screen assignment, combo box, 3D on top (port)", "New game, button",
+"Dragon Quest IX game screen, application" with its description (the keys), and polite announcements
+"Choose your Dragon Quest IX ROM (.nds); ...", "Reading <file> (256 MiB)...", "ROM read locally (256
+MiB); it does not leave this browser.", "New game: loading the prologue..." (four in the session; the
+five engine lines stay visible in `#status` and silent). Decorative: the `<details>` text is
+content, not decoration; nothing needed `aria-hidden`.
+
+**Open** (a Rust hook: not changed here). The page recognises its own messages by text, so a new
+`announce` message in `web.rs` is silent until its pattern is added to `pageMessages`; the clean
+fix is for `web.rs::announce` to write `#announcer` and `error` to `#alerter` itself. The
+recording indicator's "●" and "▶" glyphs are read aloud (`#recording` is written by `web.rs`). The
+game itself (canvas, menus, messages) has no text alternative: a screen reader user hears nothing of
+the play. A Tab-based camera toggle is gone from the page (native keeps it).
+
+Evidence: `build/evidence/web-accessibility/{before,after}/` (`focus-order-rom.txt` `03ca6bc0c762` /
+`c4cf95cd4b65`, `ax-outline-rom-read.txt` `fd1c9a13b7e0` / `0879eb566a8d`, `live-region.json`
+`85631fc75df1` / `bfdf6b86583c`, `result.json` `ee57719d7374` / `2f8ac7cff15e`, focus screenshots
+`before/shots/18-norom-tab18-dq9.png` `d8faa31dad24`, `after/shots/18-norom-tab18-dq9.png`
+`e3dd0901e75a`; the manifest is `build/evidence/web-accessibility/manifest.json`).
