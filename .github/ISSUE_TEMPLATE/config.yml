@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Current status and next steps
+    url: https://github.com/FabLrc/dq9-rust/blob/main/docs/status.md
+    about: What works today, what is in progress and what is blocked.
+  - name: Running the application
+    url: https://github.com/FabLrc/dq9-rust/blob/main/docs/app.md
+    about: Build, ROM setup, native and Web options, controls.
+  - name: Reverse-engineering resources and licences
+    url: https://github.com/FabLrc/dq9-rust/blob/main/docs/external-resources.md
+    about: Decompilation, wiki, emulator and reuse rules.

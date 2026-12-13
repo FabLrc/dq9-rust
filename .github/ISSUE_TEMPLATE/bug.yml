@@ -1,0 +1,96 @@
+name: Bug report
+description: Something in the port crashes, renders wrongly or diverges from the original
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not attach a ROM, a save, extracted assets or long game text. Describe the symptom;
+        a screenshot of the port is fine. If the bug is about the original game rather than
+        this port, say so.
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Release tag, or the output of `git rev-parse --short HEAD`.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - "Windows (native)"
+        - "macOS (native)"
+        - "Linux (native)"
+        - "Web (browser)"
+    validations:
+      required: true
+
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      description: Only for the Web build.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - "formats: nds-rom / dq9-formats"
+        - "core: dq9-core"
+        - "render: dq9-render"
+        - "audio: dq9-audio"
+        - "app / web: dq9-app"
+        - "reverse engineering: re/, docs/re/"
+        - "docs / tooling / CI"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. `cargo run -p dq9-app --release -- --new-game`
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, screenshots, recordings
+      description: Drag images here. A `.dq9rec` recording is welcome; a ROM or save is not.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Confirmation
+      options:
+        - label: I searched the existing issues.
+          required: true
+        - label: This report contains no ROM, save file, extracted asset or long game-text excerpt.
+          required: true

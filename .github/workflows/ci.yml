@@ -16,13 +16,10 @@ on:
       - 're/symbols.txt'
       - 're/ghidra_scripts/**'
       - 'rom/**'
+  # No path filter on pull requests: the branch ruleset requires these checks, and a
+  # skipped check would stay pending forever on a docs-only pull request. Pushes to main
+  # still skip documentation-only changes.
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
-      - 're/symbols.txt'
-      - 're/ghidra_scripts/**'
-      - 'rom/**'
 
 permissions:
   contents: read

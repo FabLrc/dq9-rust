@@ -339,6 +339,15 @@ It prints the European address and name, the USA address, the source path and an
 | [`docs/re/tools.md`](docs/re/tools.md) | Ghidra query cache, European address to USA decompilation source |
 | [`AGENTS.md`](AGENTS.md) | context and rules for development agents |
 
+## Contributing
+
+Anyone can contribute: bug reports, documentation, tests on synthetic data, format parsers,
+tooling, rendering and reverse engineering. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for the
+setup, the rules and the pull-request flow; pick an issue labelled
+[`good first issue`](https://github.com/FabLrc/dq9-rust/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
+or an open roadmap item. AI-assisted contributions are welcome under the same rules; agents
+must read [`AGENTS.md`](AGENTS.md).
+
 ## Legal
 
 This project contains and distributes **no game files**: no ROM, no extracted assets, no

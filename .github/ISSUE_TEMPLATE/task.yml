@@ -1,0 +1,104 @@
+name: Task
+description: A self-contained change with a clear acceptance check
+title: "task: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [CONTRIBUTING.md](https://github.com/FabLrc/dq9-rust/blob/main/CONTRIBUTING.md)
+        before filing. One issue = one task that someone can claim and finish. Do not paste a
+        ROM, a save, extracted assets or long game text.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of the repository does this touch?
+      options:
+        - "formats: nds-rom / dq9-formats"
+        - "core: dq9-core"
+        - "render: dq9-render"
+        - "audio: dq9-audio"
+        - "app / web: dq9-app"
+        - "reverse engineering: re/, docs/re/"
+        - "docs / tooling / CI"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: size
+    attributes:
+      label: Expected size
+      options:
+        - "small: a few files, no ROM needed (good first issue)"
+        - "medium: one subsystem"
+        - "large: several subsystems; discuss before coding"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: rom
+    attributes:
+      label: ROM required?
+      options:
+        - "no"
+        - "yes: needs the European ROM (YDQP01), melonDS or Ghidra"
+    validations:
+      required: true
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: One or two sentences. What should be true when this is done?
+      placeholder: "`dq9re info` prints which ROM file it tried and why the game code is wrong."
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Existing code, docs, addresses, evidence. Link the files; do not paste game data.
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Expected scope
+      description: Files or globs you expect to touch. Name shared files (CONTRIBUTING.md lists them).
+      placeholder: |
+        crates/dq9re/src/main.rs
+        crates/dq9re/src/rom.rs
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance
+      description: Observable result and the exact command(s) that prove it.
+      placeholder: |
+        `cargo dq9re info --rom missing.nds` exits 1 and names the path and `YDQP01`.
+        `cargo test -p dq9re` passes.
+    validations:
+      required: true
+
+  - type: textarea
+    id: excluded
+    attributes:
+      label: Out of scope
+      description: What this issue deliberately does not do.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Confirmation
+      options:
+        - label: I read CONTRIBUTING.md.
+          required: true
+        - label: This issue contains no ROM, save file, extracted asset or long game-text excerpt.
+          required: true
