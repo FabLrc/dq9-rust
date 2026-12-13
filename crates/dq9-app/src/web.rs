@@ -51,6 +51,35 @@ fn set_status(text: &str, kind: &str) {
     }
 }
 
+/// What a screen reader hears: a page message goes to the polite `#announcer`, an error to the
+/// `role=alert` `#alerter`. The caller names the region; `index.html`'s `dq9Announce` owns the
+/// live-region semantics (a fresh text node, so a repeated message is announced again). Only
+/// the messages the player caused are spoken: the engine's progress lines (`status` without a
+/// `Notice`) go to `#status` alone, so they never interrupt the play.
+fn speak(text: &str, kind: &str) {
+    let hook = web_sys::window()
+        .and_then(|window| js_sys::Reflect::get(&window, &"dq9Announce".into()).ok())
+        .and_then(|hook| hook.dyn_into::<js_sys::Function>().ok());
+    if let Some(hook) = hook {
+        let _ = hook.call2(
+            &wasm_bindgen::JsValue::UNDEFINED,
+            &text.into(),
+            &kind.into(),
+        );
+        return;
+    }
+    // A page older than this binary has no hook (Pages ships both together): write the region
+    // itself rather than stay silent.
+    let id = if kind == "error" {
+        "alerter"
+    } else {
+        "announcer"
+    };
+    if let Some(region) = document().and_then(|d| d.get_element_by_id(id)) {
+        region.set_text_content(Some(text));
+    }
+}
+
 /// Enables or disables a page control without pulling in `HtmlButtonElement`.
 fn set_disabled(id: &str, disabled: bool) {
     if let Some(el) = document().and_then(|d| d.get_element_by_id(id)) {
@@ -103,6 +132,7 @@ pub fn status(message: &str) {
     match player_text(message) {
         Some((notice, text)) => {
             set_status(&text, "error");
+            speak(&text, "error");
             match notice {
                 Notice::Rom => set_disabled("newgame", true),
                 Notice::Gpu | Notice::Window => {
@@ -127,12 +157,14 @@ pub fn status(message: &str) {
 fn announce(message: &str) {
     web_sys::console::log_1(&message.into());
     set_status(message, "info");
+    speak(message, "info");
 }
 
 /// Shows a web-layer error (file read, missing control, engine import) in the error style.
 pub fn error(message: &str) {
     web_sys::console::error_1(&message.into());
     set_status(message, "error");
+    speak(message, "error");
 }
 
 /// The pilot session's progress line: its own `#session` element when the page has one (the

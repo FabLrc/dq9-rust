@@ -110,8 +110,9 @@
     <button id="newgame" type="button" disabled>New game</button>
     <span id="status" data-kind="info">loading the engine…</span>
     <span id="session" hidden></span>
-    <!-- What a screen reader announces: the page's own messages (see the script), not the
-         engine's status lines that also scroll through #status. -->
+    <!-- What a screen reader announces: written by web.rs through `window.dq9Announce` (the
+         player's own messages into #announcer, errors into #alerter), never copied from the
+         engine's status lines. -->
     <div id="announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
     <div id="alerter" class="sr-only" role="alert"></div>
   </header>
@@ -119,7 +120,8 @@
     <canvas id="dq9" tabindex="0" role="application" aria-label="Dragon Quest IX game screen"
             aria-describedby="keys-help"></canvas>
     <p id="keys-help" class="sr-only">Arrow keys walk, Enter or Space talk and advance messages,
-      I opens the field menu, Q and E turn the camera, M mutes the sound. Tab leaves the game.</p>
+      I opens the field menu, Q and E turn the camera, M mutes the sound. Tab leaves the game
+      for the page's controls (the developer camera-mode toggle is native-only).</p>
   </main>
   <script type="module">
     // The record download (web.rs calls this through `Reflect`): a Blob the browser saves, so
@@ -158,8 +160,9 @@
     }, { capture: true });
     // Tab must leave the canvas: the game also reads Tab (camera mode, `app/input.rs`) and winit
     // prevents the default of every key it handles, which would trap the keyboard there. The
-    // page keeps the key for itself, so the game no longer sees Tab (its camera-mode toggle is
-    // a developer feature, not part of the page's help).
+    // page keeps the key for itself, so the game no longer sees Tab. That developer camera-mode
+    // toggle therefore stays on the native window only: Tab belongs to the browser here (the
+    // canvas description says so), and the mode has no page control to expose it (docs/app/browser.md).
     document.addEventListener("keydown", (event) => {
       if (event.key === "Tab" && event.target.id === "dq9") {
         event.stopPropagation();
@@ -179,38 +182,22 @@
         control.focus();
       }
     });
-    // Screen-reader announcements. web.rs writes the player's own messages ("announce") and the
-    // engine's progress lines ("status": music, events, sound effects) to #status alike, so a
-    // live region on #status would read the engine's chatter aloud and a message the engine
-    // overwrites in the same task would never be heard. #status stays the visible text; the
-    // hidden #announcer receives the page's own messages (listed below, from web.rs `announce`)
-    // and #alerter every error. Hook `textContent` to see every write, not only the last.
+    // Screen-reader announcements. web.rs names the region (`announce`, `error`, and the engine
+    // errors it presents in plain words call `window.dq9Announce`), so no text matching in the
+    // page decides what is spoken: a new message in web.rs is announced as soon as it calls the
+    // hook. #status stays the visible line and never becomes a live region (the engine's
+    // progress lines are not spoken). Clearing the region and writing a fresh text node makes a
+    // repeated message announced again; a pending write is cancelled so a later message never
+    // loses to an earlier one's timer.
     const announcer = document.querySelector("#announcer");
     const alerter = document.querySelector("#alerter");
-    const pageMessages = [
-      /^Choose your Dragon Quest IX ROM/, /^Reading .*\u2026/, /^ROM read locally/,
-      /^Save read locally/, /^Recording this session/, /^Record saved as /,
-      /: replaying \d+ recorded steps/, /: \d+ recorded steps \(seed/,
-      /^New game: loading the prologue/, /^Play recording: choose/,
-    ];
-    const textContent = Object.getOwnPropertyDescriptor(Node.prototype, "textContent");
-    Object.defineProperty(status, "textContent", {
-      configurable: true,
-      get() { return textContent.get.call(this); },
-      set(value) {
-        textContent.set.call(this, value);
-        if (pageMessages.some((pattern) => pattern.test(value))) {
-          // A fresh text node each time: the same message twice is announced twice.
-          announcer.textContent = "";
-          setTimeout(() => { announcer.textContent = value; }, 50);
-        }
-      },
-    });
-    // web.rs sets the kind after the text: report an error once both are there.
-    new MutationObserver(() => {
-      const text = status.dataset.kind === "error" ? status.textContent : "";
-      if (alerter.textContent !== text) alerter.textContent = text;
-    }).observe(status, { attributes: true, attributeFilter: ["data-kind"], childList: true });
+    const pending = new Map();
+    window.dq9Announce = (text, kind) => {
+      const region = kind === "error" ? alerter : announcer;
+      clearTimeout(pending.get(region));
+      region.textContent = "";
+      pending.set(region, setTimeout(() => { region.textContent = text; }, 50));
+    };
     try {
       const { default: init } = await import("./pkg/dq9-app.js");
       await init();

@@ -35,10 +35,12 @@ a rejected ROM disables "New game" again.
 
 Keyboard and screen readers (audit below): after a change of a setting **made with the keyboard** the
 focus stays on the control (the keyboard returns to the canvas only for a mouse change); **Tab leaves
-the canvas** (the game no longer sees Tab, whose only use was the developer camera-mode toggle); the
+the canvas** for the page's controls, which is why the game's Tab camera-mode toggle is **native-only**
+(§ [Announcements from Rust](#announcements-from-rust-web-announce-december-13-2026)); the
 canvas is announced as an application named "Dragon Quest IX game screen" and shows a yellow outline
-when it has the focus from the keyboard; a hidden live region announces the page's own messages and
-errors, never the engine's status lines.
+when it has the focus from the keyboard; `web.rs` writes the hidden live regions itself (a page message
+into `#announcer`, an error into `#alerter`, through `window.dq9Announce`), so a message is announced
+as soon as the code that shows it calls the hook, and the engine's status lines never are.
 
 The ROM and save fields are cleared as soon as a file is read: choosing the same
 path again (same ROM after an error, same save after "New game") therefore triggers
@@ -353,7 +355,7 @@ arrows change the selects. Every control but the canvas showed the browser's def
 | Keyboard trap | on the canvas, Tab never moved the focus (`defaultPrevented` true): winit prevents the default of Tab (the game also reads it) | the page stops `Tab` before it reaches the canvas; Shift+Tab goes to New game |
 | Canvas not exposed | role Canvas, no name, `outline: none`: nothing said or shown on focus | `role=application`, `aria-label`, a hidden key description, `canvas:focus-visible` outline (2 px yellow, inside the edge) |
 | Focus stolen by the keyboard | every change of a select or checkbox (`focus_canvas`) sent the focus to the canvas: one ArrowDown in a select, one Space on a checkbox, and the keyboard user lost their place | a `change` listener after the handlers gives the focus back to the control when the last input was a key (a mouse change still hands the game the keyboard) |
-| Messages never heard | `#status` was the live region, and the engine overwrites the player's message in the same task: "ROM read locally" and "New game: loading the prologue…" were replaced by "battle: world generators seeded…" before any announcement; the engine's lines (music, events, sound effects: 5 in one session) were announced instead | `#status` is plain visible text; a hidden `role=status` `#announcer` gets the page's own messages (matched in the script, they come from `web.rs` `announce`), a `role=alert` `#alerter` every error; the `textContent` of `#status` is hooked to see every write |
+| Messages never heard | `#status` was the live region, and the engine overwrites the player's message in the same task: "ROM read locally" and "New game: loading the prologue…" were replaced by "battle: world generators seeded…" before any announcement; the engine's lines (music, events, sound effects: 5 in one session) were announced instead | `#status` is plain visible text; a hidden `role=status` `#announcer` takes the page's own messages and a `role=alert` `#alerter` every error. `web-accessibility` matched the texts in the page; `web-announce` replaced that with the `window.dq9Announce(text, kind)` hook `web.rs` calls (below) |
 | Ambiguous names | "Time", "Screens" (the layout) and "Field" (the screens assignment) | `aria-label` "Time of day", "Screens layout", "Field screen assignment": each contains its visible label |
 
 **What a screen reader announces now** (`after/ax-outline-rom-read.txt`, `after/live-region.json`):
@@ -365,15 +367,64 @@ MiB); it does not leave this browser.", "New game: loading the prologue..." (fou
 five engine lines stay visible in `#status` and silent). Decorative: the `<details>` text is
 content, not decoration; nothing needed `aria-hidden`.
 
-**Open** (a Rust hook: not changed here). The page recognises its own messages by text, so a new
-`announce` message in `web.rs` is silent until its pattern is added to `pageMessages`; the clean
-fix is for `web.rs::announce` to write `#announcer` and `error` to `#alerter` itself. The
+**Open**. The
 recording indicator's "●" and "▶" glyphs are read aloud (`#recording` is written by `web.rs`). The
 game itself (canvas, menus, messages) has no text alternative: a screen reader user hears nothing of
-the play. A Tab-based camera toggle is gone from the page (native keeps it).
+the play. A Tab-based camera toggle is gone from the page (native keeps it, § "Announcements from
+Rust").
 
 Evidence: `build/evidence/web-accessibility/{before,after}/` (`focus-order-rom.txt` `03ca6bc0c762` /
 `c4cf95cd4b65`, `ax-outline-rom-read.txt` `fd1c9a13b7e0` / `0879eb566a8d`, `live-region.json`
 `85631fc75df1` / `bfdf6b86583c`, `result.json` `ee57719d7374` / `2f8ac7cff15e`, focus screenshots
 `before/shots/18-norom-tab18-dq9.png` `d8faa31dad24`, `after/shots/18-norom-tab18-dq9.png`
 `e3dd0901e75a`; the manifest is `build/evidence/web-accessibility/manifest.json`).
+
+## Announcements from Rust (`web-announce`, December 13, 2026)
+
+**Defect** (issue #65). `web-accessibility` (`29e0958`) left two things open: the page recognised the
+player's messages by matching `#status` text with a list of regular expressions in `index.html`, so a
+new `announce` in `web.rs` stayed silent until its pattern was added; and Tab, kept by the page to leave
+the canvas, no longer reached the game's developer camera-mode toggle.
+
+**Fix.** `web.rs::speak(text, kind)` calls one page hook, `window.dq9Announce(text, kind)`, from the
+three places that speak: `announce` (a page message, into the polite `#announcer`), `error` (a web-layer
+error, into `role=alert #alerter`) and `status` when the engine error is one the page presents in plain
+words (`player_text`'s `Notice`, also into `#alerter`). The engine's progress lines (`status` without a
+`Notice`: music, events, sound effects, battle seeds) never call it, so the audit's twenty-four Enter
+presses during the prologue produce no announcement. `index.html` holds no message list any more: the
+hook clears the named region, writes a fresh text node 50 ms later (a repeated message is announced
+again) and cancels a pending write, so a later message never loses to an earlier one's timer. `#status`
+keeps its visible line and is not a live region. A page older than the binary (both ship together) has
+no hook; `speak` then writes the region itself rather than stay silent.
+
+**Tab.** The toggle stays on the native window only, and that is the documented resolution: Tab must
+leave the canvas (winit prevents the default of every key it handles, the browser trap `web-accessibility`
+fixed), the game reads Tab only for the developer camera modes (`app/input.rs`), and the page has no
+control that reaches the camera. `web.rs` and the page's `#keys-help` say so; the intro paragraph now
+reads "Tab leaves the game for the page's controls (the developer camera-mode toggle is native-only)".
+
+**Checks added to `scripts/web-accessibility.mjs`.** `window.dq9Announce` is a function and `#status`
+carries no `textContent` hook (the two checks that fail on the old page, `before/new-checks/`); the ROM
+read and "New game" are announced **through `#announcer`** (the region is asserted, not just the text);
+a file that is not the game (`not-a-dq9-rom.nds`, 34 bytes, written into the evidence directory) reaches
+`#alerter` with `web.rs`'s own words, and `#status` shows the same text in the error style; no live
+region receives the same text twice. The Time selector's probe now accepts the one refusal the page
+documents: a map's entry clock commands pin the phase, so `App::sync_time_select` puts the selector back
+on the HUD's phase (`#dq9[data-time]`), which the old check counted as a failure (`before/old-checks/`,
+`2 -> 2` while the HUD said day).
+
+**Run** (debug wasm bundle, Edge over the DevTools protocol, the European ROM through the page's file
+input): `before/old-checks/` is the old page and old script (the old suite's only failure is the Time
+refusal above), `before/new-checks/` the old page under the new checks (2 failures: the hook, the
+`textContent` hook), `after/` the fixed page: **0 failures**, 5 same-origin requests, no console error,
+and the composed "hears" lines carry `status "..."` with `StaticText "ROM read locally (256 MiB); it does
+not leave this browser."` as its child (`after/ax-outline-rom-read.txt`). The live regions recorded over
+the session (`after/live-region.json`): four `#announcer` messages ("Choose your Dragon Quest IX ROM
+(.nds); …", "Reading …", "ROM read locally (256 MiB) …", "New game: loading the prologue…"), then the
+junk file's "ROM read locally (0 MiB) …" and its `#alerter` "This file is not a European Dragon Quest IX
+ROM (YDQP01)." — each once.
+
+Evidence: `build/evidence/web-announce/{before/old-checks,before/new-checks,after}/` (`result.json`
+`6e79a33d494a` / `e5470a29c562` / `2388d7cc40c1`, `live-region.json` `1dea6f167482` /
+`fa8adc29c679`, `ax-outline-rom-read.txt` `c6a6bc511701`, `after/shots/44-not-a-rom.png`; the manifest is
+`build/evidence/web-announce/manifest.json`).

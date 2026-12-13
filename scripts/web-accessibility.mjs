@@ -10,8 +10,9 @@
 //     the focus is visible (:focus-visible, outline) and a screenshot per stop (shots/);
 //   - activation.json: Enter/Space/arrow on each control, with where the focus went and what
 //     the live region received;
-//   - live-region.json: every mutation of #status over the session (what a polite live region
-//     announces) and the network requests (the page must make none beyond its own origin).
+//   - live-region.json: every mutation of #status over the session, every text written into the
+//     hidden live regions (#announcer/#alerter, written by web.rs through `window.dq9Announce`)
+//     and the network requests (the page must make none beyond its own origin).
 // With --rom the ROM is chosen through the page's own <input type=file> (read by the browser,
 // not uploaded) so the controls that wait for it, the live announcements and the game's focus
 // capture can be audited too.
@@ -408,7 +409,9 @@ if (rom) {
   check(ids.indexOf("newgame") < ids.indexOf("dq9"), "New game comes before the canvas");
   const expected = ["summary", "rom", "save", "recordfile", "time", "layout", "fxaa", "contact-shadows", "bloom", "tonemapping", "grading", "vignette", "dithering", "edge-accent", "glass", "screens", "newgame", "dq9"];
   check(JSON.stringify(ids.slice(0, expected.length)) === JSON.stringify(expected), `Tab order is the visual order: ${ids.join(" > ")}`);
-  check(await evaluate(`window.__live.some((l) => /ROM read locally/.test(l.text))`), "the ROM read is announced by a live region (\"ROM read locally\")");
+  check(await evaluate(`window.__live.some((l) => l.region === "announcer" && /ROM read locally/.test(l.text))`), "the ROM read is announced through #announcer");
+  check(await evaluate(`typeof window.dq9Announce === "function"`), "the page exposes the dq9Announce hook web.rs calls");
+  check(await evaluate(`!Object.getOwnPropertyDescriptor(document.querySelector("#status"), "textContent")`), "the page no longer hooks #status textContent to guess what to announce");
 
   // Keyboard activation of the selects and checkboxes: does the focus stay on the control?
   const probes = [];
@@ -427,14 +430,27 @@ if (rom) {
     const after = await focusInfo();
     const valueAfter = await evaluate(`(() => { const e = [...document.querySelectorAll("#${id}, [data-fx='${id}']")][0]; return e.type === "checkbox" ? e.checked : e.value; })()`);
     const statusAfter = await evaluate(`document.querySelector("#status").textContent`);
+    // The phase the HUD draws (#dq9[data-time], written by web.rs show_time_of_day): the Time
+    // selector mirrors it, so the option this phase names is the one a refused change returns to.
+    const hudPhase = await evaluate(`(() => {
+      const select = document.querySelector("#time");
+      const hud = document.querySelector("#dq9")?.dataset?.time;
+      if (!select || !hud) return null;
+      return [...select.options].find((o) => o.textContent.trim().toLowerCase() === hud.toLowerCase())?.value ?? null;
+    })()`);
     const entry = {
       label, id, key: keyName,
       focusBefore: before.id ?? before.fx ?? before.tag, focusAfter: after.id ?? after.fx ?? after.tag,
-      valueBefore, valueAfter, changed: valueBefore !== valueAfter,
+      valueBefore, valueAfter, changed: valueBefore !== valueAfter, hudPhase,
       statusBefore, statusAfter, shot: await shot(`${label}`),
     };
+    // A map's entry clock commands can pin the phase (App::apply_event_lighting) and
+    // App::sync_time_select then puts the selector back on it: the selection is refused, not
+    // swallowed, so the check is that the key either moved the value or the game's own phase
+    // came back.
+    entry.refused = !entry.changed && id === "time" && hudPhase !== null && valueAfter === hudPhase;
     probes.push(entry);
-    check(entry.changed, `${label}: the key changed the value (${valueBefore} -> ${valueAfter})`);
+    check(entry.changed || entry.refused, `${label}: the key changed the value (${valueBefore} -> ${valueAfter})${entry.refused ? ` or the game refused it back to the HUD's phase (${hudPhase})` : ""}`);
     check(entry.focusAfter === id, `${label}: the focus stays on the control after the change (now ${entry.focusAfter})`);
     return entry;
   };
@@ -455,7 +471,7 @@ if (rom) {
   await sleep(1500);
   const afterNewGame = await focusInfo();
   probes.push({ label: "newgame-enter", focusAfter: afterNewGame.id ?? afterNewGame.tag, status: await evaluate(`document.querySelector("#status").textContent`) });
-  check(await evaluate(`window.__live.some((l) => /New game/.test(l.text))`), "New game by Enter is announced by a live region");
+  check(await evaluate(`window.__live.some((l) => l.region === "announcer" && /New game/.test(l.text))`), "New game by Enter is announced through #announcer");
   await shot("after-new-game");
 
   // The canvas has the keyboard: Tab and Shift+Tab must still leave it.
@@ -487,6 +503,27 @@ if (rom) {
   result.liveDuringPlay.announcements = announced;
   say(`#status text changes while the prologue runs: ${entries.length}; live-region announcements: ${announced.length} in ${result.liveDuringPlay.seconds} s`);
   check(announced.length === 0, `engine status lines are not announced while playing (${announced.map((a) => a.text).slice(0, 3).join(" | ")})`);
+
+  // The error path: a file that is not the game reaches #alerter through the same hook, in
+  // web.rs's own words (no sentence the page has to know), in the error style and in #status.
+  for (let i = 0; i < 100; i++) {
+    if (!(await evaluate(`document.querySelector("#rom").disabled`))) break;
+    await sleep(100);
+  }
+  const junk = path.join(out, "not-a-dq9-rom.nds");
+  fs.writeFileSync(junk, "this is not a Dragon Quest IX ROM\n");
+  const docRead = await cdp("DOM.getDocument", { depth: 0 });
+  const romAgain = await cdp("DOM.querySelector", { nodeId: docRead.root.nodeId, selector: "#rom" });
+  await cdp("DOM.setFileInputFiles", { files: [junk], nodeId: romAgain.nodeId });
+  let alert = null;
+  for (let i = 0; i < 100 && !alert; i++) {
+    alert = (await evaluate(`window.__live.find((l) => l.region === "alerter") ?? null`));
+    await sleep(100);
+  }
+  const shownError = await evaluate(`({ text: document.querySelector("#status").textContent, kind: document.querySelector("#status").dataset.kind })`);
+  result.errorNotice = { alert, shownError, shot: await shot("not-a-rom") };
+  check(!!alert && /not a European Dragon Quest IX ROM/.test(alert.text), `an error reaches #alerter (${JSON.stringify(alert?.text)})`);
+  check(!!alert && shownError.kind === "error" && shownError.text === alert.text, `the visible status line shows the same error in the error style (${JSON.stringify(shownError.text)})`);
   writeJson("activation.json", probes);
 }
 writeJson("live-region.json", { statusText: await evaluate(`window.__status`), announced: await evaluate(`window.__live`) });
@@ -498,6 +535,11 @@ if (rom) {
   const spoken = (await evaluate(`window.__live`)).filter((e) => engineLine.test(e.text));
   check(shown.length > 0 && spoken.length === 0, `engine status lines shown in #status (${shown.length}) are not announced (${spoken.length})`);
 }
+// Nothing is spoken twice: one message per live-region write (a repeat would be the page's old
+// text matching and the new hook both writing, or the engine's lines leaking in).
+const spoken = await evaluate(`window.__live.map((l) => l.region + ": " + l.text)`);
+const repeats = spoken.filter((text, i) => spoken.indexOf(text) !== i);
+check(repeats.length === 0, `no live-region message is announced twice (${repeats.length}${repeats.length ? ": " + repeats.slice(0, 3).join(" | ") : ""})`);
 const foreign = requests.filter((u) => !u.startsWith(origin) && !u.startsWith("data:") && !u.startsWith("blob:") && u !== "about:blank");
 check(foreign.length === 0, `no request outside ${origin} (${foreign.length})`);
 fs.writeFileSync(path.join(out, "network.log"), requests.join("\n") + "\n");
