@@ -293,10 +293,10 @@ impl App {
         if self.party.field.is_empty() {
             return;
         }
-        let Some((leader, walking)) = self
+        let Some((leader, walking, angle)) = self
             .hero
             .as_ref()
-            .map(|hero| (hero.position_fx(), hero.is_walking()))
+            .map(|hero| (hero.position_fx(), hero.is_walking(), hero.angle()))
         else {
             return;
         };
@@ -307,9 +307,15 @@ impl App {
         // Bit 0 of a member's status word (`+0x130`): down; two down members space their
         // queues wider (`TRAIL_SPACING_DOWN`).
         let down: Vec<bool> = self.party.members.iter().map(|m| m.hp == 0).collect();
-        self.party
-            .field
-            .step(&self.collision, leader, walking, &down, TICKS);
+        self.party.field.step(
+            &self.collision,
+            leader,
+            walking,
+            angle,
+            u8::from(walking),
+            &down,
+            TICKS,
+        );
         for (index, follower) in self.party.field.followers().iter().enumerate() {
             let position = follower.hero().position();
             let angle = field::angle_of_yaw(follower.hero().yaw());

@@ -1086,6 +1086,8 @@ fn play_event_or_walk(
                 &loaded.collision,
                 hero.position_fx(),
                 hero.is_walking(),
+                hero.angle(),
+                u8::from(hero.is_walking()),
                 &[],
                 1,
             );

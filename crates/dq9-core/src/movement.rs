@@ -156,6 +156,22 @@ impl Hero {
         self.walking
     }
 
+    /// The character is in the air: its fall speed `+0xac` is not 0 (`0x020391ac` reads it
+    /// to copy the followed member's angle, `docs/re/movement.md`).
+    pub fn is_airborne(&self) -> bool {
+        self.body.fall != 0
+    }
+
+    /// The model angle and the wanted heading take `angle` at once, without the turn of
+    /// [`Hero::update`] (`0x02033874`: `+0x54` and `+0xae` = `ReduceAngle(angle)`). The
+    /// airborne follower rule calls it with the followed member's model angle; the animation
+    /// flag `+0xc4` bit 15 it also clears is not modelled.
+    pub fn snap_facing(&mut self, angle: i32) {
+        let angle = reduce_angle(angle);
+        self.angle = angle;
+        self.target = angle;
+    }
+
     /// The wall touched on the last step.
     pub fn wall(&self) -> Option<crate::collision::Wall> {
         self.body.wall

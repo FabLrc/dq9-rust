@@ -918,6 +918,14 @@ pub const TRAIL_FAST_SPEED: i32 = 0x24d;
 /// away (1.2 units at the normal spacing, 1.6 while both are down).
 pub const TRAIL_CATCH_UP: i32 = 0xb33;
 
+/// A member's state byte `+0xbe`, set by `Character_SetState` (`0x02033b78`): idle.
+pub const STATE_IDLE: u8 = 0;
+/// Walking (`Character_AdvanceWalk` `0x0203349c` advances only from this state).
+pub const STATE_WALK: u8 = 1;
+/// The battle-transition state. `0x020391ac` copies it from the followed member to every
+/// follower and returns before the queue, the facing and `+0xb4` (`Character_SetState(2)`).
+pub const STATE_MIRROR: u8 = 2;
+
 /// One follower's queue of the member it follows (`0x020391ac`): up to sixteen (x, z) pairs,
 /// a head and a tail. The rule appends the followed member's position when it is more than
 /// [`TRAIL_SPACING`] from the newest point, walks to the oldest one and consumes it within
@@ -1046,12 +1054,21 @@ pub struct Follower {
     heading: i32,
     /// `+0xb4`: the top speed the rule set at the end of the last update.
     max_speed: i32,
+    /// `+0xbe`: the state byte (`Character_SetState` `0x02033b78`); 1 walks, 2 is the
+    /// battle-transition state a member mirrors from the one it follows.
+    state: u8,
 }
 
 impl Follower {
     /// The follower's body (`+0x44`, `+0x54`; see [`Hero`]).
     pub fn hero(&self) -> &Hero {
         &self.hero
+    }
+
+    /// The state byte `+0xbe` the last rule pass left: [`STATE_IDLE`], [`STATE_WALK`] or
+    /// [`STATE_MIRROR`].
+    pub fn state(&self) -> u8 {
+        self.state
     }
 
     /// Horizontal distance covered on the last update, `fx32`; the application turns it into
@@ -1109,24 +1126,42 @@ impl PartyField {
             moved: 0,
             heading: angle,
             max_speed: 0,
+            state: STATE_IDLE,
         }));
     }
 
     /// One field update of every companion, leader first. `down` is the status bit 0 of each
     /// party member (`+0x130`), leader first: two members both down space their queue at
-    /// [`TRAIL_SPACING_DOWN`]. The order is the original's (`0x02037d8`: the generic update,
-    /// then the rule): the companion moves with the heading and top speed the rule asked for at
-    /// the end of the previous update, and the rule then reads the pose it has now.
+    /// [`TRAIL_SPACING_DOWN`]. `leader_angle` is the leader's model angle `+0x54` and
+    /// `leader_state` its state byte `+0xbe`, which the first companion copies from the member
+    /// it follows (the next ones read the previous companion's). The order is the original's
+    /// (`0x02037d8`: the generic update, then the rule): the companion moves with the heading
+    /// and top speed the rule asked for at the end of the previous update, and the rule then
+    /// reads the pose it has now.
+    ///
+    /// Two branches of `0x020391ac` come before the queue:
+    ///
+    /// - the followed member in [`STATE_MIRROR`] sets the companion to the same state
+    ///   (`Character_SetState(2)` `0x02033b78`) and the rule returns; leaving it sets the
+    ///   companion back to [`STATE_IDLE`] and the rule continues in the same update;
+    /// - a companion whose own fall speed `+0xac` is not 0 is airborne: in the walking branch
+    ///   its facing and model angle snap to the followed member's `+0x54` (`0x02033874`) and
+    ///   it takes [`STATE_IDLE`] instead of walking.
+    #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
         world: &CollisionWorld,
         leader: Fx3,
         leader_walking: bool,
+        leader_angle: i32,
+        leader_state: u8,
         down: &[bool],
         ticks: i32,
     ) {
         let mut followed = [leader[0], leader[2]];
         let mut moving = leader_walking;
+        let mut followed_angle = leader_angle;
+        let mut followed_state = leader_state;
         let mut followed_down = down.first().copied().unwrap_or(false);
         for (index, follower) in self.followers.iter_mut().enumerate() {
             let before = follower.hero.position_fx();
@@ -1137,26 +1172,49 @@ impl PartyField {
             let own = [after[0], after[2]];
             follower.moved = planar(own, [before[0], before[2]]);
             let own_down = down.get(index + 1).copied().unwrap_or(false);
-            let step = follower.trail.step(
-                own,
-                followed,
-                moving,
-                planar(own, followed),
-                own_down && followed_down,
-            );
-            match step.target {
-                Some(target) => {
+            if followed_state == STATE_MIRROR {
+                // 0x020391ac: the followed member is in state 2, so the companion takes it
+                // and the rule returns. `+0xb4` and the facing stay as they were; a state
+                // other than 1 does not walk (`0x0203349c`).
+                follower.state = STATE_MIRROR;
+                follower.max_speed = 0;
+            } else {
+                if follower.state == STATE_MIRROR {
+                    // `Character_SetState(0)` on the way out; the rule then continues.
+                    follower.state = STATE_IDLE;
+                }
+                let step = follower.trail.step(
+                    own,
+                    followed,
+                    moving,
+                    planar(own, followed),
+                    own_down && followed_down,
+                );
+                // `bVar10` of 0x020391ac: the own fall speed `+0xac`, read after the generic
+                // update; it forces the walking branch even with an empty queue.
+                let airborne = follower.hero.is_airborne();
+                if airborne {
+                    // 0x02033874: the facing and the model angle take the followed
+                    // member's `+0x54`; `Character_SetState(0)` then stands the companion.
+                    follower.hero.snap_facing(followed_angle);
+                    follower.heading = follower.hero.angle();
+                    follower.max_speed = 0;
+                    follower.state = STATE_IDLE;
+                } else if let Some(target) = step.target {
                     let delta = crate::fx::normalize([target[0] - own[0], 0, target[1] - own[1]]);
                     follower.heading = crate::fx::atan2(delta[0], delta[2]);
                     follower.max_speed = step.max_speed;
-                }
-                None => {
+                    follower.state = STATE_WALK;
+                } else {
                     follower.heading = follower.hero.angle();
                     follower.max_speed = 0;
+                    follower.state = STATE_IDLE;
                 }
             }
             followed = own;
             moving = follower.hero.is_walking();
+            followed_angle = follower.hero.angle();
+            followed_state = follower.state;
             followed_down = own_down;
         }
     }
@@ -1966,7 +2024,7 @@ mod trail_tests {
         let mut leader = [0, STAND_HEIGHT, 0];
         for _ in 0..120 {
             leader[2] -= 0x189 * 2;
-            field.step(&w, leader, true, &[], 2);
+            field.step(&w, leader, true, 0, STATE_WALK, &[], 2);
         }
         let zs: Vec<i32> = field
             .followers()
@@ -1980,7 +2038,97 @@ mod trail_tests {
         let mut solo = PartyField::default();
         solo.place(start, 0, 0);
         assert!(solo.is_empty());
-        solo.step(&w, leader, true, &[], 2);
+        solo.step(&w, leader, true, 0, STATE_WALK, &[], 2);
         assert!(solo.followers().is_empty());
+    }
+
+    /// A flat platform over a floor a whole unit below, so a character that walks off it
+    /// finds ground far below and falls (`CollisionWorld::resolve`, the ledge probes).
+    fn ledge() -> crate::collision::CollisionWorld {
+        use crate::testing::{floor, world};
+        let mut triangles = Vec::new();
+        triangles.extend_from_slice(&floor(200, 0));
+        triangles.extend_from_slice(&floor(3000, -256));
+        world(&triangles)
+    }
+
+    #[test]
+    fn an_airborne_follower_copies_the_leader_angle_and_stands() {
+        // 0x020391ac: `bVar10 = +0xac != 0` forces the walking branch, copies the followed
+        // member's model angle +0x54 through 0x02033874 (+0xae and +0x54 at once) and sets
+        // state 0 instead of walking.
+        use crate::collision::STAND_HEIGHT;
+        let w = ledge();
+        let mut field = PartyField::default();
+        let start = [0, STAND_HEIGHT, 0];
+        field.place(start, 0, 2);
+        let mut leader = [0, STAND_HEIGHT, 0];
+        // A facing the walk towards the queue's points would never give it (east, while the
+        // leader walks north).
+        let leader_angle = 0x2000;
+        let mut airborne = false;
+        for _ in 0..60 {
+            leader[2] -= 0x189 * 2;
+            field.step(&w, leader, true, leader_angle, STATE_WALK, &[], 2);
+            let first = &field.followers()[0];
+            if first.hero().is_airborne() {
+                airborne = true;
+                assert_eq!(
+                    first.hero().angle(),
+                    leader_angle,
+                    "the airborne companion copies the leader's model angle"
+                );
+                assert_eq!(first.state(), STATE_IDLE, "and stands, it does not walk");
+                break;
+            }
+        }
+        assert!(airborne, "the first companion never left the platform");
+    }
+
+    #[test]
+    fn a_state_two_member_mirrors_the_state_into_its_followers() {
+        // 0x020391ac: a followed member in state 2 makes the companion take state 2
+        // (Character_SetState(2), 0x02033b78) and the rule returns, before the queue, the
+        // facing and +0xb4; leaving state 2 sets the companion back to 0 and the rule
+        // continues in the same update.
+        use crate::collision::STAND_HEIGHT;
+        use crate::testing::{floor, world};
+        let w = world(&floor(30_000, 0));
+        let mut field = PartyField::default();
+        let start = [0, STAND_HEIGHT, 0];
+        field.place(start, 0, 3);
+        let leader = start;
+        for _ in 0..5 {
+            field.step(&w, leader, true, 0, STATE_MIRROR, &[], 2);
+        }
+        assert!(
+            field.followers().iter().all(|f| f.state() == STATE_MIRROR),
+            "every companion takes the followed member's state 2"
+        );
+        assert!(
+            field.followers().iter().all(|f| f.trail().gap() == 0),
+            "the rule returned before feeding the queue"
+        );
+        let before: Vec<i32> = field
+            .followers()
+            .iter()
+            .map(|f| f.hero().position_fx()[2])
+            .collect();
+        for _ in 0..5 {
+            field.step(&w, leader, true, 0, STATE_MIRROR, &[], 2);
+        }
+        let after: Vec<i32> = field
+            .followers()
+            .iter()
+            .map(|f| f.hero().position_fx()[2])
+            .collect();
+        assert_eq!(before, after, "a state-2 companion stands");
+        // The non-state-2 path: back to idle, then the rule runs again.
+        field.step(&w, leader, true, 0, STATE_WALK, &[], 2);
+        assert!(
+            field.followers().iter().all(|f| f.state() == STATE_IDLE),
+            "leaving the mirror returns every companion to state 0"
+        );
+        assert_eq!(STATE_MIRROR, 2);
     }
 }

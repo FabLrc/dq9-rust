@@ -1,6 +1,7 @@
 //! Movement and collision on the real game data; skipped when the ROM is absent.
 
 use dq9_core::fx;
+use dq9_core::party::{TRAIL_FAST_SPEED, TRAIL_SPACING_DOWN, TRAIL_TOP_SPEED};
 use dq9_core::{CollisionWorld, Hero, Input};
 use dq9_formats::Table;
 use dq9_formats::map::{self, Context, Map};
@@ -28,6 +29,11 @@ fn tables_and_constants_match_the_rom() {
     let main = |address: u32| word(&arm9.data, arm9.load_addr, address);
     // Top speed, corner-trap thresholds, camera turn limits.
     assert_eq!(main(0x0203_2fc4), dq9_core::movement::WALK_SPEED);
+    // The follow rule's speed bands and the wide spacing read by `0x020391ac`
+    // (`uRam02039710`, `iRam02039714`, `uRam02039718`).
+    assert_eq!(main(0x0203_9710), TRAIL_TOP_SPEED);
+    assert_eq!(main(0x0203_9714), TRAIL_SPACING_DOWN);
+    assert_eq!(main(0x0203_9718), TRAIL_FAST_SPEED);
     assert_eq!(main(0x0203_19e0), 0xfd7);
     assert_eq!(main(0x0203_19e4), 0x4cc);
     assert_eq!(main(0x020a_2718), 0xc91);

@@ -246,11 +246,34 @@ queue, the chain (member *i* follows *i − 1*, the leader being 0), the spacing
 too), the arrival, the three speeds and the catch-up; the field update runs on the same 30 Hz
 update as the hero (`App::step_field_party`, `app/map.rs`) and in the original's order
 (`0x02037d88`: the generic update first, then the rule, which sets the facing and `+0xb4` for
-the next one), each follower placed by `CollisionWorld::resolve` like the leader. A party of
-one has no companion and its path is unchanged. Tests:
+the next one), each follower placed by `CollisionWorld::resolve` like the leader. `PartyField::step`
+takes the leader's model angle `+0x54` and state byte `+0xbe` beside its pose, and each companion
+passes its own on to the next one. Two branches of `0x020391ac` come before the queue:
+
+- **Airborne.** The own fall speed `+0xac` (`bVar10`) is not 0: the companion copies the followed
+  member's model angle `+0x54` into its facing `+0xae` and model angle `+0x54` at once
+  (`0x02033874`, no `Character_TurnToFacing` turn), takes state 0 (`Character_SetState(0)`,
+  `0x02033b78`) instead of walking, and still feeds and consumes its queue. `Hero::is_airborne`
+  / `Hero::snap_facing`.
+- **State 2.** A followed member in state 2 (`+0xbe`; the battle transition) makes the companion
+  take state 2 (`Character_SetState(2)`) and the rule returns before the queue, the facing and
+  `+0xb4`. When the followed member leaves state 2, the companion is set back to 0 and the rule
+  continues in the same update. The mirror is the **state byte**, not a geometric axis; the
+  state-2 sub-object reattachment (`ov_017::021917f0`, two offset sets) is visual and not
+  modelled. The application has no state 2 of its own yet (no battle transition), so
+  `app/map.rs` passes `u8::from(hero.is_walking())` (0 or 1): the mirror is exercised by the
+  tests and ready for a caller that sets the state.
+
+A party of one has no companion and its path is unchanged. Tests:
 `dq9-core` `party::trail_tests` (spacing, stop, sharp turns, speeds, catch-up, the chain on a
-flat floor) and `app/map/tests.rs` `the_party_follows_the_leader_and_a_party_of_one_does_not`.
-Evidence (`build/evidence/v3-party-companions/`): `trail-tests.txt` (`880b33f6f306`, the rule's
+flat floor, an airborne companion copying the leader's angle, a state-2 member mirrored through
+the chain) and `app/map/tests.rs`
+`the_party_follows_the_leader_and_a_party_of_one_does_not`.
+Evidence for the two branches (`build/evidence/field-follower-angle/`): `trail-tests.txt`
+(`f353dfdd4bf4`, the rule's nine tests including the airborne angle copy and the state-2
+mirror), `rule-constants-rom.txt` (`70513af85763`, the ROM words at `0x02039710`/`14`/`18`) and
+`parity.txt` (`3684903c445e`, 2/2). The earlier evidence (`build/evidence/v3-party-companions/`):
+`trail-tests.txt` (`880b33f6f306`, the rule's
 seven tests and the member's rig test), `four-member-trace.txt` (`996109dd0f76`, the leader's
 `--walk` path and the three
 companions' poses, 314 fx moved per update at queue gap 1), `m01-four-walking.png`
@@ -264,9 +287,6 @@ the build before this batch).
   snap a member onto the leader, modes 0–2 fade it in walking to him) a script places the
   members; a cutscene is not played with the queue. `[unknown]`: which scripts set it (the
   setters are `0x020398b4`/`0x0203983c`, called from `ov_017`).
-- A follower that is airborne (fall speed `+0xac` ≠ 0) copies the followed member's angle and
-  stands instead of walking; a member in state 2 makes its followers take state 2. This port
-  keeps the queue running in both cases (a companion off a ledge walks in the air).
 - The gate `func_02046b08(...) != 0` in front of the catch-up branch is taken as true: the
   rule only runs on the field. `[hypothesis]` (its argument, `GameResources+0x36fc`, is not
   named).
