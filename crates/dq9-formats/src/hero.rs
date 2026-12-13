@@ -8,6 +8,8 @@
 //! record (`func_020de234`). This module resolves a [`HeroLook`] to part names; assembling and
 //! animating the parts is `dq9-render`'s job. No I/O.
 
+use std::collections::BTreeMap;
+
 use crate::Table;
 use crate::save::Character;
 use crate::save::EquipSlot;
@@ -54,6 +56,11 @@ pub struct HeroLook {
     pub gloves: Option<u16>,
     pub footwear: Option<u16>,
     pub headgear: Option<u16>,
+    /// The arm-skin item (14000..=14999 of `itemdt_def`) the save keeps at `+374`
+    /// (`func_02072afc` reads it as the twelfth halfword of the equipment block): the record
+    /// that colours and textures the bare arms when no gloves are worn. `None` is the
+    /// original's `< 0`, which falls back to the default arm record 8010.
+    pub arms_item: Option<u16>,
 }
 
 fn worn(id: u16, first: u16) -> Option<u16> {
@@ -80,6 +87,7 @@ impl HeroLook {
             gloves: None,
             footwear: Some(17120),
             headgear: Some(12805),
+            arms_item: None,
         }
     }
 
@@ -105,6 +113,7 @@ impl HeroLook {
             gloves: None,
             footwear: Some(17120),
             headgear: Some(12805),
+            arms_item: None,
         }
     }
 
@@ -126,6 +135,7 @@ impl HeroLook {
             gloves: slot(EquipSlot::Arms, 15000),
             footwear: slot(EquipSlot::Feet, 17000),
             headgear: slot(EquipSlot::Head, 12000),
+            arms_item: worn(u16::from_le_bytes([c.bytes()[374], c.bytes()[375]]), 14000),
         }
     }
 }
@@ -430,6 +440,21 @@ impl Outfit {
     /// `chara_pc.gp2`. A worn item without a part (the wiki lists such legwear ids) falls back
     /// to the underclothes or to nothing.
     pub fn resolve(look: &HeroLook, models: &ItemModels<'_>, has: impl Fn(&str) -> bool) -> Self {
+        Self::resolve_with(look, models, None, has)
+    }
+
+    /// [`resolve`](Self::resolve) with the armour table (`itemdt_b`, parsed like `itemdt_def`):
+    /// a hero without gloves draws its arms with `p_a<model number of the armour record>`
+    /// (`func_02072ea4` with `param_3 == 5`: when the gloves word is 8010 or negative the
+    /// number comes from `records[0]`, the armour's record, not from the arm item); the
+    /// number follows the sex, so a woman in armour 13390 (model 390) takes `p_a390` while
+    /// her arm item 14390 is model 391. Without the table the armour's item number stands in.
+    pub fn resolve_with(
+        look: &HeroLook,
+        models: &ItemModels<'_>,
+        armours: Option<&ItemModels<'_>>,
+        has: impl Fn(&str) -> bool,
+    ) -> Self {
         let model = |name: &str| has(&format!("{name}.nsbmd"));
         let texture = |name: &str| has(&format!("{name}.nsbtx"));
         let part = |id: Option<u16>| id.and_then(item_part).filter(|p| model(p));
@@ -482,6 +507,13 @@ impl Outfit {
             .and_then(item_part)
             .filter(|p| texture(p))
             .or_else(|| {
+                let armour = look.armour?;
+                armours
+                    .and_then(|table| table.model(armour, look.sex))
+                    .map(|(_, n)| format!("p_a{n:03}"))
+                    .filter(|p| texture(p))
+            })
+            .or_else(|| {
                 look.armour
                     .map(|a| format!("p_a{:03}", number(a)))
                     .filter(|p| texture(p))
@@ -496,6 +528,137 @@ impl Outfit {
             arms_texture,
             feet_texture,
         }
+    }
+}
+
+/// Default records `func_02072afc` substitutes for an empty slot (all in `itemdt_def`):
+/// armour 1000 (slot 0), legwear 8001 (slot 1), footwear 994 (slot 6) and arms 8010 (slot 4
+/// when neither gloves nor an arm item are set). Literals at `0x02072ca0`..`0x02072ca8`.
+pub const DEFAULT_BODY_ITEM: u16 = 1000;
+pub const DEFAULT_LEGS_ITEM: u16 = 8001;
+pub const DEFAULT_FEET_ITEM: u16 = 994;
+pub const DEFAULT_ARMS_ITEM: u16 = 8010;
+
+/// The item whose record decides each recoloured part (`func_020730e0` looks the part's worn
+/// item id up with `func_02083554` and reads its `kind` with `func_020de2a4`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PartItems {
+    /// Part 0, the body model: the armour.
+    pub body: u16,
+    /// Part 1, the legs model: the legwear.
+    pub legs: u16,
+    /// Part 5, the arms texture: the gloves, else the arm item.
+    pub arms: u16,
+    /// Part 6, the footwear texture.
+    pub feet: u16,
+    /// Part 4, the hair colour texture: the hair item (part 3's, repeated).
+    pub hair: u16,
+    /// Part 7, the headgear model; `None` without one (no record, nothing written).
+    pub head: Option<u16>,
+}
+
+impl HeroLook {
+    /// The items `func_02072afc` puts in the recoloured parts' slots, with its defaults for
+    /// an empty slot.
+    pub fn part_items(&self) -> PartItems {
+        // The arm word is the gloves, else the halfword at equipment `+0x16` (save `+374`),
+        // else 8010. A hero made by the creation flow keeps no `+374` (its save writer does not
+        // write it), but the DS holds 14007 there for the starting costume 13007 (hero object
+        // of `pro1.ml1`): that one value is restored; any other armour without a saved arm
+        // item falls to 8010 as the code does.
+        let costume_arms = (self.armour == Some(13007)).then_some(14007);
+        PartItems {
+            body: self.armour.unwrap_or(DEFAULT_BODY_ITEM),
+            legs: self.legwear.unwrap_or(DEFAULT_LEGS_ITEM),
+            arms: self
+                .gloves
+                .or(self.arms_item)
+                .or(costume_arms)
+                .unwrap_or(DEFAULT_ARMS_ITEM),
+            feet: self.footwear.unwrap_or(DEFAULT_FEET_ITEM),
+            hair: self.hair_item,
+            head: self.headgear,
+        }
+    }
+}
+
+/// The colour `kind` of every equipment-table item: word 0 of the item's stats entry
+/// (`docs/re/characters.md` § "Skin, eyes and brows"). `func_020de2a4(record, 1, sex)` reads
+/// it: a man bits 15–18 (`(w & 0x7ffff) >> 15`), a woman bits 23–26 (`(w << 5) >> 28`);
+/// 1, 2 and 4 pick the two-, four- and eight-shade ramp, anything else writes nothing.
+/// Members are `itemdt_<category>_<language>.nat` of `def`, `b`, `u`, `l`, `a` and `h`
+/// (the stats table is the same in every language).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ItemColours {
+    /// Item id → (category nibble of the record's `+0x08`, stats word 0).
+    entries: BTreeMap<u16, (u8, u32)>,
+}
+
+impl ItemColours {
+    /// Merges one category member. A member without a stats table (head flag bit 15 clear,
+    /// the tools) adds nothing.
+    ///
+    /// # Errors
+    /// [`nds_rom::Error`] when the member is shorter than its records and stats table, a
+    /// record's id is not positive or its stats index is past the table.
+    pub fn add_member(&mut self, data: &[u8]) -> Result<()> {
+        let word = |at: usize| -> Result<u32> {
+            data.get(at..at + 4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .ok_or(Error::Malformed("item table shorter than its records"))
+        };
+        let head = word(0)?;
+        let count = (head & 0xffff) as usize;
+        if head >> 31 == 0 {
+            return Ok(());
+        }
+        let records_end = 12 + count * RECORD;
+        if records_end + count * RECORD > data.len() {
+            return Err(Error::Malformed("item table has no complete stats table"));
+        }
+        for index in 0..count {
+            let at = 12 + index * RECORD;
+            let id = i16::from_le_bytes([data[at + 0x18], data[at + 0x19]]);
+            if id <= 0 {
+                return Err(Error::Malformed("item table id not positive"));
+            }
+            let stats_index = word(at)? as usize;
+            if stats_index >= count {
+                return Err(Error::Malformed("item stats index past the table"));
+            }
+            let category = (word(at + 8)? & 0xf) as u8;
+            let stats = word(records_end + stats_index * RECORD)?;
+            self.entries.entry(id as u16).or_insert((category, stats));
+        }
+        Ok(())
+    }
+
+    /// The raw `kind` nibble `func_020de2a4(record, 1, sex)` returns for item `id`; `None`
+    /// when the item has no record (`func_02083554` finds nothing and the part is left
+    /// alone). A category above 7 other than `0xb` returns 0.
+    pub fn kind(&self, id: u16, sex: Sex) -> Option<u8> {
+        let &(category, word) = self.entries.get(&id)?;
+        if category > 7 && category != 0xb {
+            return Some(0);
+        }
+        Some(match sex {
+            Sex::Man => ((word & 0x7_ffff) >> 15) as u8,
+            Sex::Woman => ((word << 5) >> 28) as u8,
+        })
+    }
+
+    /// [`kind`](Self::kind) as the ramp it selects.
+    pub fn skin(&self, id: u16, sex: Sex) -> Option<Skin> {
+        self.kind(id, sex).and_then(Skin::from_kind)
+    }
+
+    /// Number of items with a stats entry.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 }
 
@@ -550,13 +713,26 @@ pub enum ColourRule {
     /// Part 2: `func_02099e18` writes the brow pair at slots 2–3, the eye pair at 4–5 and the
     /// tone's eight shades at 8–15 of the face palette.
     Face,
-    /// Parts 0, 1, 5 and 6: `func_02099d34` writes the tone's ramp at slot 2 of every
-    /// 16-colour palette. Which shade count a worn item gives is **[unknown]** (the eleven
-    /// part records `func_020de2a4` reads are built at runtime), hence [`Skin`].
+    /// Parts 0, 1, 5, 6 and 7 (body, legs, arms, footwear, headgear): `func_02099d34` writes the ramp of
+    /// the part's item `kind` ([`ItemColours`]) at slot 2 of the **first** palette of the
+    /// part's TEX0 (the copy loop never advances its destination).
     Skin(Skin),
+    /// Part 4 (the hair colour texture): the same write at byte offset `0x10`, slot 8.
+    HairSkin(Skin),
 }
 
 impl Skin {
+    /// The ramp `func_02099d34`'s `param_2` selects: 1 two shades, 2 four, 4 eight; any other
+    /// value copies nothing.
+    pub fn from_kind(kind: u8) -> Option<Self> {
+        match kind {
+            1 => Some(Self::Two),
+            2 => Some(Self::Four),
+            4 => Some(Self::Eight),
+            _ => None,
+        }
+    }
+
     /// The number of halfwords the ramp writes.
     pub fn shades(self) -> usize {
         match self {
@@ -717,13 +893,18 @@ impl CharacterColours {
             ColourRule::Skin(skin) => skin
                 .row(self, look.skin_tone)
                 .is_some_and(|row| write_rgba(entries, 2, row)),
+            ColourRule::HairSkin(skin) => skin
+                .row(self, look.skin_tone)
+                .is_some_and(|row| write_rgba(entries, 8, row)),
         }
     }
 
-    /// [`recolour`](Self::recolour) on the cartridge's palette bytes, starting at a palette's
-    /// first entry. The face palette alone is written for a face; for a body part every
-    /// 32-byte (16-colour) palette of the block takes the tone's ramp at slot 2, as
-    /// `func_02099d34` does over the model's TEX0. Returns whether any row was written.
+    /// [`recolour`](Self::recolour) on the cartridge's palette bytes, starting at the TEX0's
+    /// palette block. The face palette alone is written for a face; a body part's ramp goes
+    /// to the **first** palette of the block only: `func_02099d34`'s copy loop
+    /// (`0x02099de4`..`0x02099dfc`) counts the block in 32-byte steps but never advances its
+    /// destination, and starts `size & 0x1f` bytes in when the block is longer than 32.
+    /// Returns whether any row was written.
     pub fn recolour_block(&self, rule: ColourRule, look: &HeroLook, data: &mut [u8]) -> bool {
         match rule {
             ColourRule::Face => {
@@ -736,15 +917,22 @@ impl CharacterColours {
                 }
                 written
             }
-            ColourRule::Skin(skin) => {
+            ColourRule::Skin(skin) | ColourRule::HairSkin(skin) => {
+                let slot = if matches!(rule, ColourRule::HairSkin(_)) {
+                    8
+                } else {
+                    2
+                };
                 let Some(row) = skin.row(self, look.skin_tone) else {
                     return false;
                 };
-                let mut written = false;
-                for palette in data.as_chunks_mut::<32>().0 {
-                    written |= write_bytes(palette, 2, row);
-                }
-                written
+                let start = if data.len() > 0x20 {
+                    data.len() & 0x1f
+                } else {
+                    0
+                };
+                data.get_mut(start..)
+                    .is_some_and(|block| write_bytes(block, slot, row))
             }
         }
     }
@@ -884,20 +1072,157 @@ mod tests {
     }
 
     #[test]
-    fn a_body_part_takes_the_tone_ramp_at_slot_two_of_every_palette() {
+    fn a_body_part_takes_the_tone_ramp_in_its_first_palette_only() {
         let c = colours();
         let look = look(0, 0, 2);
         let mut block = vec![0u8; 64];
         assert!(c.recolour_block(ColourRule::Skin(Skin::Four), &look, &mut block));
-        for palette in block.as_chunks::<32>().0 {
-            for (k, &word) in c.skin_four[2].iter().enumerate() {
-                let at = (2 + k) * 2;
-                assert_eq!(u16::from_le_bytes([palette[at], palette[at + 1]]), word);
-            }
-            // Slots 0–1 and 6–15 stay as they were.
-            assert_eq!(&palette[..4], &[0, 0, 0, 0]);
-            assert_eq!(&palette[12..], &[0; 20]);
+        for (k, &word) in c.skin_four[2].iter().enumerate() {
+            let at = (2 + k) * 2;
+            assert_eq!(u16::from_le_bytes([block[at], block[at + 1]]), word);
         }
+        // Slots 0–1 and 6–15 of the first palette stay, and so does the whole second one.
+        assert_eq!(&block[..4], &[0, 0, 0, 0]);
+        assert_eq!(&block[12..], &[0; 52]);
+    }
+
+    #[test]
+    fn a_block_longer_than_one_palette_starts_after_its_odd_bytes() {
+        let c = colours();
+        let look = look(0, 0, 0);
+        // 0x28 bytes: `size & 0x1f` = 8 bytes skipped, as `func_02099d34` does.
+        let mut block = vec![0u8; 0x28];
+        assert!(c.recolour_block(ColourRule::Skin(Skin::Two), &look, &mut block));
+        assert_eq!(&block[..8 + 4], &[0; 12]);
+        assert_eq!(u16::from_le_bytes([block[12], block[13]]), c.skin_two[0][0]);
+    }
+
+    #[test]
+    fn the_hair_texture_takes_the_ramp_at_slot_eight() {
+        let c = colours();
+        let look = look(0, 0, 1);
+        let mut block = vec![0u8; 32];
+        assert!(c.recolour_block(ColourRule::HairSkin(Skin::Eight), &look, &mut block));
+        for (k, &word) in c.skin_eight[1].iter().enumerate() {
+            let at = (8 + k) * 2;
+            assert_eq!(u16::from_le_bytes([block[at], block[at + 1]]), word);
+        }
+        assert_eq!(&block[..16], &[0; 16]);
+    }
+
+    /// One equipment member: `count` records (id, category, stats index) then the stats
+    /// table whose word 0 is given per index.
+    fn equipment(records: &[(u16, u32, u32)], words: &[u32]) -> Vec<u8> {
+        let count = records.len();
+        let mut d = vec![0u8; 12 + count * 2 * RECORD];
+        d[0..2].copy_from_slice(&(count as u16).to_le_bytes());
+        d[2..4].copy_from_slice(&0x8000u16.to_le_bytes());
+        for (i, &(id, category, index)) in records.iter().enumerate() {
+            let at = 12 + i * RECORD;
+            d[at..at + 4].copy_from_slice(&index.to_le_bytes());
+            d[at + 8..at + 12].copy_from_slice(&category.to_le_bytes());
+            d[at + 0x18..at + 0x1a].copy_from_slice(&id.to_le_bytes());
+            let stats = 12 + count * RECORD + i * RECORD;
+            d[stats..stats + 4].copy_from_slice(&words[i].to_le_bytes());
+        }
+        d
+    }
+
+    #[test]
+    fn an_items_kind_is_a_nibble_of_its_stats_word_by_sex() {
+        // Man bits 15–18 = 2, woman bits 23–26 = 4.
+        let word = (2 << 15) | (4 << 23);
+        let data = equipment(&[(13007, 2, 0), (22000, 8, 1)], &[word, word]);
+        let mut kinds = ItemColours::default();
+        kinds.add_member(&data).unwrap();
+        assert_eq!(kinds.skin(13007, Sex::Man), Some(Skin::Four));
+        assert_eq!(kinds.skin(13007, Sex::Woman), Some(Skin::Eight));
+        assert_eq!(kinds.kind(22000, Sex::Man), Some(0), "category 8 returns 0");
+        assert_eq!(kinds.kind(5, Sex::Man), None, "no record, no write");
+        assert_eq!(Skin::from_kind(3), None);
+        assert_eq!(Skin::from_kind(1), Some(Skin::Two));
+    }
+
+    #[test]
+    fn empty_slots_take_the_default_records() {
+        let mut look = HeroLook::new_game();
+        look.armour = None;
+        look.legwear = None;
+        look.footwear = None;
+        look.gloves = None;
+        look.arms_item = None;
+        let items = look.part_items();
+        assert_eq!(
+            (items.body, items.legs, items.arms, items.feet),
+            (1000, 8001, 8010, 994)
+        );
+        look.gloves = Some(15024);
+        look.arms_item = Some(14308);
+        assert_eq!(
+            look.part_items().arms,
+            15024,
+            "gloves win over the arm item"
+        );
+        look.gloves = None;
+        assert_eq!(look.part_items().arms, 14308);
+        look.arms_item = None;
+        look.armour = Some(13007);
+        assert_eq!(
+            look.part_items().arms,
+            14007,
+            "the starting costume's arm record"
+        );
+        look.armour = Some(13309);
+        assert_eq!(
+            look.part_items().arms,
+            8010,
+            "no saved arm item: the default record"
+        );
+        assert_eq!(look.part_items().head, Some(12805));
+        look.headgear = None;
+        assert_eq!(look.part_items().head, None);
+    }
+
+    /// A bare-armed woman in armour 13390 draws `p_a390`, the armour record's model for her
+    /// sex, not `p_a391`, the model of her arm item 14390.
+    #[test]
+    fn bare_arms_take_the_armour_records_model() {
+        let armours = table(&[(13390, letter('b', 390, 390)), (13007, letter('b', 7, 8))]);
+        let armours = ItemModels::parse(&armours).unwrap();
+        let defs = table(&[(9006, letter('h', 60, 180)), (14390, letter('a', 390, 391))]);
+        let models = ItemModels::parse(&defs).unwrap();
+        let have = [
+            "p_b390.nsbmd",
+            "p_a390.nsbtx",
+            "p_a391.nsbtx",
+            "p_a007.nsbtx",
+            "p_a008.nsbtx",
+            "p_b007.nsbmd",
+        ];
+        let has = |n: &str| have.contains(&n);
+        let mut look = HeroLook::for_sex(Sex::Woman);
+        look.armour = Some(13390);
+        look.arms_item = Some(14390);
+        let o = Outfit::resolve_with(&look, &models, Some(&armours), has);
+        assert_eq!(
+            o.arms_texture.as_deref(),
+            Some("p_a390"),
+            "armour model, not 14390's 391"
+        );
+        look.armour = Some(13007);
+        let o = Outfit::resolve_with(&look, &models, Some(&armours), has);
+        assert_eq!(
+            o.arms_texture.as_deref(),
+            Some("p_a008"),
+            "a woman's model of 13007"
+        );
+        look.sex = Sex::Man;
+        let o = Outfit::resolve_with(&look, &models, Some(&armours), has);
+        assert_eq!(o.arms_texture.as_deref(), Some("p_a007"));
+        // Without the armour table the item number stands in.
+        look.sex = Sex::Woman;
+        let o = Outfit::resolve(&look, &models, has);
+        assert_eq!(o.arms_texture.as_deref(), Some("p_a007"));
     }
 
     #[test]

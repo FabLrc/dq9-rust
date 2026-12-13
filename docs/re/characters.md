@@ -353,9 +353,14 @@ saves (13309 → `p_b309`, absent): the game ties them to another item's part
   colour 0 by default.
 - **Arms, gloves, shoes** are **textures**: the `p_b…` body binds a material to
   `p_a000_00`, the `p_p…` legs another one to `p_r000_00`; the loaded file decides
-  (`p_g<nnn>.nsbtx` if gloves are worn, else `p_a<armour number>.nsbtx`;
-  shoes `p_r<nnn>.nsbtx`). Assembly places these files **before** the model's
-  textures in the by-name lookup (`TextureSources`).
+  (`p_g<nnn>.nsbtx` if gloves are worn; shoes `p_r<nnn>.nsbtx`). With no gloves the name builder
+  `func_02072e94` (EU `0x02072ea4`, `param_3 == 5`) tests the gloves halfword: when it is 8010
+  or negative the number is the model number **of `records[0]`, the armour's record**
+  (`func_020de234(records[0], sex)`, `param_5 = character + 0x194`, `ov_017` caller), the letter
+  that of the arm record: `p_a<armour model for the sex>`. Not the arm item's model: a woman
+  in armour 13390 (`itemdt_b` model 390 for both sexes) takes `p_a390` where her arm item 14390
+  is model 391. Assembly places these files **before** the model's textures in the by-name
+  lookup (`TextureSources`).
 
 ### Skin, eyes and brows (Character-Colours)
 
@@ -389,40 +394,118 @@ decompilation). It writes the cartridge's own palette words, not the texels:
 - **Part 2 (face)**, `func_02099e18` (EU `0x02099e28`): copies into the face palette, at byte
   offsets `{4, 8, 16}` with lengths `{4, 4, 16}`: the brow pair at slots 2–3, the eye pair at
   4–5, the tone's **eight** shades at 8–15 (`0x67` table, tone × 16 bytes; tone > 8 returns).
-- **Parts 0, 1, 5, 6, 7**, `func_02099d34` (EU `0x02099d44`): `kind` 1, 2 or 4 picks the two-,
-  four- or eight-shade table (`+0x28`, `+0x48`, `+0x88` from `0x02109928`), and its tone row
-  is copied to **byte offset 4 (slot 2) of every `0x20`-byte palette** of the part's TEX0.
-- **Part 4** does the same at byte offset `0x10` (slot 8); it repeats the hair's model number.
-  Part 3 (hair) returns without writing.
+- **Parts 0, 1, 5, 6**, `func_02099d34` (EU `0x02099d44`; `param_2` the part's `kind`, `param_3` the
+  tone, `param_4` the byte offset): `kind` 1, 2 or 4 picks the two-, four- or eight-shade table
+  (`+0x28`, `+0x48`, `+0x88` from `0x02109928`; any other `kind` copies nothing) and copies the
+  tone's row to **byte offset 4 (slot 2) of the first palette** of the part's TEX0. The copy loop
+  (`0x02099de4`..`0x02099dfc`) counts the palette block in 32-byte steps but **never advances its
+  destination** (`r9` is set once, before the loop): the decompilation's "every palette" reading
+  is wrong, only the block's first palette is written (when the block is longer than 32 bytes it
+  starts `size & 0x1f` bytes in). Falsified on the disassembly, not on the decompiler's output.
+- **Part 4** does the same at byte offset `0x10` (slot 8): the hair's **colour texture**
+  `p_h<nn><colour>a.nsbtx` (the name builder `func_02072e94` with `param_3 == 4` appends the hair
+  colour); its item is the hair item. Part 3 (the hair model) is never recoloured.
+- **Part 7 (headgear)** is recoloured like parts 0, 1, 5 and 6 (jump table `0x020731c0`
+  sends part 7 to the slot-2 write at `0x020731e0`). Who asks for which part: the field loader
+  `ov_017` calls `func_020730e0` at `0x021b4020` for parts 0, 1, 2, 4, 5 (test at `0x021b3ff8`..`0x021b4008`)
+  and for 6 and 7 (`sub r0,r9,#6; cmp r0,#1`, `0x021b400c`); `ov_015`'s list at `0x02193d48` is
+  `0, 1, 5, 6, 4, 7, −1`. The list at `0x020e8856` (`0, 2, 1, 4, 5, 6`) is only
+  `func_02073240`'s own. An earlier reading of this note took that list for the whole caller set
+  and left the headgear painted: **refuted** by the `ov_017` call site. Helmets 12902, 12909
+  and 12915 are kind 4 and their `p_m902`/`p_m909`/`p_m915` models have a full 32-byte first
+  palette.
 
-**Modelled.** `CharacterColours` (typed rows) and the two rules as pure writes
-(`recolour_rgba`/`recolour_entries` on one palette, `recolour_block` on a palette block);
-`HeroRig::build` recolours the **face** palette (`ColourRule::Face`) and the **arm** palette,
-the body part's `p_a<armour>.nsbtx`/`p_g<gloves>.nsbtx` override (`ColourRule::Skin(Skin::Four)`),
-before `Builder` decodes the textures, so the texels keep their indices and only the palette
-entries change. `nds_rom::g3d::Palette::rgba` and `colour_rgba` expose the RGBA of an entry.
-Tests: `palette_bin_holds_the_six_colour_tables`, `the_cartridge_face_palette_matches_tone_three`
-(7 of the 8 tone-3 shades to the bit), `the_face_rule_writes_brows_eyes_and_eight_skin_shades`,
-`a_body_part_takes_the_tone_ramp_at_slot_two_of_every_palette`,
-`the_hero_decodes_its_face_and_arms_from_the_recoloured_palettes` (the built scene's decoded
-face and arm textures equal a decode with the recoloured palettes; two tones differ).
+**Where `kind` comes from** (the former **[unknown]**). `func_020730e0` reads the part's worn item id
+(`func_02072afc` builds eleven halfwords from the equipment block `+0x488` of the character: part 0
+armour `+352`, 1 legs `+354`, 2 face `+356`, 3 and 4 hair `+358`, 5 gloves `+360`, 6 footwear `+362`,
+7 headgear `+364`), finds the item's runtime record among the eleven 32-byte records at
+`character +0x194` with `func_02083554` (the record whose halfword `+0x18` equals the id; the
+decompiler drops this second argument, the disassembly `0x02073164`..`0x02073170` loads it from the
+part's halfword) and calls `func_020de2a4(record, 1, sex)`. The records are the item table's
+(`itemdt_<category>`, `item.md`) copied by `func_0208358c`; their word 0 is turned into a pointer to
+the item's **stats entry** (`item.md`, the 32-byte entry the record's `+0x00` indexes), and
+`func_020de2a4` reads **word 0 of that entry**: a man bits 15–18 (`(w & 0x7ffff) >> 15`), a woman
+bits 23–26 (`(w << 5) >> 28`); a record of category 8–10 returns 0. (`param_2 = 0` would read bits
+11–14 / 19–22; no caller here.) `dq9_formats::hero::ItemColours` reads it from the `def`, `b`, `u`,
+`l`, `a` and `h` members; `HeroLook::part_items` names the item of each part.
+
+Checked on the European tables (`the_heros_items_pick_their_ramps`, `every_kind_is_none_or_a_known_ramp`):
+over the 245 `def` records and the 579 equipment records of `b`/`u`/`l`/`a`/`h`, **every value is
+0, 1, 2 or 4**, for both sexes — a wrong bit position would spread the nibble over 0–15. Armour
+13007 (the celestial costume) and its arm item 14007 are kind 1 (two shades), armour 13309 and arm
+item 14308 kind 2, the stockings 16215, shoes 17120, halo 12805, hairs 9000–9007 and every face
+kind 0, the gloves 15024 kind 0; hairs 9008–9010 are kind 4 for a man and 0 for a woman.
+
+**Empty slots** (`func_02072afc`, literals `0x02072ca0`..`0x02072ca8`): an armour below zero reads
+record **1000**, legs **8001**, footwear **994**; the arms word is the gloves, else the halfword at
+equipment `+0x16` (**save `+374`**, the arm-skin item: 14308 in the demo save next to armour 13309,
+14xxx records of `itemdt_def`), and when that is negative too, **8010** (kind 2). The four
+defaults are kind 2 (four shades) for both sexes. `HeroLook::arms_item` keeps `+374`. The
+creation flow writes none, so a look without one takes 8010 as the code does, except for the
+starting costume: the hero object of the oracle state `pro1.ml1` (the member object with
+vocation byte `+0x950` = 6, equipment block at state-file offset `0xf3cf8`) holds armour 13007
+and **14007** at `+0x16`, so `part_items` gives armour 13007 the arm item 14007.
+**[unverified]**: what the DS holds at `+0x16` for any other armour put on in play, and whether
+14007 is written by the equip code (14000 + number fits 13007 but not 13309 → 14308) or by the
+new-game setup. The arm texture of a hero without gloves is the armour record's model (above),
+resolved with the `itemdt_b` table (`Outfit::resolve_with`); without that table the armour's
+item number stands in (`p_a<armour number>`), as before this batch.
+
+**Modelled.** `CharacterColours` (typed rows), `ItemColours`/`PartItems` (the kind source),
+`ColourRule::{Face, Skin, HairSkin}` as pure writes (`recolour_rgba`/`recolour_entries` on one
+palette, `recolour_block` on a TEX0 palette block, first palette only). `HeroRig::build` applies,
+before `Builder` decodes the textures (the texels keep their indices):
+
+| Part | Item | TEX0 written | Rule |
+|---|---|---|---|
+| 0 body model | armour (default 1000) | the model's own, first palette | `Skin(kind)`, slot 2 |
+| 1 legs model | legwear (default 8001) | the model's own, first palette | `Skin(kind)`, slot 2 |
+| 2 face | — | the face palette | `Face` (brows 2–3, eyes 4–5, tone 8–15) |
+| 4 hair colour texture | hair item | the `p_h<nn><c>a.nsbtx` palette | `HairSkin(kind)`, slot 8 |
+| 5 arms texture | gloves, else arm item (default 8010) | the arm/glove file | `Skin(kind)`, slot 2 |
+| 6 footwear texture | footwear (default 994) | the shoe file | `Skin(kind)`, slot 2 |
+| 7 headgear model | headgear (none: nothing written) | the model's own, first palette | `Skin(kind)`, slot 2 |
+
+Without the item tables the arm texture keeps the four-shade ramp of `v3-hero-skin`. Tests:
+`palette_bin_holds_the_six_colour_tables`, `the_cartridge_face_palette_matches_tone_three`,
+`the_face_rule_writes_brows_eyes_and_eight_skin_shades`,
+`a_body_part_takes_the_tone_ramp_in_its_first_palette_only`,
+`a_block_longer_than_one_palette_starts_after_its_odd_bytes`,
+`the_hair_texture_takes_the_ramp_at_slot_eight`, `an_items_kind_is_a_nibble_of_its_stats_word_by_sex`,
+`empty_slots_take_the_default_records` (`dq9-formats`), `the_hero_decodes_its_face_and_arms_from_the_recoloured_palettes`,
+`the_body_takes_its_armours_ramp_in_the_first_palette_only` and `the_headgear_takes_its_helmets_ramp`
+(`dq9-render`: the built scene's textures equal a decode with only the first palette rewritten),
+`bare_arms_take_the_armour_records_model` (`dq9-formats`, woman 13390) and `tests/hero_rom.rs`
+(kinds on the cartridge, the helmets, the armour model of woman 13390 on the real tables, a
+save's part items with `DQ9_SAVE`).
 
 **The cartridge's painted palettes are not the generated rows.** The face palette of
 `p_f004` holds brow pair 0, eye pair 0 and seven of tone 3's eight shades (the lightest is
 `0x4afe` where the table has `0x46fe`); the body and arm palettes hold **painted** four-shade
 ramps (`p_b007` slots 2–5 `3edc 2a39 0ce9 0066`, `p_a007` `3a9c 2619 0ce9 04a7`) that no tone
-row reproduces. Because `func_020730e0` rewrites them, the default new-game hero's face, hands
-and arms change when the rule is applied (evidence `build/evidence/v3-hero-skin/`:
-`default-before-close.png` 3751c7a29c78 vs `default-after-close.png` f8f6e071d935, 1030 pixels
-in the face/arm area, max channel delta 109); the original game shows the recoloured palettes.
+row reproduces. Because `func_020730e0` rewrites them, the new-game hero's face, hands and
+arms change when the rule is applied (evidence `build/evidence/v3-hero-skin/`:
+`default-before-close.png` 3751c7a29c78 vs `default-after-close.png` f8f6e071d935).
+
+**Capture** (`--map M01 --frame 30 --walk -x:5 --start=-1.74,1.22 --eye=-1.5,0,-3
+--target=-3,-0.6,1.2 --size 800x800`, before = the tree this batch started from):
+`build/evidence/j5-hero-palettes/default-before.png` / `default-after.png` differ in 877 pixels
+(bbox 654,305–680,384, max channel delta 113): the new-game hero's arm and sleeve, where the
+arm item's kind-1 ramp now replaces two shades instead of four and the body's first palette takes its
+kind-1 ramp; with the demo save (`save-before.png` / `save-after.png`, 3,992 pixels, max delta 76)
+the gloves (kind 0) keep their painted palette where the former four-shade ramp recoloured them.
+Face and hair pages are unchanged by this batch (hair 9006/9008 of a woman: kind 0).
+No melonDS capture of the same save was taken; the remaining difference to the DS is
+unmeasured **[unknown]**.
 
 **Not modelled / [unknown].**
-- `kind` per part: the eleven records `func_020de2a4` reads are built at runtime
-  (`func_0208358c`, `func_02083554`, from resource descriptors fetched by part number); the
-  file they come from is **[unknown]** (wiki § Not established). The arm palette takes the
-  four-shade ramp here, the layout those palettes hold; the armour, legs, footwear and
-  headgear's own TEX0 palettes are left as painted.
-- Part 4's byte-16 write (hair model number) and the headgear/legs' own palettes: not applied.
+- A kind-4 ramp (16 bytes) written at byte 4 of the one 16-byte arm file (`p_a…nsbtx`, eight
+  colours): the DS writes past the palette; we skip the write.
+- The body's second and third palettes stay as painted: the DS never touches them (above).
+- The hair model's own palettes, and what the second list at `0x020e8856+14`
+  (`0, 1, 4, 5, 6, 7, 8…`) is for.
+- Default records 1000/8001/994 name body, legs and shoe models (`p_b042`…, `p_p090`, `p_r090`
+  by their model words); the repo still draws the `p_p090` underclothes for an empty armour slot.
 - Hair colours: the skin ramp of `GetItemSkinShades` (`0x020731f0`, wiki) is not applied.
 - What reads the `0x69` word.
 

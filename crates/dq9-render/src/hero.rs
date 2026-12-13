@@ -13,7 +13,9 @@ use std::sync::Arc;
 
 use dq9_formats::Gpc2;
 use dq9_formats::chr::Chr;
-use dq9_formats::hero::{CharacterColours, ColourRule, HeroLook, ItemModels, Outfit, Skin};
+use dq9_formats::hero::{
+    CharacterColours, ColourRule, HeroLook, ItemColours, ItemModels, Outfit, Skin,
+};
 use glam::{Mat4, Vec3};
 use nds_rom::g3d::{Fx12, G3dFile, Mat4 as DsMat, Model, Palette, RenderOp, Tex0};
 use nds_rom::{Error, Result};
@@ -216,42 +218,43 @@ fn build_part(
     tex.push(file.tex.clone());
 
     // The recolour is a palette write (`func_02099e18`, `func_02099d34`): the texels stay,
-    // so it happens on the palette blocks before their textures are decoded. The blocks
-    // borrow these copies, one per palette, in `tex` order.
-    let mut blocks: Vec<Vec<u8>> = Vec::new();
-    for (i, t) in tex.iter().enumerate() {
-        let recolour = if i < overrides.len() { shared } else { own };
-        for p in t.iter().flat_map(|t| &t.palettes) {
-            let mut data = p.data.to_vec();
-            if let Some(recolour) = recolour {
-                recolour
-                    .colours
-                    .recolour_block(recolour.rule, recolour.look, &mut data);
-            }
-            blocks.push(data);
-        }
-    }
-    let tex: Vec<Option<Tex0>> = if own.is_some() || shared.is_some() {
-        let mut next = blocks.iter();
-        tex.iter()
-            .map(|t| {
-                t.as_ref().map(|t| Tex0 {
-                    textures: t.textures.clone(),
-                    palettes: t
-                        .palettes
-                        .iter()
-                        .map(|p| Palette {
-                            name: p.name,
-                            offset: p.offset,
-                            data: next.next().map_or(p.data, Vec::as_slice),
-                        })
-                        .collect(),
-                })
+    // so it happens on the TEX0's palette block before its textures are decoded. The game
+    // writes the block's first palette only (`recolour_block`); the other palettes of the
+    // block keep what the cartridge painted. One edited copy per TEX0 that was written.
+    let blocks: Vec<Option<Vec<u8>>> = tex
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let recolour = if i < overrides.len() { shared } else { own }?;
+            let first = t.as_ref()?.palettes.iter().find(|p| p.offset == 0)?;
+            let mut block = first.data.to_vec();
+            recolour
+                .colours
+                .recolour_block(recolour.rule, recolour.look, &mut block)
+                .then_some(block)
+        })
+        .collect();
+    let tex: Vec<Option<Tex0>> = tex
+        .iter()
+        .zip(&blocks)
+        .map(|(t, block)| {
+            let (Some(t), Some(block)) = (t, block) else {
+                return t.clone();
+            };
+            Some(Tex0 {
+                textures: t.textures.clone(),
+                palettes: t
+                    .palettes
+                    .iter()
+                    .map(|p| Palette {
+                        name: p.name,
+                        offset: p.offset,
+                        data: block.get(p.offset as usize..).unwrap_or(p.data),
+                    })
+                    .collect(),
             })
-            .collect()
-    } else {
-        tex
-    };
+        })
+        .collect();
 
     let sources = TextureSources { tex };
     let mut b = Builder {
@@ -263,6 +266,28 @@ fn build_part(
     let built = b.model("data/pack_lv5/chara_pc.gp2", name, model);
     *scene = b.scene;
     built
+}
+
+/// The colour kinds of the equipment tables the recolour reads (`ItemColours`): `itemdt_def`
+/// and the five equipment categories with a stats table. A missing archive or member adds
+/// nothing, which leaves the collection empty (the caller falls back to its old look).
+fn item_colours<'a>(file: &impl Fn(&str) -> Option<&'a [u8]>) -> Result<ItemColours> {
+    let mut kinds = ItemColours::default();
+    for category in ["def", "b", "u", "l", "a", "h"] {
+        let Some(bytes) = file(&format!("data/prm/itemdt_{category}.gp2")) else {
+            continue;
+        };
+        let pack = Gpc2::parse(bytes)?;
+        let name = if category == "def" {
+            "itemdt_def.nat".to_owned()
+        } else {
+            format!("itemdt_{category}_en.nat")
+        };
+        if let Some(entry) = pack.find(&name) {
+            kinds.add_member(&pack.member(entry)?)?;
+        }
+    }
+    Ok(kinds)
 }
 
 /// One part to assemble: its model, the texture files that override its own, whether it
@@ -291,7 +316,15 @@ impl HeroRig {
         let def_bytes = defs.member(def)?;
         let models = ItemModels::parse(&def_bytes)?;
         let pc = Gpc2::parse(need("data/pack_lv5/chara_pc.gp2")?)?;
-        let outfit = Outfit::resolve(look, &models, |n| pc.find(n).is_some());
+        // The armour table (`itemdt_b`) holds the model numbers the bare arms follow.
+        let armour_pack = file("data/prm/itemdt_b.gp2").map(Gpc2::parse).transpose()?;
+        let armour_bytes = armour_pack
+            .as_ref()
+            .and_then(|pack| pack.find("itemdt_b_en.nat").map(|e| pack.member(e)))
+            .transpose()?;
+        let armours = armour_bytes.as_deref().map(ItemModels::parse).transpose()?;
+        let outfit =
+            Outfit::resolve_with(look, &models, armours.as_ref(), |n| pc.find(n).is_some());
         let colours = CharacterColours::parse(need("data/chara/palette.bin")?)?;
 
         // Texture files that replace the rig parts' default arms and footwear.
@@ -301,28 +334,53 @@ impl HeroRig {
                 .transpose()
                 .map(|t| t.into_iter().collect())
         };
-        // `func_020730e0`'s part index per job: 0 armour, 2 face, 3/4 hair, 5 footwear,
-        // 6 headgear. Only the face is a fully established rule (`func_02099e18`, case 2):
-        // a body part takes `func_02099d34` with the shade count of *its own* record
-        // (`func_020de2a4`), and which file fills those eleven records is **[unknown]**
-        // (wiki Character-Colours § Not established). The arm palette the batch asks for is
-        // the override texture of the body part, whose four-shade ramp is at slots 2–5.
-        let skin = Some(ColourRule::Skin(Skin::Four));
+        // `func_020730e0` recolours the parts the field loader asks for (`ov_017::021b4020`:
+        // 0, 1, 2, 4, 5, 6 and 7): 0 the body model, 1 the legs model, 2 the face, 4 the hair
+        // colour texture, 5 the arms texture, 6 the footwear texture and 7 the headgear model;
+        // only the hair model (3) is left as painted. A body part's ramp is the `kind` of the
+        // item in its slot (`func_02083554` finds the record by item id, `func_020de2a4`
+        // reads the nibble, `ItemColours`). Without the item tables the arm palette keeps
+        // the four-shade ramp the batch `v3-hero-skin` applied.
+        let kinds = item_colours(&file)?;
+        let items = look.part_items();
+        let ramp = |item: u16, hair: bool| -> Option<ColourRule> {
+            let skin = if kinds.is_empty() {
+                (item == items.arms).then_some(Skin::Four)
+            } else {
+                kinds.skin(item, look.sex)
+            }?;
+            Some(if hair {
+                ColourRule::HairSkin(skin)
+            } else {
+                ColourRule::Skin(skin)
+            })
+        };
+        let own_ramp = |item: u16| {
+            if kinds.is_empty() {
+                None
+            } else {
+                ramp(item, false)
+            }
+        };
         let mut jobs: Vec<Job> = Vec::new();
         jobs.push(Job {
             name: outfit.body.clone(),
             overrides: tex(&outfit.arms_texture)?,
             rig: true,
-            own: None,
-            shared: skin,
+            own: own_ramp(items.body),
+            shared: ramp(items.arms, false),
         });
         if let Some(legs) = &outfit.legs {
             jobs.push(Job {
                 name: legs.clone(),
                 overrides: tex(&outfit.feet_texture)?,
                 rig: true,
-                own: None,
-                shared: None,
+                own: own_ramp(items.legs),
+                shared: if kinds.is_empty() {
+                    None
+                } else {
+                    ramp(items.feet, false)
+                },
             });
         }
         if let Some(face) = &outfit.face {
@@ -340,7 +398,11 @@ impl HeroRig {
                 overrides: vec![member(&pc, &format!("{}.nsbtx", hair.texture))?],
                 rig: false,
                 own: None,
-                shared: None,
+                shared: if kinds.is_empty() {
+                    None
+                } else {
+                    ramp(items.hair, true)
+                },
             });
         }
         if let Some(head) = &outfit.headgear {
@@ -348,7 +410,7 @@ impl HeroRig {
                 name: head.clone(),
                 overrides: Vec::new(),
                 rig: false,
-                own: None,
+                own: items.head.and_then(own_ramp),
                 shared: None,
             });
         }
@@ -722,7 +784,7 @@ mod tests {
                 )
             };
             let (face_name, face) = expected("p_f004.nsbmd", ColourRule::Face);
-            let (arm_name, arm) = expected("p_a007.nsbtx", ColourRule::Skin(Skin::Four));
+            let (arm_name, arm) = expected("p_a007.nsbtx", ColourRule::Skin(Skin::Two));
             let built = |name: &str| {
                 scene
                     .textures
@@ -739,6 +801,151 @@ mod tests {
             faces[0], faces[1],
             "two skin tones paint the face differently"
         );
+    }
+
+    /// The body part takes the ramp of its armour's `kind` in the **first** palette of its
+    /// TEX0 only (`func_02099d34`, `0x02099de4`): every texture of `p_b007` decodes as the
+    /// cartridge's palettes with that one write, and the second palette stays painted.
+    #[test]
+    fn the_body_takes_its_armours_ramp_in_the_first_palette_only() {
+        use nds_rom::g3d::tex::decode_texture;
+
+        let Some(bytes) = testrom::load() else { return };
+        let rom = nds_rom::Rom::parse(bytes).unwrap();
+        let file = |path: &str| dq9_formats::map::rom_file(&rom, path);
+        let pc = dq9_formats::Gpc2::parse(file("data/pack_lv5/chara_pc.gp2").unwrap()).unwrap();
+        let colours = CharacterColours::parse(file("data/chara/palette.bin").unwrap()).unwrap();
+
+        let mut look = HeroLook::new_game();
+        look.skin_tone = 6;
+        let mut scene = Scene {
+            textures: Vec::new(),
+            models: Vec::new(),
+            instances: Vec::new(),
+            unbound_textures: Vec::new(),
+            placements: Vec::new(),
+            undrawn_placements: Vec::new(),
+            warnings: Vec::new(),
+            billboards: Default::default(),
+        };
+        HeroRig::build(&mut scene, &look, file).unwrap();
+
+        // 13007 is kind 1 for a man (two shades).
+        let part = pc.member(pc.find("p_b007.nsbmd").unwrap()).unwrap();
+        let g3d = G3dFile::parse(&part).unwrap();
+        let tex0 = g3d.tex.as_ref().unwrap();
+        assert!(tex0.palettes.len() >= 2, "the body has several palettes");
+        let first = tex0.palettes.iter().find(|p| p.offset == 0).unwrap();
+        let mut block = first.data.to_vec();
+        assert!(colours.recolour_block(ColourRule::Skin(Skin::Two), &look, &mut block));
+        let mut checked = 0;
+        for material in &g3d.models[0].materials {
+            let (Some(texture_name), Some(palette_name)) =
+                (&material.texture_name, &material.palette_name)
+            else {
+                continue;
+            };
+            // The arm texture is bound by name from the override file (`TextureSources`): the
+            // body's own copy of `p_a000_00` is not what is drawn.
+            if texture_name.to_string().starts_with("p_a000") {
+                continue;
+            }
+            let (Some(texture), Some(painted)) =
+                (tex0.texture(texture_name), tex0.palette(palette_name))
+            else {
+                continue;
+            };
+            let palette = Palette {
+                name: painted.name,
+                offset: painted.offset,
+                data: &block[painted.offset as usize..],
+            };
+            let expected = decode_texture(texture, Some(&palette)).unwrap();
+            let built = scene
+                .textures
+                .iter()
+                .find(|t| {
+                    t.name == texture_name.to_string()
+                        && t.palette.as_deref() == Some(palette_name.to_string().as_str())
+                })
+                .unwrap_or_else(|| panic!("no {texture_name} texture with {palette_name}"));
+            assert_eq!(built.rgba, expected, "{texture_name} / {palette_name}");
+            checked += 1;
+        }
+        assert!(
+            checked >= 2,
+            "textures of several palettes were compared: {checked}"
+        );
+    }
+
+    /// The headgear is part 7 of `func_020730e0` and is recoloured too (`ov_017::021b4020`):
+    /// helmet 12902 is kind 4 for a man, so its first palette takes the eight-shade ramp at
+    /// slot 2 and the textures of `p_m902` decode as the cartridge's with that one write.
+    #[test]
+    fn the_headgear_takes_its_helmets_ramp() {
+        use nds_rom::g3d::tex::decode_texture;
+
+        let Some(bytes) = testrom::load() else { return };
+        let rom = nds_rom::Rom::parse(bytes).unwrap();
+        let file = |path: &str| dq9_formats::map::rom_file(&rom, path);
+        let pc = dq9_formats::Gpc2::parse(file("data/pack_lv5/chara_pc.gp2").unwrap()).unwrap();
+        let colours = CharacterColours::parse(file("data/chara/palette.bin").unwrap()).unwrap();
+
+        let mut look = HeroLook::new_game();
+        look.headgear = Some(12902);
+        look.skin_tone = 5;
+        let mut scene = Scene {
+            textures: Vec::new(),
+            models: Vec::new(),
+            instances: Vec::new(),
+            unbound_textures: Vec::new(),
+            placements: Vec::new(),
+            undrawn_placements: Vec::new(),
+            warnings: Vec::new(),
+            billboards: Default::default(),
+        };
+        HeroRig::build(&mut scene, &look, file).unwrap();
+
+        let part = pc.member(pc.find("p_m902.nsbmd").unwrap()).unwrap();
+        let g3d = G3dFile::parse(&part).unwrap();
+        let tex0 = g3d.tex.as_ref().unwrap();
+        let first = tex0.palettes.iter().find(|p| p.offset == 0).unwrap();
+        let mut block = first.data.to_vec();
+        assert!(colours.recolour_block(ColourRule::Skin(Skin::Eight), &look, &mut block));
+        assert_ne!(
+            block, first.data,
+            "the cartridge's palette is not the tone-5 ramp"
+        );
+        let mut checked = 0;
+        for material in &g3d.models[0].materials {
+            let (Some(texture_name), Some(palette_name)) =
+                (&material.texture_name, &material.palette_name)
+            else {
+                continue;
+            };
+            let (Some(texture), Some(painted)) =
+                (tex0.texture(texture_name), tex0.palette(palette_name))
+            else {
+                continue;
+            };
+            let palette = Palette {
+                name: painted.name,
+                offset: painted.offset,
+                data: &block[painted.offset as usize..],
+            };
+            let expected = decode_texture(texture, Some(&palette)).unwrap();
+            let built = scene
+                .textures
+                .iter()
+                .find(|t| {
+                    t.name == texture_name.to_string()
+                        && t.palette.as_deref() == Some(palette_name.to_string().as_str())
+                })
+                .unwrap_or_else(|| panic!("no {texture_name} texture with {palette_name}"));
+            assert_eq!(built.rgba, expected, "{texture_name} / {palette_name}");
+            checked += 1;
+        }
+        assert!(checked >= 1, "a helmet texture was compared");
     }
 }
 
