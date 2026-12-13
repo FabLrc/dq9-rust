@@ -4,7 +4,9 @@
 
 use dq9_formats::Gpc2;
 use dq9_formats::Table;
+use dq9_formats::font::{Font, FontId};
 use dq9_formats::maplist::{self, MapList};
+use dq9_render::map_screen::tab::{self, Tab};
 use dq9_render::map_screen::{self, Error};
 use nds_rom::Rom;
 
@@ -311,6 +313,197 @@ fn mode_1_keeps_the_plan_on_the_screen() {
     }
 }
 
+/// A map's area names in English: `mapname_en.bin` of `data/map/mapname.gp2`.
+fn area_names(rom: &Rom<'_>) -> Vec<u8> {
+    let archive = Gpc2::parse(read(rom, tab::NAMES_ARCHIVE)).unwrap();
+    let entry = archive.find("mapname_en.bin").expect("mapname_en.bin");
+    archive.member(entry).unwrap().into_owned()
+}
+
+fn font<'a>(rom: &Rom<'a>, id: FontId) -> Font<'a> {
+    let name = id.name();
+    Font::parse(
+        read(rom, &format!("data/pack_lv5/fi_{name}.bin")),
+        read(rom, &format!("data/pack_lv5/fd_{name}.bin")),
+        id,
+    )
+    .unwrap()
+}
+
+/// The area tab decoded from `obj_mm.pac` (`docs/re/minimap.md` § 3.2): cells `0x18`-`0x1a`,
+/// palette 8, the capture's 56-pixel plate for a 40-pixel body — a leather plate with a light
+/// double edge on rows 1 and 14 and four clear corner pixels.
+#[test]
+fn the_area_tab_decodes_from_the_pack() {
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let tab = Tab::parse(read(&rom, tab::PACK)).unwrap();
+    let image = tab.image(40).unwrap();
+    assert_eq!((image.width, image.height), (56, 16));
+    let pixel = |x: u32, y: u32| {
+        let at = ((y * image.width + x) * 4) as usize;
+        [
+            image.rgba[at],
+            image.rgba[at + 1],
+            image.rgba[at + 2],
+            image.rgba[at + 3],
+        ]
+    };
+    // Colour 0 is clear: exactly the four outer corners of the caps; every other pixel is paper.
+    let clear: Vec<(u32, u32)> = (0..16)
+        .flat_map(|y| (0..56).map(move |x| (x, y)))
+        .filter(|&(x, y)| pixel(x, y)[3] == 0)
+        .collect();
+    assert_eq!(clear, [(0, 0), (55, 0), (0, 15), (55, 15)]);
+    // The light edge is palette 8's colour 6 (BGR555 `0x1a5a`) along rows 1 and 14 of the body.
+    let edge = nds_rom::nitro2d::colour_rgba(0x1a5a);
+    for x in 8..48 {
+        assert_eq!(pixel(x, 1), edge, "x {x} row 1");
+        assert_eq!(pixel(x, 14), edge, "x {x} row 14");
+    }
+    // The fill is colour 3 (`0x150c`) at the body's third pixel of row 0.
+    assert_eq!(pixel(10, 0), nds_rom::nitro2d::colour_rgba(0x150c));
+    // The DS panel shows a 5-bit channel `c` as `(2c << 2) | (2c >> 4)`: the capture's
+    // measured edge (211, 146, 48) and fill (97, 65, 40) are these two colours.
+    let ds = |colour: u16| {
+        [0, 5, 10].map(|shift| {
+            let c = u32::from((colour >> shift) & 31) * 2;
+            ((c << 2) | (c >> 4)) as u8
+        })
+    };
+    assert_eq!(ds(0x1a5a), [211, 146, 48]);
+    assert_eq!(ds(0x150c), [97, 65, 40]);
+}
+
+/// The capture's tab (`build/evidence/j4-bottom-screen-re/field-church.png`, Stornway's church,
+/// map id 109) is 56 pixels wide from x = 200: its name is the `mapname` record of the map id,
+/// and its width in one of the two fonts makes a 40-pixel body.
+#[test]
+fn the_area_name_sizes_the_tab_like_the_capture() {
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let names = area_names(&rom);
+    let names = Table::parse(&names).unwrap();
+    let name = tab::area_name(&names, 109).expect("map 109 has a name");
+    assert_eq!(name, b"Stornway");
+    // `Font_MeasureString(.., 0)` is the small font (`s7`): 38 pixels, a 40-pixel body, the
+    // capture's plate from x = 200 with the name's pen one pixel into the body. The message
+    // font would make it 47 pixels and a plate from 192.
+    let small = font(&rom, FontId::Small).measure(name) as u32;
+    let place = Tab::place(small).unwrap();
+    assert_eq!(
+        (small, place.dst, place.label),
+        (38, [200, 0, 56, 16], (209, 3))
+    );
+    let message = font(&rom, FontId::Message).measure(name) as u32;
+    assert_eq!(Tab::place(message).unwrap().dst[0], 192);
+}
+
+/// `Content::with_area_tab` on Stornway's church: the capture's plate (56 wide from x = 200)
+/// with the name's white pixels inside the body only, none on the ids the original gives no tab.
+#[test]
+fn the_named_tab_is_the_plate_with_the_name_in_it() {
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let names = area_names(&rom);
+    let names = Table::parse(&names).unwrap();
+    let small = font(&rom, FontId::Small);
+    let plate = Tab::parse(read(&rom, tab::PACK)).unwrap();
+    let content = load(&rom, "C01M09").with_area_tab(&plate, &names, &small, 109);
+    let sprite = content.tab.expect("Stornway has a tab");
+    assert_eq!(sprite.place.dst, [200, 0, 56, 16]);
+    let [sx, sy, w, h] = sprite.src;
+    let white = |x: u32, y: u32| {
+        let at = (((sy + y) * content.sprites.width + sx + x) * 4) as usize;
+        content.sprites.rgba[at..at + 4] == [255; 4]
+    };
+    let inked: Vec<(u32, u32)> = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .filter(|&(x, y)| white(x, y))
+        .collect();
+    assert!(!inked.is_empty());
+    // The name's pen is (209, 3) on the screen: inside the plate's body (x 8..48), rows 3 and down.
+    assert!(
+        inked
+            .iter()
+            .all(|&(x, y)| (9..48).contains(&x) && (3..13).contains(&y))
+    );
+    // Without a name pass the plate is the same pixels minus the name's.
+    let bare = load(&rom, "C01M09").with_tab(&plate, 38);
+    let diff = |a: &map_screen::Content, b: &map_screen::Content| {
+        a.sprites
+            .rgba
+            .chunks(4)
+            .zip(b.sprites.rgba.chunks(4))
+            .filter(|(a, b)| a != b)
+            .count()
+    };
+    assert_eq!(diff(&content, &bare), inked.len());
+    // No tab for the world map's id, and none for an id without a name record.
+    assert!(
+        load(&rom, "O00")
+            .with_area_tab(&plate, &names, &small, 10000)
+            .tab
+            .is_none()
+    );
+    assert!(
+        load(&rom, "C01M09")
+            .with_area_tab(&plate, &names, &small, 65000)
+            .tab
+            .is_none()
+    );
+}
+
+/// The tab's name over the whole map list (`docs/re/minimap.md` § 3.2): every map that draws a
+/// map screen and is not in the original's no-tab id ranges has a name record, and no name is
+/// wider than the plate's 144-pixel body, so the marquee never runs on this ROM's English text.
+#[test]
+fn every_drawn_map_has_an_area_name() {
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let names = area_names(&rom);
+    let names = Table::parse(&names).unwrap();
+    let small = font(&rom, FontId::Small);
+    let archive = read(&rom, map_screen::ARCHIVE);
+    let (ncer, ncgr, nclr) = (
+        read(&rom, map_screen::SPRITE_CELLS),
+        read(&rom, map_screen::SPRITE_CHARS),
+        read(&rom, map_screen::SPRITE_PALETTE),
+    );
+    let table = Table::parse(read(&rom, maplist::PATH)).unwrap();
+    let list = MapList::parse(&table).unwrap();
+    let (mut drawn, mut named, mut widest) = (0, 0, 0);
+    let (mut unnamed, mut excluded) = (Vec::new(), Vec::new());
+    for record in &list.records {
+        let Ok(code) = core::str::from_utf8(record.code) else {
+            continue;
+        };
+        if map_screen::content(archive, ncer, ncgr, nclr, code).is_err() {
+            continue;
+        }
+        drawn += 1;
+        if matches!(record.id, 10000 | 10100 | 40001..=41505) {
+            excluded.push((code.to_owned(), record.id));
+            continue;
+        }
+        match tab::area_name(&names, record.id) {
+            Some(name) => {
+                named += 1;
+                widest = widest.max(small.measure(name));
+            }
+            None => unnamed.push((code.to_owned(), record.id)),
+        }
+    }
+    println!("{drawn} drawn, {named} named, widest {widest} px; no tab: {excluded:?}");
+    assert!(unnamed.is_empty(), "no name record: {unnamed:?}");
+    assert_eq!((drawn, named), (418, 412));
+    assert_eq!(excluded.len(), 6);
+    assert!(
+        widest <= tab::BODY_MAX as i32,
+        "{widest} px does not fit the body"
+    );
+}
+
 /// Writes one capture per mode as PNGs when `DQ9_EVIDENCE_DIR` is set: the frame composed on the
 /// CPU from the same rectangles the renderer draws.
 #[test]
@@ -353,6 +546,42 @@ fn captures_of_the_modes() {
     let view = map_screen::View::new(map_screen::Mode::Scroll, &content, leader);
     let frame = view.frame(&content, &[leader]);
     write_png(&dir.join("mode0-M01.png"), &compose(&content, &frame));
+}
+
+/// Writes the area tab's captures when `DQ9_EVIDENCE_DIR` is set: Stornway's church (map 109,
+/// `C01M09`) with its plate and the name `Content::with_area_tab` stamps, and the plate alone, to compare with the original's capture pixel for pixel.
+#[test]
+fn capture_of_the_area_tab() {
+    let Some(dir) = std::env::var_os("DQ9_EVIDENCE_DIR") else {
+        return;
+    };
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let names = area_names(&rom);
+    let names = Table::parse(&names).unwrap();
+    let small = font(&rom, FontId::Small);
+    let plate = Tab::parse(read(&rom, tab::PACK)).unwrap();
+    let content = load(&rom, "C01M09").with_area_tab(&plate, &names, &small, 109);
+    let place = content.tab.unwrap().place;
+    let leader = (0.0, 0.0);
+    let view = map_screen::View::new(map_screen::Mode::Scroll, &content, leader);
+    let screen = compose(&content, &view.frame(&content, &[leader]));
+    write_png(&dir.join("tab-C01M09.png"), &screen);
+    // The plate alone, cut from the composed screen.
+    let [x, y, w, h] = place.dst;
+    let mut cut = map_screen::Image {
+        width: w,
+        height: h,
+        rgba: Vec::new(),
+    };
+    for row in y..y + h {
+        let from = ((row * screen.width + x) * 4) as usize;
+        cut.rgba
+            .extend_from_slice(&screen.rgba[from..from + (w * 4) as usize]);
+    }
+    write_png(&dir.join("tab-plate-Stornway.png"), &cut);
 }
 
 /// The frame's quads blitted into a 256×192 RGBA image, bottom layer first.

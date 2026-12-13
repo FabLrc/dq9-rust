@@ -16,6 +16,8 @@ use dq9_core::field;
 use dq9_core::movement::Hero;
 use dq9_core::party::Party;
 use dq9_core::state::{WINGED_TINT, hero_winged};
+use dq9_formats::font::{Font, FontId};
+use dq9_formats::{Gpc2, Table};
 use dq9_render::AnimatedScene;
 use dq9_render::Camera;
 use dq9_render::CameraMode;
@@ -110,7 +112,7 @@ impl App {
         let (Some(rom), Some(gpu)) = (&self.rom, &self.gpu) else {
             return;
         };
-        match load_map_screen(rom, &code) {
+        match load_map_screen(rom, &code, id) {
             Ok(content) => {
                 let screen = self
                     .presentation
@@ -476,7 +478,6 @@ impl App {
                     self.presentation.map_data.as_mut(),
                     &self.party,
                     self.hero.as_ref(),
-                    self.current.as_ref().map(|(_, label)| label.as_str()),
                     &mut self.talk,
                     gpu,
                     &mut encoder,
@@ -733,10 +734,73 @@ mod tests {
     /// (kind 0, mode 3) rests centred and then pans vertically with the leader, the kind-7 plan
     /// (mode 1) never moves, and the village (mode 0) starts anchored on the leader.
     #[test]
+    fn the_map_screen_carries_the_original_area_tab() {
+        let Some(rom) = testrom::load() else { return };
+        // Stornway's church (map 109, `C01M09`): the capture's plate, 56 wide from x = 200, with
+        // the name `Stornway` in it, and the frame draws it before the strips and dots.
+        let mut data = {
+            let content = load_map_screen(rom, "C01M09", 109).unwrap();
+            let view = View::new(Mode::of_kind(2), &content, (0.0, 0.0));
+            MapScreenData {
+                id: 109,
+                content,
+                view,
+            }
+        };
+        let tab = data.content.tab.expect("Stornway's church has a tab");
+        assert_eq!(tab.place.dst, [200, 0, 56, 16]);
+        assert_eq!(tab.place.label, (209, 3));
+        let frame = map_frame(&mut data, &[(0.0, 0.0)], (0.0, 0.0));
+        assert_eq!(
+            (frame.sprites[0].src, frame.sprites[0].dst),
+            (tab.src, [200.0, 0.0, 56.0, 16.0])
+        );
+        // The plate and name are `map_screen`'s own composition for that map and name.
+        let parsed = nds_rom::Rom::parse(rom).unwrap();
+        let pack = parsed.file_by_path(map_screen::tab::PACK).unwrap();
+        let by_hand = {
+            let archive =
+                Gpc2::parse(parsed.file_by_path(map_screen::tab::NAMES_ARCHIVE).unwrap()).unwrap();
+            let bytes = archive
+                .member(archive.find("mapname_en.bin").unwrap())
+                .unwrap();
+            let names = Table::parse(&bytes).unwrap();
+            let font = Font::parse(
+                parsed.file_by_path("data/pack_lv5/fi_s7.bin").unwrap(),
+                parsed.file_by_path("data/pack_lv5/fd_s7.bin").unwrap(),
+                FontId::Small,
+            )
+            .unwrap();
+            load_plain(rom, "C01M09").with_area_tab(
+                &map_screen::Tab::parse(pack).unwrap(),
+                &names,
+                &font,
+                109,
+            )
+        };
+        assert_eq!(data.content, by_hand);
+        // No tab where the original draws none: the world map's id.
+        assert!(load_map_screen(rom, "O00", 10000).unwrap().tab.is_none());
+    }
+
+    fn load_plain(rom: &[u8], code: &str) -> Content {
+        let parsed = nds_rom::Rom::parse(rom).unwrap();
+        let file = |path: &str| parsed.file_by_path(path).unwrap();
+        map_screen::content(
+            file(map_screen::ARCHIVE),
+            file(map_screen::SPRITE_CELLS),
+            file(map_screen::SPRITE_CHARS),
+            file(map_screen::SPRITE_PALETTE),
+            code,
+        )
+        .unwrap()
+    }
+
+    #[test]
     fn the_draw_modes_move_the_map_screen_as_the_original_does() {
         let Some(rom) = testrom::load() else { return };
-        let data = |code: &str, kind: u8, leader: (f32, f32)| {
-            let content = load_map_screen(rom, code).unwrap();
+        let data = |code: &str, id: u16, kind: u8, leader: (f32, f32)| {
+            let content = load_map_screen(rom, code, id).unwrap();
             let view = View::new(Mode::of_kind(kind), &content, leader);
             MapScreenData {
                 id: 0,
@@ -746,7 +810,7 @@ mod tests {
         };
         // F01, kind 0: z 10 is inside the dead zone, so the picture rests 16 pixels above the
         // screen; at z 100 the pan follows and the picture moves up by 70 more.
-        let mut field = data("F01", 0, (0.0, 10.0));
+        let mut field = data("F01", 20101, 0, (0.0, 10.0));
         let rest = map_frame(&mut field, &[(0.0, 10.0)], (0.0, 10.0));
         assert_eq!(rest.picture_offset, (0.0, -16.0));
         let mut moved = rest.clone();
@@ -755,16 +819,17 @@ mod tests {
         }
         assert_eq!(moved.picture_offset, (0.0, -86.0));
         assert_ne!(moved.picture_offset, rest.picture_offset);
-        assert_eq!(moved.sprites[1].dst[1] + 4.0, 126.0);
+        // The leader's dot is the frame's last sprite (the area tab, when there is one, is first).
+        assert_eq!(moved.sprites.last().unwrap().dst[1] + 4.0, 126.0);
         // O00, kind 7: the picture stays at the top-left wherever the leader goes.
-        let mut fixed = data("O00", 7, (0.0, 0.0));
+        let mut fixed = data("O00", 10000, 7, (0.0, 0.0));
         for leader in [(0.0, 0.0), (40.0, 40.0)] {
             let frame = map_frame(&mut fixed, &[leader], leader);
             assert_eq!(frame.picture_offset, (0.0, 0.0));
         }
         // M01, kind 2: the first frame puts the leader's pixel on the anchor.
         let leader = (-7.16, 16.31);
-        let mut village = data("M01", 2, leader);
+        let mut village = data("M01", 1100, 2, leader);
         let frame = map_frame(&mut village, &[leader], leader);
         assert_eq!(frame.picture_offset, (7.0, -52.0));
     }
@@ -915,21 +980,42 @@ mod tests {
     }
 }
 
-/// Reads the four files the field's map screen loads and decodes it for `code` (a map code such
-/// as `M01` or a room such as `M01M01`, `docs/re/minimap.md`).
-fn load_map_screen(rom: &[u8], code: &str) -> Result<Content, String> {
+/// Reads the files the field's map screen loads and decodes it for `code` (a map code such as
+/// `M01` or a room such as `M01M01`, `docs/re/minimap.md`) and map `id`, whose area name goes in
+/// the tab (`mapname_en.bin`, typeset in the small font; `docs/re/minimap.md` § 3.2).
+fn load_map_screen(rom: &[u8], code: &str, id: u16) -> Result<Content, String> {
     fn file<'a>(rom: &'a nds_rom::Rom<'a>, path: &str) -> Result<&'a [u8], String> {
         rom.file_by_path(path).map_err(|e| format!("{path}: {e}"))
     }
     let parsed = nds_rom::Rom::parse(rom).map_err(|e| format!("ROM: {e}"))?;
-    map_screen::content(
+    let content = map_screen::content(
         file(&parsed, map_screen::ARCHIVE)?,
         file(&parsed, map_screen::SPRITE_CELLS)?,
         file(&parsed, map_screen::SPRITE_CHARS)?,
         file(&parsed, map_screen::SPRITE_PALETTE)?,
         code,
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    let tab =
+        map_screen::Tab::parse(file(&parsed, map_screen::tab::PACK)?).map_err(|e| e.to_string())?;
+    let names = Gpc2::parse(file(&parsed, map_screen::tab::NAMES_ARCHIVE)?)
+        .map_err(|e| format!("{}: {e}", map_screen::tab::NAMES_ARCHIVE))?;
+    let entry = names
+        .find("mapname_en.bin")
+        .ok_or("mapname_en.bin is missing")?;
+    let names = names
+        .member(entry)
+        .map_err(|e| format!("mapname_en.bin: {e}"))?;
+    let names = Table::parse(&names).map_err(|e| format!("mapname_en.bin: {e}"))?;
+    // `Font_MeasureString(.., 0)`: font 0 is the small `s7`.
+    let small = FontId::Small.name();
+    let font = Font::parse(
+        file(&parsed, &format!("data/pack_lv5/fi_{small}.bin"))?,
+        file(&parsed, &format!("data/pack_lv5/fd_{small}.bin"))?,
+        FontId::Small,
+    )
+    .map_err(|e| format!("the small font: {e}"))?;
+    Ok(content.with_area_tab(&tab, &names, &font, id))
 }
 
 /// One field frame of the map screen: the view (`map_screen::View`: mode 0's scroll, mode 1's
@@ -954,7 +1040,6 @@ fn draw_map_screen(
     data: Option<&mut MapScreenData>,
     party: &Party,
     hero: Option<&Hero>,
-    label: Option<&str>,
     talk: &mut Talk,
     gpu: &Gpu,
     encoder: &mut wgpu::CommandEncoder,
@@ -983,7 +1068,7 @@ fn draw_map_screen(
         .map(|member| member.name())
         .collect();
     let strip = data.content.strip;
-    if let Some(quads) = talk.with_ui(|atlas, font| map_text(atlas, font, label, &names, strip))
+    if let Some(quads) = talk.with_ui(|atlas, font| map_text(atlas, font, &names, strip))
         && !quads.is_empty()
     {
         talk.draw_screens(
@@ -998,32 +1083,10 @@ fn draw_map_screen(
     true
 }
 
-/// The map screen's text and its tab, in screen pixels: the area's name right-aligned in the
-/// dark tab at `map_screen::TAB`, and each member's name centred in its strip.
-fn map_text(
-    atlas: &Atlas,
-    font: &dq9_formats::font::Font<'_>,
-    label: Option<&str>,
-    names: &[&[u8]],
-    strip: (u32, u32),
-) -> Vec<Quad> {
+/// The map screen's party names, centred in their strips (the area tab, name included, is
+/// `Content::with_area_tab`'s, drawn with the sprites).
+fn map_text(atlas: &Atlas, font: &Font<'_>, names: &[&[u8]], strip: (u32, u32)) -> Vec<Quad> {
     let mut out = Vec::new();
-    let [tab_x, y, tab_w, h] = map_screen::TAB;
-    let (y, h) = (y as i32, h as i32);
-    // The tab keeps its right edge and grows left when the name is wider than the capture's
-    // "Stornway" (the original's own fit is [unknown]).
-    let width = label.map_or(0, |label| font.measure(label.as_bytes()) + 6);
-    let w = tab_w.max(width as u32) as i32;
-    let x = (tab_x + tab_w) as i32 - w;
-    out.push(atlas.solid([x, y, w, h], map_screen::TAB_EDGE));
-    out.push(atlas.solid([x + 1, y + 1, w - 2, h - 2], map_screen::TAB_FILL));
-    if let Some(label) = label {
-        let width = font.measure(label.as_bytes());
-        let tx = (x + w - 4 - width).max(x + 2);
-        let ty = y + (h - atlas.font_height() as i32) / 2;
-        let (glyphs, _) = font.layout(label.as_bytes());
-        atlas.text(&glyphs, tx, ty, map_screen::TAB_TEXT, &mut out);
-    }
     for (slot, name) in names.iter().take(map_screen::MEMBERS).enumerate() {
         let glyphs = name_glyphs(font, name);
         if glyphs.is_empty() {

@@ -269,6 +269,7 @@ mod tests {
             scale: 1.0,
             corner: (-16.0, -14.0),
             marks: Vec::new(),
+            tab: None,
         }
     }
 

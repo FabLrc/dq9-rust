@@ -82,7 +82,7 @@ field task's indirect calls and were not resolved.
 |---|---|---|---|---|---|
 | Map picture | area plan, `.obg` of `minimap.gp2` drawn as a BG tilemap (`z01`-`z05` palettes) | mode-0 loader above; sub BG0: cells at `corner + c − floor(scroll/8) + (32, 16)`, `BG0HOFS` = `scroll mod 8 + 128`, `BG0VOFS` = `scroll mod 8 + 32` (`0x02024518`, `0x02027438`) | the leader's picture pixel on the screen's (128, 96); the scroll follows past a 30-px horizontal / 10-below / 20-above dead zone; no edge clamp | map id → `.bmmp` picture; the mode-0 loader's draw mode from the kind (`0x02021578`); loader mode `0x020dc214` | code (`re/minimap.md` § 4.2) + port captures |
 | Backdrop | paper pattern under the map picture | the layout's `.bmmp` `0x6a` name → `minimapbg2`–`4` `.obg` of `minimap.gp2` (8×8 cells) | sub BG1, fixed: the pattern tiled at one texel per pixel over the whole 32×24-tile (256×192) screen from (0, 0) (`0x02020fc4`) | `.bmmp` `0x6a` | code + data; `221 of 283` layouts name one (`re/minimap.md` § 4.1) |
-| Area tab | the map section's name ("Stornway", "Western Stornway", "Observatory - L1") | text; `TMAP_SEC` is the same name inside dialogue (`MsgSubst_TMAP_SEC`, `0x020691d0`) | x 200..253, y 0..15 on `field-church.png` (dark tab, light edge); the port keeps the right edge and grows the tab left when the name is wider | map id → map list name (`maplist9` label, the port's `loaded.label`) | capture; drawing function and palette source **[unknown]** |
+| Area tab | the map section's name ("Stornway", "Western Stornway", "Observatory - L1") | three sprites of `obj_mm.pac` drawn by `0x0202428c`: cells `0x18` (left cap), `0x19` (body, 18 parts) and `0x1a` (right cap), palette 8, with the name typeset into the body in the small font by `0x0202310c` (`re/minimap.md` § 3.2) | plate `w + 16` wide ending at x 256, y 0..15 (`w` = the name's `s7` width rounded up to eight, at most 144); name pen `(x0 + ((w − width) >> 1), 3)`; the capture's `Stornway` is x 200..256 | the `mapname_<LG>.bin` record `(map id, string)` of the current map (`0x0201f960`), not the map list's label; none for ids 10000, 10100 and 40001..41505 | code + the capture's pixels (895 of 896 identical, `build/evidence/j5-map-tab/`); the pen's font argument and the wide-name marquee not seen |
 | Party strips | one name strip per party slot | the 64×64 panel of `obj_mm.pac` (cell 2 of `obj_minimap.NCER`, name strip = rows 0..15 only) | 4 × **64×16** at **y = 176**, x = **0, 64, 128, 192**; only as many as the party holds | party order `GameState+0x397c`, count `+0x3980`; per-member colour | capture + decomp; colour source **[unknown]**; the port uses the file's palette slots 0–3 (blue, green, pink, orange) **[hypothesis]** |
 | Party dots | one coloured dot per member on the map | `obj_minimap.NCER` cells 3..7 / the dots of `obj_mm.pac` | on the party's position, projected by the `.bmmp` scale/corner | hero and members' x/z | wiki + capture; colour choice **[unknown]**; the port draws cells 3..7 at the leader's position then each companion's own (`Party::field::positions`, `characters.md` § "The party's other members on the field") |
 | Floor badge | a small box with the floor (`1` in the Observatory capture) | `tmap_field_obj.NCER`/`.NCGR`/`.NCLR` **or** the same cells as the tab **[hypothesis]** | x≈0..24, y≈3..19 (Observatory capture) | map id | capture only |
@@ -105,7 +105,7 @@ name strips cut from cell 2 of `obj_minimap.NCER` (rows 0..15) with palette slot
 member's name from the record's glyph indices in the message font, centred in the slot; one
 dot per member (cells 3..7, palette slot 4) at the projected position of the leader and then of
 each companion on the field (`Party::field::positions`), four pixels up and left of the
-projected pixel; and the `maplist9` label in the tab, right aligned. Not drawn, and the marks
+projected pixel; and the area tab, which `Content::with_area_tab` draws from `obj_mm.pac` under them with the `mapname` name in the small font (`re/minimap.md` § 3.2). Not drawn, and the marks
 are **not** an omission: the original draws no marker glyph. A `.bmmp` mark (`0x6c`) is map
 metadata — it attaches the party's objects to doors (the dot is then drawn at the mark's x/z),
 positions the ship/harbour icon from `shipMPos.bin` and the room's containers — and no
@@ -187,8 +187,9 @@ consistent with the wiki's panel reading.
    map (record table, `docs/re/table.md`), the `.obg` picture and `z01`-`z05` palettes of
    `minimap.gp2` (`.obg` layout in the wiki's *Mini-Map*), then the party dots. Implemented:
    the `.obg`+`.bmmp` reader (`v3-map-screen-data`) and the backdrop (`v3-map-screen-details`).
-4. **Area tab** (name over the map) — the map list's name, which the text pipeline already
-   resolves as `<TMAP_SEC>`. Cheap once step 3 places the screen.
+4. **Area tab** (name over the map) — implemented as data in `dq9_render::map_screen::tab`
+   (`j5-map-tab`, `re/minimap.md` § 3.2): the plate from `obj_mm.pac`, the name from
+   `mapname_<LG>.bin`, not the map list's label; the app draws it from `load_map_screen`.
 5. **Menu affordance and touch** on the field: draw "X Menu" (asset still **[unknown]**) and
    hit-test the touch rectangle; the field menu already exists (`field-menu.png`). Also route
    the existing tap-to-advance and drag actions through the same handler. Implemented
@@ -248,8 +249,9 @@ Ghidra queries (cache under `build/ghidra-cache/`): `decomp ov_017::021b1564`,
 
 ## Not established
 
-- Which element draws the area tab, the floor badge and the "X Menu" text/hand (asset and
-  function). The draw mode is read (`0x02021578`: kind 0 → mode 3, kind 7 → mode 1, otherwise
+- Which element draws the floor badge and the "X Menu" text/hand (asset and function). The
+  area tab is read: `0x0202428c`, cells `0x18`-`0x1a` of `obj_mm.pac`, palette 8 (`re/minimap.md`
+  § 3.2). The draw mode is read (`0x02021578`: kind 0 → mode 3, kind 7 → mode 1, otherwise
   mode 0; `re/minimap.md` § 4.2); whether the field's areas always take the mode-0 loader stays
   the previous **[hypothesis]**. Modes 1 and 3 are read and modelled in `map_screen::View`
   (`re/minimap.md` § 4.3); `app/draw.rs` draws kinds 0 and 7 through it.

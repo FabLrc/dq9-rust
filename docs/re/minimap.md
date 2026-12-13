@@ -13,7 +13,7 @@ per section. Every count on this page was then measured again on our ROM, by the
 measurement disagrees with the wiki it is said so.
 
 The data readers are `dq9_formats::minimap`; the drawing in `dq9_render::map_screen` models
-the mode-0 window, modes 1 and 3 (§ 4.3), the backdrop and the dots' placement, not the whole draw, so it carries
+the mode-0 window, modes 1 and 3 (§ 4.3), the backdrop, the area tab (§ 3.2) and the dots' placement, not the whole draw, so it carries
 no `port:` marker (`AGENTS.md`: no marker for a function that is only partially modelled). The
 code addresses cited are the ones `docs/re/bottom-screen.md` already established — `0x02020b98`
 opens the archive, `0x02021578` is the mode-0 loader (`minimap.gp2` + `obj_mm.pac`),
@@ -76,8 +76,21 @@ Eight-byte head, sixteen BGR555 colours, `tile count` tiles of 32 bytes, then a 
 - 97,930 tiles and **135,168 cells** over the 268 pictures; no cell names a tile past the
   count and none sets a bit above bit 9, so no flip and no palette bit is in use (rejecting
   them is the parser's rule; this ROM never triggers it).
-- `unknown_02` is 0 and `unknown_06` 0 on all 268; `unknown_03` is 137 on 117 files and 247 on
-  132 (nine other values), still [unknown].
+- The eight-byte head is `(width, height, unknown_02, unknown_03, u32 tile count)` — what
+  `0x0203bb4c` (`func_0203bb3c`) copies into its layer record (`memcpy(layer, file, 8)`), the loader
+  of all three `.obg` sites (`0x02020fd4` the backdrop, `0x02021108` the pictures, `0x020227ec`
+  another loader; no overlay calls it). **`unknown_02` is the depth selector**: byte 2 of the
+  record picks 0 → sixteen colours (`0x20` palette bytes, `0x20`-byte tiles at `+0x28`) or 1 →
+  256 colours (`0x200`, `0x40` bytes at `+0x208`); it is 0 on all 268 files. **`unknown_06` is the
+  high half of the tile count**, which the loader reads as a 32-bit word at `+4`; 0 on all 268.
+  **`unknown_03` is never read**: no map-screen function loads byte 3 of the layer record
+  (`+0x7b` in the screen object, `+0xb` in a picture entry), and the blit (`0x0203b8bc`) takes
+  the width, height and tile base only. A scan of the ARM9 for byte loads at offsets 3, `0xb`
+  and `0x7b` between `0x0201f000..0x02028000` (the map screen) and `0x0203b600..0x0203bd00` (the
+  layer code) finds one unrelated list copy (`0x0201f138`); halfword loads at 2, `0xa`, `0x7a`
+  there are I/O register reads, stack locals, a container list and a post-indexed copy. The values — 137 on 117
+  files, 247 on 132, 0 on six, and 124, 131, 132, 136, 138, 180, 181, 182 on 13 more — follow neither the name's prefix nor the size, so
+  the byte is **padding the converter left**, [hypothesis]; the port keeps it as stored.
 - A pixel is a nibble, the **low nibble on the left** (the DS's own order for sixteen-colour
   characters). Drawn that way the village's `INN` sign reads correctly — the wiki's check.
 - **Colour 0 is clear — INFERRED.** It is the DS's rule for a sixteen-colour background; here
@@ -174,7 +187,7 @@ any module's string path). Their role (another screen, or dead art) stays **[unk
 
 What the mode-0 per-frame draw `0x020235d8` (`func_020235c8`) does draw over the picture, in
 order: `0x02024010` (`func_02024000`, the leader's two 8×8 marks, arguments `0x40`/`0x41`),
-`0x0202428c` (`func_0202427c`, the area tab, `0x40`/`0x41`/`0x53`), `0x02026ecc`
+`0x0202428c` (`func_0202427c`, the area tab, § 3.2), `0x02026ecc`
 (`func_02026ebc`, OBJ mode flags), `0x02024528` (`func_02024518`: the party dots and the ring,
 then `0x02023b6c`/`0x02023d94` for the containers and rings), and `0x02027110`
 (`func_02027100`, the four name strips). The party dot's fifth argument to `0x0202757c`
@@ -183,6 +196,88 @@ then `0x02023b6c`/`0x02023d94` for the containers and rings), and `0x02027110`
 **party slot** through `0x0203987c` (`func_0203986c`). Its palette is
 `object+4 + 4`, overridden to slot/palette 6 when `(*object+0x130 & 1)`. The dot therefore
 follows the party order, not a place on the map, and not a `.bmmp` mark.
+
+### 3.2 The area tab (`j5-map-tab`)
+
+The plate at the screen's top right with the area's name (issue #34). Read from the EU ARM9
+(corpus names are USA, `0x10` lower); `dq9_render::map_screen::tab` and `Content::with_area_tab`, which the app's map screen uses.
+
+**Draw.** `0x0202428c` (`func_0202427c`, third call of the mode-0 per-frame draw `0x020235d8`)
+draws three metatiles of the sprite set `0x02021578` loads from `data/ani/obj_mm.pac`
+(`0x02020afc` runs `OBJSpriteSet::LoadFromPAC`, which feeds every member to `LoadNCER`/`LoadNCGR`/
+`LoadNCLR`: a metatile is a cell, and the set's metatile array is indexed by cell). Its caller's
+arguments to `0x0202757c` (`func_0202756c(set, x, y, cell, oam, flags, palette, alpha, scale_x,
+scale_y)`: the 5th is the OAM start, `+0x22` of the metatile, not a cell) are, with `w` the
+name's width rounded up to eight and clamped to `0x90` (`+0xbe4`):
+
+| draw | x | y | cell | OAM start | palette |
+|---|---|---|---|---|---|
+| right cap | `0xf8` | 0 | `0x1a` | `0x53` | 8 |
+| body | `0xf8 − w` | 0 | `0x19` | `0x41` | 8 |
+| left cap | `0xf0 − w` | 0 | `0x18` | `0x40` | 8 |
+
+Before the body it stores `w / 8` into the metatile's first halfword (`+0x4d0` is slot `0x19`'s
+`+0`, the **part count**; `DrawMetatile` loops `for (n = count; n != 0; n--)`), so the body draws
+its first `w / 8` parts. It runs only when `+0x5a8` (a name was set), `0x0201b588(map id)` is
+false (that function is `id ∈ [40001, 41505]`, the grotto-style ids that take loader 3 and the
+floor marks of `0x02024010` instead — the same cells `0x18`-`0x1a`, OAM `0x40`-`0x42`) and the
+id is neither 10000 nor 10100 (`0x020243c4`).
+
+**Cells of `obj_mm.NCER`** (28 cells, mapping 0, decoded by the port from the pack's own
+members, whose names are `obj_mm.NCER/NCGR/NCLR`): cell `0x18` one 8×16 part at tile 351, cell
+`0x19` **18** parts 8×16 at x = 0, 8, … 136 (tiles 353, 355, … 387), cell `0x1a` one part at tile
+389; every part names palette 8 and none is affine or flipped. In the pack's `NCGR` (392 tiles)
+and `NCLR` (nine stored palettes in slots 0-8, `PCMP` 0..8; palette 8 is `7c1f 10eb 150b 150c
+192c 192d 1a5a 0 … 7fff`) they are a brown leather plate with a light double edge on rows 1 and
+14 and clear pixels only at the four outer corners (colour 0: tile 351 at (0, 0), 352 at (0, 7),
+389 at (7, 0), 390 at (7, 7)). Under the DS's channel conversion (a 5-bit `c` shown as
+`(2c << 2) | (2c >> 4)`) the fill colour 3 `0x150c` is (97, 65, 40) and the edge colour 6
+`0x1a5a` is (211, 146, 48): exactly the colours measured on `field-church.png`
+(`re/bottom-screen.md`), which were not a palette the port had a source for before.
+
+**The name.** `0x02021578` step 1 loads `mapname_<LG>.bin` (`mapname_en.bin` … `_it`, 874 records,
+the strings `0x020ef470`/`0x020ef481` name `data/map/mapname.gp2`), parses it with the handler
+table `0x020ef4e8` — kinds `0x64`, `0x65` and `0x66` are ignored, **`0x67` is
+`(map id, string)`** (`0x0201f960`: the first record whose id equals the current map id keeps its
+string) — copies it to `+0xba2` (at most 0x40 bytes) and measures it with `Font_MeasureString(str, 0)`
+(`0x020420f8`) into `+0xbe4`. The string is **not the map list's label**: Stornway's church
+(id 109) is `Stornway` here and `Stornway / Church` in `maplist9`. `0x0202310c`
+(`func_020230fc`) then typesets it into the body's 18 tiles (18 rectangles of 8×16 at x = 8i,
+`func_02023064`; pen `(sVar1, 3)`, colour index `0xf`, font 0): `sVar1 = ((w − width) >> 1)` while
+the name is at most `0x90` wide, else `−(+0xbe8)`. `0x020275f4` (`func_020275e4`) is the marquee for
+the wide case: after 16 field frames it adds one pixel a frame, wraps to `−0x90` once past the
+width and stops at 0.
+
+**Font 0 is the small font** (`Font_MeasureString(str, font)` indexes its space-width table with the
+second argument; font index 0 is `s7`, `FontId::Small`, `docs/re/font.md`). For the capture's `Stornway` the small font (`s7`) measures **38 px**
+→ `w = 40` → plate x 200..256, exactly the capture's 56-pixel tab; the message font would measure 47
+→ a plate from 192. With the pen at `(209, 3)` and the font strip's row 0 at the pen's row, the port's
+composed tab — plate, name and all — equals the original capture's 56×16 pixels: **895 of 896
+identical** after the DS's channel conversion; the one difference is a clear corner pixel, where each
+shows its own map picture (evidence below). The app drew a flat plate sized by the message font
+before `j5-map-tab`'s second wave; it now draws this one.
+
+**What the port has.** `map_screen::tab::{Tab, area_name}`: `Tab::parse(obj_mm.pac)` decodes the three
+cells from the pack's members (an affine or flipped part, an unknown palette or a tile past the
+characters is an error); `Tab::place(width)` returns the plate, body and pen; `Tab::image(width)`
+the plate without its name; `Content::with_tab(&tab, width)` appends it to the sprite sheet and the
+frame draws it first, under the strips and the dots; `Content::with_area_tab(&tab, &names, &font,
+map_id)` does the whole of it — no-tab ids (`tab::has_tab`), the `mapname` record, the small-font
+width, and the name stamped in white at `TabPlace::label`, clipped to `TabPlace::body`. The app
+(`app/draw.rs::load_map_screen`) builds it once per map load from `obj_mm.pac`,
+`mapname_en.bin` and `fi_s7`/`fd_s7`, so the name is baked into the sprite sheet (no text pass, no
+new `App` or `Presentation` field); `the_map_screen_carries_the_original_area_tab` pins Stornway's
+church there (plate x 200..256, pen (209, 3), first sprite of the frame). The marquee is not
+modelled (no English name on a drawn map is wider than `0x90`, below). Over the 418 maps whose
+layout resolves, **412 have a `mapname` record and none is wider than 142 px** in the English list;
+the other six (`O00`, id 10000, and `Z01M99`..`Z05M99`, 41105..41505) are in the no-tab ranges
+(`every_drawn_map_has_an_area_name`).
+
+**Not established.** The pen's own font argument (`0x0205b244`, `func_0205b234`, arguments `0xf` and 0)
+was not traced; the `s7` glyphs match the capture's pixels, which is what ties it to font 0. Whether the
+text pen blends over or clears the tile pixels is not read from the code: the capture shows the
+leather under the glyphs, which the port reproduces (glyph pixels set white, nothing else touched).
+The marquee on a wide name was read, not seen.
 
 ## 4. Where a point falls on the picture
 
@@ -416,11 +511,12 @@ panel's attribute is 23.
   the wiki's 468 is 501 not 468; the "16" first word of four `.bmmp` files is their record
   count.
 - **[unknown]**: `0x65`/`0x67`/`0x68`/`0x6d`, `0x6e`/`0x6f` on `D01M01`, `0x66`'s first
-  value, `unknown_03` of `.obg`, `CEBK`'s `unknown_0x10` and a cell's attribute, the `z` sets
+  value, `CEBK`'s `unknown_0x10` and a cell's attribute, the `z` sets
   and `pd_ab_*`, which of the five
-  markers a `.bmmp` mark takes (§ 3, § 4.1), `obj_mappoint.pac`'s role, how a character's dot
-  colour is chosen (the wiki could not tie it to these palettes), and the tab at the picture's
-  top right.
+  markers a `.bmmp` mark takes (§ 3, § 4.1), `obj_mappoint.pac`'s role and how a character's dot
+  colour is chosen (the wiki could not tie it to these palettes). `.obg`'s `unknown_03` is read
+  by nothing (§ 2) and the area tab is read (§ 3.2); the tab's font argument and the marquee
+  remain.
 
 ## 7. Tools
 
@@ -431,6 +527,27 @@ panel's attribute is 23.
 - `cargo dq9re -- minimap M01 --out build/…/M01M0001.png` writes the decoded picture.
 
 ## Evidence
+
+`build/evidence/j5-map-tab/` (the area tab, manifest `manifest.json`):
+
+- `decomp.txt` (`deac38520fac`): `scripts/decomp-find.ps1` on `0x0202428c` (the tab draw),
+  `0x0202310c` (the name typeset), `0x020275f4` (the marquee), `0x0201f960` (the name handler),
+  `0x0203bb4c` (the `.obg` loader), `0x0201b588`, `0x0202757c`, `0x020420f8`, `0x02020afc` and
+  `0x02021588`.
+- `pools.txt` (`ef7d23c1633b`): the literal pools and tables read from `arm9.bin` (the archive and
+  file names, the `0x020ef4e8` handler table, the `[40001, 41505]` range), the byte-load scan for
+  `.obg` byte 3, its value counts over the 268 members, and cells `0x18`-`0x1a` with palette 8.
+- `tab-compare.txt` (`ab1377093228`), `tab-compare.png` (`d905018e5762`: the original capture
+  above, the port below, ×6): 895 of 896 pixels identical to `field-church.png`
+  (`9fcd2ead5d31`); `tab-plate-Stornway.png` (`55ea7a90c072`) and `tab-C01M09.png`
+  (`f566b374b951`, the composed map screen of Stornway's church) are the port's captures
+  (`capture_of_the_area_tab`, `DQ9_EVIDENCE_DIR`; `with_area_tab`, the plate the app draws).
+- `tests.txt` (`dbfbab5ebf9c`): `dq9-formats` minimap, `dq9-render` map_screen unit tests and
+  `map_screen_rom` (12, with `the_area_tab_decodes_from_the_pack`,
+  `the_area_name_sizes_the_tab_like_the_capture`, `the_named_tab_is_the_plate_with_the_name_in_it`
+  and `every_drawn_map_has_an_area_name`) and the app's `the_map_screen_carries_the_original_area_tab`.
+- `verify.log` (`eceb468fe80c`): `verify.ps1 -RequireRom`, all five steps ok;
+  `parity.log` (`22fa0b42dbac`): `parity.ps1`, 2 references, 2 ok.
 
 `build/evidence/v3-map-screen-data/` (manifest `manifest.json`):
 

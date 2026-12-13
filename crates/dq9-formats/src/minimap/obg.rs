@@ -30,12 +30,18 @@ pub struct Picture<'a> {
     /// Size in 8×8 cells.
     pub width: u8,
     pub height: u8,
-    /// Not established; 0 on all 268 files.
+    /// The depth selector of the loader (`0x0203bb4c`, byte 2 of its layer record): 0 is sixteen
+    /// colours with `0x20`-byte tiles, 1 would be 256 colours with `0x40`-byte tiles. 0 on all
+    /// 268 files, which is the only layout [`Picture::parse`] reads.
     pub unknown_02: u8,
-    /// Not established; 137 on 117 files, 247 on 132, nine other values.
+    /// Copied into the layer record by the loader (`0x0203bb4c`, `memcpy(layer, file, 8)`) and
+    /// **read by nothing**: no map-screen code loads byte 3 of that record, so it is padding
+    /// the converter left (137 on 117 files, 247 on 132, 0 on six, eight other values on 13;
+    /// they follow neither a name nor a size). `docs/re/minimap.md` § 2.
     pub unknown_03: u8,
+    /// The low half of the tile count: the loader reads the word at byte 4 as 32 bits.
     pub tile_count: u16,
-    /// Not established; 0 on all 268 files.
+    /// The high half of that 32-bit tile count (`0x0203bb4c`); 0 on all 268 files.
     pub unknown_06: u16,
     /// The sixteen colours, as stored (BGR555).
     pub colours: [u16; COLOURS],

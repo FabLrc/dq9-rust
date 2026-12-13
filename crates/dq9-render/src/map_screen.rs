@@ -19,7 +19,9 @@
 //!   in party order, palette slot 0..3 (blue, green, pink, orange in the file);
 //! - the party dots: cells 3..7 (8×8, palette slot 4) at the member's projected position
 //!   (`pixel = position × scale − corner × 8`, rounded);
-//! - the area tab is the application's (`Atlas`), from the capture's geometry.
+//! - the area tab: three sprites of `obj_mm.pac` (cells `0x18`-`0x1a`, palette 8) sized to the
+//!   area's name, `Content::with_area_tab` (`docs/re/minimap.md` § 3.2, [`tab`]), which also stamps
+//!   the name in the small font into the plate.
 //!
 //! The dot and strip colours of a real party are not the file's (`docs/re/minimap.md` § 5,
 //! `tools/wiki/Mini-Map.md`): the file's slots are used, a **[hypothesis]**.
@@ -33,13 +35,17 @@
 use std::fmt;
 
 mod mode;
+pub mod tab;
 
 pub use mode::{
     Mode, PAN_ABOVE, PAN_BELOW, PAN_REST_ROWS, View, fx, object_pixel, pan_seed, pan_step, scale_fx,
 };
 
-use dq9_formats::Gpc2;
+pub use tab::{Place as TabPlace, Tab};
+
+use dq9_formats::font::Font;
 use dq9_formats::minimap::{Layout, Mark, Picture, party_strip};
+use dq9_formats::{Gpc2, Table};
 use nds_rom::nitro2d::{Ncer, Ncgr, Nclr};
 use wgpu::util::DeviceExt as _;
 
@@ -73,12 +79,6 @@ pub const DEAD_ZONE_BELOW: f32 = 10.0;
 pub const DEAD_ZONE_ABOVE: f32 = 20.0;
 /// Member slots a party can fill (`dq9_core::party::PARTY_MAX`).
 pub const MEMBERS: usize = 4;
-/// The area tab's rectangle and colours, measured on the original's capture (a dark tab with a
-/// light edge at the picture's top right); the original's own palette source is [unknown].
-pub const TAB: [u32; 4] = [200, 0, 54, 16];
-pub const TAB_EDGE: [f32; 4] = [211.0 / 255.0, 146.0 / 255.0, 48.0 / 255.0, 1.0];
-pub const TAB_FILL: [f32; 4] = [97.0 / 255.0, 65.0 / 255.0, 40.0 / 255.0, 1.0];
-pub const TAB_TEXT: [f32; 4] = [1.0; 4];
 
 /// An RGBA8 image, rows top to bottom.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +141,109 @@ pub struct Content {
     /// The layout's marks (`.bmmp` tag 0x6c), projected but not drawn: which of the five
     /// markers a mark takes is [unknown].
     pub marks: Vec<Mark>,
+    /// The area tab, sized to the area's name; `None` until [`Content::with_tab`].
+    pub tab: Option<TabSprite>,
+}
+
+/// The area tab as the frame draws it: its pixels in [`Content::sprites`] and where it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TabSprite {
+    /// The plate's rectangle in [`Content::sprites`], below the strips and dots.
+    pub src: [u32; 4],
+    /// The plate and the name's pen on the screen.
+    pub place: TabPlace,
+}
+
+impl Content {
+    /// Adds the area tab for a name `label_width` pixels wide (the name's width in the
+    /// original's font, `Font_MeasureString`): the plate is appended to the sprite sheet and the
+    /// frame draws it under the strips and dots. An empty name leaves the content without a tab,
+    /// as the original draws none (`0x0202428c`).
+    ///
+    /// [`Content::with_area_tab`] adds the name; a caller of this one typesets it at
+    /// [`TabPlace::label`], clipped to [`TabPlace::body`].
+    pub fn with_tab(mut self, tab: &Tab, label_width: u32) -> Self {
+        let (Some(image), Some(place)) = (tab.image(label_width), Tab::place(label_width)) else {
+            self.tab = None;
+            return self;
+        };
+        let top = self.sprites.height;
+        // The sheet keeps its width: the plate (at most 160 pixels) fits the 256-pixel strips.
+        let width = self.sprites.width.max(image.width);
+        let mut rgba = vec![0u8; (width * (top + image.height) * 4) as usize];
+        for y in 0..top {
+            let row = (y * self.sprites.width * 4) as usize;
+            let len = (self.sprites.width * 4) as usize;
+            let to = (y * width * 4) as usize;
+            rgba[to..to + len].copy_from_slice(&self.sprites.rgba[row..row + len]);
+        }
+        for y in 0..image.height {
+            let row = (y * image.width * 4) as usize;
+            let len = (image.width * 4) as usize;
+            let to = ((top + y) * width * 4) as usize;
+            rgba[to..to + len].copy_from_slice(&image.rgba[row..row + len]);
+        }
+        self.sprites = Image {
+            width,
+            height: top + image.height,
+            rgba,
+        };
+        self.tab = Some(TabSprite {
+            src: [0, top, image.width, image.height],
+            place,
+        });
+        self
+    }
+
+    /// The area tab of `map_id` with its name: nothing for a map without a tab ([`tab::has_tab`])
+    /// or without a name record ([`tab::area_name`], which `names` is `mapname_<LG>.bin` of); else
+    /// the plate sized to the name's width in `font` (the small `s7`, `Font_MeasureString(.., 0)`)
+    /// and the name stamped into it in white at the original's pen ([`TabPlace::label`]), clipped
+    /// to the body as `0x0202310c` typesets into the body's tiles.
+    pub fn with_area_tab(self, tab: &Tab, names: &Table<'_>, font: &Font<'_>, map_id: u16) -> Self {
+        let name = tab::has_tab(map_id)
+            .then(|| tab::area_name(names, map_id))
+            .flatten();
+        let Some(name) = name else { return self };
+        let mut content = self.with_tab(tab, font.measure(name).max(0) as u32);
+        if let Some(sprite) = content.tab {
+            stamp_label(&mut content.sprites, sprite, font, name);
+        }
+        content
+    }
+}
+
+/// White glyph pixels of `text` in `sheet` at the plate `sprite`'s pen, inside its body.
+fn stamp_label(sheet: &mut Image, sprite: TabSprite, font: &Font<'_>, text: &[u8]) {
+    let [src_x, src_y, ..] = sprite.src;
+    let [dst_x, dst_y, ..] = sprite.place.dst;
+    let [body_x, _, body_w, _] = sprite.place.body;
+    let (pen_x, pen_y) = sprite.place.label;
+    let (glyphs, _) = font.layout(text);
+    for (index, x) in glyphs {
+        let glyph = &font.glyphs[usize::from(index)];
+        for gy in 0..font.height {
+            for gx in 0..u16::from(glyph.width) {
+                if !font.pixel(glyph.x + gx, gy) {
+                    continue;
+                }
+                // The pixel on the screen, then in the plate (the body clips the name).
+                let (sx, sy) = (pen_x + x + i32::from(gx), pen_y + i32::from(gy));
+                let inside = sx >= body_x as i32
+                    && sx < (body_x + body_w) as i32
+                    && sy >= dst_y as i32
+                    && sy < (dst_y + tab::HEIGHT) as i32;
+                if !inside {
+                    continue;
+                }
+                let at =
+                    (((src_y as i32 + sy - dst_y as i32) * sheet.width as i32 + src_x as i32 + sx
+                        - dst_x as i32)
+                        * 4) as usize;
+                sheet.rgba[at..at + 4].copy_from_slice(&[255; 4]);
+            }
+        }
+    }
 }
 
 /// Decodes the map screen of `map` (a map code such as `M01` or `M01M01`) from the four files
@@ -193,6 +296,7 @@ pub fn content(
         scale,
         corner,
         marks: layout.marks(),
+        tab: None,
     })
 }
 
@@ -520,7 +624,14 @@ impl Frame {
         picture_offset: (f32, f32),
         dot_at: impl Fn((f32, f32)) -> (f32, f32),
     ) -> Self {
-        let mut sprites = Vec::with_capacity(party.len().min(MEMBERS) * 2);
+        let mut sprites = Vec::with_capacity(party.len().min(MEMBERS) * 2 + 1);
+        if let Some(tab) = &content.tab {
+            let [x, y, w, h] = tab.place.dst;
+            sprites.push(Sprite {
+                src: tab.src,
+                dst: [x as f32, y as f32, w as f32, h as f32],
+            });
+        }
         for (slot, &position) in party.iter().take(MEMBERS).enumerate() {
             sprites.push(Sprite {
                 src: strip_src(content, slot),
@@ -831,6 +942,7 @@ mod tests {
             scale,
             corner,
             marks: Vec::new(),
+            tab: None,
         }
     }
 
@@ -849,6 +961,37 @@ mod tests {
             assert_eq!(strip_dst(&c, slot), [(slot * 64) as f32, 176.0, 64.0, 16.0]);
             assert_eq!(strip_src(&c, slot), [(slot * 64) as u32, 0, 64, 16]);
         }
+    }
+
+    #[test]
+    fn the_tab_joins_the_sheet_and_the_frame_draws_it_first() {
+        let tab = tab::tests::flat();
+        let content = sample(3.2, (-18.0, -12.0)).with_tab(&tab, 40);
+        let sprite = content.tab.expect("a name has a tab");
+        // The plate sits under the sheet's 32 rows, 56 pixels wide.
+        assert_eq!(sprite.src, [0, 32, 56, 16]);
+        assert_eq!(content.sprites.size(), (256, 48));
+        // The sheet's old rows are untouched and the plate's pixels are in place.
+        assert_eq!(&content.sprites.rgba[..4], &[0, 0, 0, 0]);
+        let at = ((32 * 256) * 4) as usize;
+        assert_eq!(content.sprites.rgba[at], 1);
+        let frame = Frame::new(&content, &[(0.0, 0.0)], None);
+        assert_eq!(
+            frame.sprites[0],
+            Sprite {
+                src: [0, 32, 56, 16],
+                dst: [200.0, 0.0, 56.0, 16.0],
+            }
+        );
+        assert_eq!(frame.sheet, (256, 48));
+        assert_eq!(frame.sprites.len(), 3);
+    }
+
+    #[test]
+    fn an_empty_name_leaves_the_sheet_alone() {
+        let plain = sample(3.2, (-18.0, -12.0));
+        let content = plain.clone().with_tab(&tab::tests::flat(), 0);
+        assert_eq!(content, plain);
     }
 
     #[test]
