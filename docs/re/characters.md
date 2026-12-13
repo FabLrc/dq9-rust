@@ -566,33 +566,77 @@ taken before it. The sex-dependent values come from the creation table below.
 The title's **Create a new adventure log** runs overlay `ov_009`, not the field: the overlay's
 allocator is `ov_009::021842a0`, its reset/initialiser `ov_009::0218454c`, and the state machine
 that builds the preview `ov_009::02185634`. The screens are pages of one editor (`+0xc58` is
-the page, `+0xc59` its step); page 0 is the name entry (`ov_009::02186e00`, the text-entry
-widget of `ov_003::0215f000`) and page 1 writes the **sex** (`+0xda3`,
-`ov_009::0218742c` case 1). The pages, the option count each list offers
-(`func_ov009_02188c2c` passes it to the widget: 10, 10, 10, 8, 8) and the byte each edits:
+the page, `+0xc59` its step), dispatched by `ov_009::02184a18` through the table at
+`0x0218ab9c` (two words per page: the handler, then a flag). The editor starts on page 1
+(`ov_009::02185634`'s last step calls `func_ov009_021855dc(param_1, 1)`) and chains
+1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11; the pages, the option count each list offers
+(`func_ov009_02188c2c` passes it to the widget) and the byte each edits:
 
 | Page (`+0xc58`) | Function | Options | Field | Saved as |
 |---|---|---|---|---|
-| 0 | `ov_009::02186e00` | — (8 glyphs) | name, `+0xdb0 + sex × 4` buffer | glyph indices, `Character+0x140` / 320 |
-| 1 | `ov_009::0218742c` case 1 | 2 | sex, `+0xda3` (0 man, 1 woman) | `Character+0x174` / 372, bit 0 |
-| 2 | case 2 | 5 | face offset preset, `+0xda4` | not stored (preview sprite offset, `ov_009::02188bf8`); meaning **[unknown]** |
+| 0 | `ov_009::02185634` | — | the page's assets, the preview model's repaint | — |
+| 1 | `ov_009::021863d0` | 2 | sex, `+0xda3` (0 man, 1 woman) | `Character+0x174` / 372, bit 0 |
+| 2 | `ov_009::021865dc` | 5 | preview size, `+0xda4` | not stored (see below) |
 | 3 | `ov_009::021868c4` | 10 | hair style, `+0xdac` | `+0x166` / 358 (item 9000 + preset) |
 | 4 | `ov_009::021869d8` | 10 | hair colour, `+0xdae` | `+0x175` / 373 low nibble |
 | 5 | `ov_009::021866f0` | 10 | face, `+0xda6` | `+0x164` / 356 (item 9020 + preset) |
 | 6 | `ov_009::02186aec` | 8 | skin tone, `+0xdaa` | `+0x174` bits 1–3 |
 | 7 | `ov_009::02186c00` | 8 | eye colour, `+0xda8` | `+0x174` bits 4–7 |
-| 8 | `ov_009::02187b34` | — | 3D preview page (rotation, camera) | nothing |
-| 0xc | `ov_009::021883cc` | — | the editor ends, the accepted flag is set | — |
+| 8 | `ov_009::02186e00` | — (8 glyphs) | name, `+0xdb0 + sex × 4` buffer | glyph indices, `Character+0x140` / 320 |
+| 9 | `ov_009::0218742c` | — | between the name and the preview (below) | — |
+| 10 | `ov_009::02187b34` | — | 3D preview: the hero's models, the view, the fades | nothing |
+| 11 | `ov_009::021883cc` | — | fade out, then page 12 ends the editor | — |
 
 **How a page works.** Every option page is the same three steps (`ov_009::02188c2c` builds the
-list, `ov_009::02188d9c` places it, `ov_009::02188e70`/`ov_009::02188944` repaint the preview
-model). The list widget (`0xbec`) holds the page's options; up/down move the selection and the
-model is repainted on each change (`func_ov009_02188ee8` sets `0xd9c` bit `0x10` and calls
+list with its grid: 5 columns × 1 row on page 2, 1 × 2 on page 1, 5 × 2 and 4 × 2 on the
+appearance pages, `ov_009::02188d9c` places it, `ov_009::02188e70` maps a selection to the
+screen). The list widget (`0xbec`) holds the page's options; up/down move the selection and the
+model is repainted on each change (`func_ov009_02188ee8` sets `0xd9c` bit `0x10`, writes the
+page's byte in its `switch` — case 1 `+0xda3`, case 2 `+0xda4`, … — and calls
 `func_ov009_02188944`), so the preview is live. The page's accepted button (A, key mask `1`)
-returns `-2` and the page advances (3 → 4 → 5 → 6 → 7 → 8), B (mask `2`) returns `-3` and goes
-back; the page tabs jump with `100 + page` when the page was already reached (`+0xda0 + sex`).
-The face-offset page 2 sits between the sex and the hair in that order, but only moves the
-preview sprite (`ov_009::02188bf8`) and stores nothing the save keeps.
+returns `-2` and the page advances, B (mask `2`) returns `-3` and goes back (page 1's B leaves
+the editor through page 11); the page tabs jump with `100 + page` when the page was already
+reached (`+0xda0 + sex`).
+
+**Page 2 is a size preset, not a face offset.** `ov_009::02188bf8` reads a pair of FX12 factors
+from `0x0218aa70` — a pointer table at `0x02188c28` picks the sex's row (`+0xda3 × 0x14`) —
+five pairs per sex, `+0xda4` the selection, both sexes seeded on 2. `ov_023::021e5e68` applies
+the pair as the preview model's Object3D scale: x and z are `(width × height + 0x800) >> 12`,
+y is `height`, and the object's attached sub-objects (`+0x408`, `+0xac`, `+0x35c`) get the
+inverse, with `+0x560`/`+0x60c` and `+0x158`/`+0x204`/`+0x4b4` compensated, so the attachments
+keep their proportions while the body widens or heightens. Page 10 reads the same pair back from
+the model (`+0x4a0`, `+0x4a2`) to scale a second object. The pair never reaches the save: the
+confirmed record keeps its own build (`+376`/`+378`).
+
+| Preset (`+0xda4`) | Man (width, height) | Woman (width, height) |
+|---|---|---|
+| 0 | 3768, 4255 | 3768, 4177 |
+| 1 | 3637, 4136 | 3641, 4091 |
+| 2 (default) | 3850, 4014 | 3809, 3973 |
+| 3 | 4132, 3891 | 4132, 3891 |
+| 4 | 3870, 3764 | 3768, 3764 |
+
+**Page 9** (`ov_009::0218742c`) sits between the name page (its accept calls
+`021855dc(param_1, 9)`) and the preview: a five-row text window (`0205eaa0(..., 5, 0)`), a
+selection of 0 going on to page 10 and 1 (or B) going back to page 8. With the `0xd95` mode
+flag clear it copies the eye colour table's byte into the preview model (`+0x56a`); with the
+flag set (`0xd95 == 1`) it picks a random `chara_pd` model for the created character's slot
+(`02083ca0`, `NextRandomMax(&random, 0x10)`) and builds its colours from `iRam02187b24`'s
+seven-entry table. What the flag selects — the hero's log or a party member — stays
+**[unknown]**; the port does not model this page.
+
+**Page 10, the preview.** The page is a small state machine (`+0xc59`): it fades the screens,
+loads two models from `data/pack_lv5/chara_pd.gp2` (`str_cm` name ids `0x7d1 + sex × 100` and
+`0x7d2 + sex × 100`, resolved through the page's string list at `+0xe0`) and one plain file
+(`0x898`) into a `TextureArena`-backed `Object3D` (`+0xcd8`), gives each `Object3D`
+(`+0xb8`-block and `+0x878`, and `+0xcd8`) its regular animation (id `0x9c4` for the hero, the
+literal `"0"` at `0x0218ad41` for the second object — a string, as `MaybeSetRegularAnimation`
+takes a name), scales `+0x878` from the page-2 pair, copies the models' positions, hides the
+text window, and fades through timers `0x1e` (30), `0x96` (150) and `0x78` (120) ticks —
+about 4.5 s at 60 Hz — before going to page 11. Before that it moves two 3D view objects
+(`+0x16c` and `+0x1bc`) to the constant vectors at `0x0218aa28` `(0, 0xf800, 0x42ccc)` and
+`0x0218aa34` `(0, 0xf800, 0)`, over `0x1e000` ticks: whether those are an eye and a target, and
+in which units, is **[unknown]**.
 
 **The option tables.** `ov_009::02188b14` copies a ten-entry shared table — ten bytes `00..09`
 at `0x0218a9bc` (overlay file `0x671c`) — then overwrites a per-sex prefix: type 5 (face)
@@ -612,19 +656,24 @@ lists are 10, 8 and 8 long. Every one of these options exists on the cartridge
 sexes resolve to `chara_pc.gp2` parts).
 
 **The per-sex columns.** `+0xda3` selects one of two columns (`+0xda4`/`+0xda5`,
-`+0xda6`/`+0xda7`, …, `+0xdae`/`+0xdaf`: face offset, face preset, eye colour, skin tone, hair
-preset, hair colour). `ov_009::02185634` seeds both columns at start: face offset 2, face
-preset 0, hair preset 0 and hair colour 0 for both sexes, skin tone 3 for both, eye colour 0
-for a man and 5 for a woman; the bytes are at overlay file `0x1640`–`0x167c`. Changing the sex
-page only switches the column (`ov_009::02188ee8` case 1) and repaints the model from it, so a
-sex you have not edited shows its own defaults and edits stay with their sex. The `0xd95`
+`+0xda6`/`+0xda7`, …, `+0xdae`/`+0xdaf`: preview size, face preset, eye colour, skin tone, hair
+preset, hair colour), written by the list widget's update (`ov_009::02188ee8` case 1 sets
+`+0xda3` from the sex page's selection). `ov_009::02185634` seeds both columns at start:
+preview size 2, face preset 0, hair preset 0 and hair colour 0 for both sexes, skin tone 3 for
+both, eye colour 0 for a man and 5 for a woman; the bytes are at overlay file
+`0x1640`–`0x167c`. Changing the sex page only switches the column and repaints the model from
+it, so a sex you have not edited shows its own defaults and edits stay with their sex. The `0xd95`
 mode flag (`ov_009::0218454c`'s third argument) then forces face preset 1 for both, the
 woman's hair preset 1, her eye colour 0 and her hair colour 0; **what chooses it** is
 **[unknown]**.
 
 Evidence: `build/evidence/v3-character-appearance/creation-tables.txt` (the bytes above,
 dumped from `build/rom/overlays/ov_009.bin`) and `ov009-creation-pages.c` (the three
-functions).
+functions); the page table and the size table are
+`build/evidence/j5-creation-preview/page-table.txt` (`0e9606227f31`, both decoded from
+`build/rom/overlays/ov_009.bin`), the page 9 and page 10 blocks are `page-map-0218742c.c`
+(`5c76af16ab3c`) and `preview-02187b34.c` (`4644796ca4e4`), and the keyboard dump is
+`keyboard_cm-entries.txt` (`c86280c424da`) with `keyboard-glyphs.txt` (`6ff39e8b0c50`).
 
 **Name.** The entry widget is sized to **eight glyphs**: `*(entry + 0x14) = 8` in
 `ov_009::02186e00`, the capacity `ov_003_0215ec90` counts when it appends a glyph and returns
@@ -646,6 +695,34 @@ immediately while the buffer's first byte is zero; the accepted flag `0xd9c & 0x
 set, so the page does not confirm. The empty name is therefore refused (the port enforces the
 same rule).
 
+**The keyboard.** The name page loads a key layout as a plain file: `data/bin/keyboard_cm.bin`
+when `+0xd95 == 0` and `data/bin/keyboard_cs.bin` otherwise (`ov_009::02185634` case 3, the
+pointers at `0x021863bc`/`0x021863c0`; `data/bin/keyboard_pr.bin` exists too and overlay 9
+never names it). The file is 144 tiles of 40 bytes after a 24-byte header, then a table of key
+ids and the glyph names they stand for:
+
+| Bytes | Field |
+|---|---|
+| `+0x00` | constant `0x15080065` (reads as an OBJ/SpriteSet attribute word) |
+| `+0x04` | constant `0xffffff54` |
+| `+0x08` | key id: 0–6 the control keys (the font's space, `//`, `/`, `,`, `'`, `<capslock>`, `<shift>`), 7–110 the characters in glyph order, 200–232 a second page |
+| `+0x0c` | tile x in pixels (0x18–0xd8) |
+| `+0x10` | tile y (0x38, 0x40, …, 0x88) |
+| `+0x14`, `+0x18` | two sprite/tile indices that advance with the key (their meaning is **[unknown]**) |
+| `+0x1c` | observed groups: 0xf the bottom row, 3, 4 and 8 the three key blocks |
+| `+0x20`, `+0x24` | further per-key values, 0 or small indices |
+
+Key ids 7 and up are glyph names in order, starting at the space: `" "`, `"1"`…`"0"`,
+`"<->"`, `"="`, `"q"`, `"Q"`, `"w"`, `"W"`, … `";"`, `"'"`, `"z"`…`"M"`, `"<,>"`, `"."`,
+`"</>"`, then the accented letters and symbols (`"<`a>"`, `"<'a>"`, `"<^a>"`, `"<:a>"`,
+`"<ae>"`, … `"<ss>"`, `"<AE>"`, `"<OE>"`, `"<fem>"`, `"<deg>"`, `"<11>"`, `"<wave>"`, `"<hos>"`,
+`"<<"`, `"<>>"`, `"<,,>"`, `"<nknk>"`). The list closes with `0xffffffff`. The key ids at or
+above 200 index a second page whose glyphs are not resolved: **[unknown]**. The widget that
+consumes the ids searches its own glyph records for a byte at `+0xd`
+(`ov_003::0215f4a4`), so the ids are glyph indices of the message font, as
+`docs/re/font.md` orders it; the port reads none of this and offers the letters, digits and
+punctuation it maps.
+
 **The creation defaults and their names.** With both columns seeded as above, the creation's
 defaults are **hair 9000 for a man and 9006 for a woman** (item 9006's female model is
 `p_h180`), face 9024 / 9021. `HeroLook::new_game` (the `--new-game` default, from
@@ -653,9 +730,10 @@ defaults are **hair 9000 for a man and 9006 for a woman** (item 9006's female mo
 default are not the same value. What triggers the `0xd95` mode flag (the chapter, or creating a
 party member rather than the hero) is **[unknown]**.
 
-**[unknown]** — `ov_009::02188bf8`'s per-sex offset table at `0x02188c28`, the meaning of the
-`+0xda4` face-offset page, the word list `ov_009::02189a4c` loads from two files (the name
-filter), and the exact key layout of the keyboard PAK (`+0xc4`).
+**[unknown]** — the meaning of page 10's two view vectors and of its second object (the
+`chara_pd` model behind `0x7d1`/`0x7d2` and the plain file `0x898` are not resolved to names),
+the glyphs of the keyboard's second page (ids ≥ 200), the word list `ov_009::02189a4c` loads
+from two files (the name filter), and what `+0xd95` selects.
 
 The port's screen and limits: [`app/character-creation.md`](../app/character-creation.md).
 

@@ -4,14 +4,21 @@
 //!
 //! The original's creation is overlay `ov_009` (`ov_009::021842a0` allocates it, the state
 //! machine of `ov_009::02185634` builds the preview and the pages): a paginated editor whose
-//! first page is the name entry (`ov_009::02186e00`) and whose second is the sex
-//! (`ov_009::0218742c` page 1 writes `+0xda3`), followed by the hair style (`021868c4`,
-//! page 3), the hair colour (`021869d8`, page 4), a face-offset page (`021866f0`'s neighbour,
-//! page 2, preview only: **not modelled**), the face (`021866f0`, page 5), the skin tone
-//! (`02186aec`, page 6) and the eye colour (`02186c00`, page 7), and a 3D preview page
-//! (`02187b34`, page 8). Each option page edits one per-sex byte `+0xda4`..`+0xdaf`; the
-//! option counts are the list lengths `func_ov009_02188c2c` passes (10 hair, 10 hair colour,
-//! 10 face, 8 skin tone, 8 eye colour).
+//! page table (`0x0218ab9c`, dispatched by `ov_009::02184a18`) is: 0 the loader, 1 the sex
+//! (`021863d0`), 2 a size preset page (`021865dc`, `+0xda4`), 3 the hair style (`021868c4`),
+//! 4 the hair colour (`021869d8`), 5 the face (`021866f0`), 6 the skin tone (`02186aec`),
+//! 7 the eye colour (`02186c00`), 8 the name entry (`02186e00`), 9 `0218742c`, 10 the 3D
+//! preview (`02187b34`) and 11 the end (`021883cc`). The editor starts at page 1 and the
+//! appearance pages lead to the name, the name to 9, 9 to the preview, the preview to 11.
+//! Each option page edits one per-sex byte `+0xda4`..`+0xdaf`; the option counts are the list
+//! lengths `func_ov009_02188c2c` passes (5 for page 2, 10 hair, 10 hair colour, 10 face, 8
+//! skin tone, 8 eye colour).
+//!
+//! Page 2 is not a face offset: `ov_009::02188bf8` reads a pair of FX12 factors per sex and
+//! option (table `0x0218aa70`, five pairs each, default 2) and `ov_023::021e5e68` applies
+//! them as the preview model's Object3D scale (x and z `width × height / 4096`, y `height`),
+//! with the inverse on its attached sub-objects. Page 10 reuses the same pair to scale its
+//! second object (`ov_009::02187b34` case 4). The value is never written to the save.
 //!
 //! The name-entry widget is `ov_003::0215f000` with the key handlers of `ov_003_0215ec90`;
 //! the creation screen sizes it to **eight** glyphs (`*(widget + 0x14) = 8` in
@@ -29,6 +36,8 @@ use dq9_formats::Font;
 use dq9_formats::hero::{CreationAppearance, HeroLook, Part, Sex};
 use dq9_formats::hero::{ItemModels, Outfit};
 use dq9_formats::save::NAME_LEN;
+use dq9_render::AnimatedScene;
+use dq9_render::Renderer;
 use dq9_render::ui::{Atlas, Quad, SCREEN};
 use winit::keyboard::KeyCode;
 
@@ -36,14 +45,43 @@ use winit::keyboard::KeyCode;
 /// field is wider ([`NAME_LEN`] bytes, zero-padded).
 pub(super) const NAME_MAX: usize = 8;
 
-/// The page the creation screen shows: the port's own screen for the name and the sex, then
-/// one page per appearance option (the original's pages 3–7).
+/// The page the creation screen shows: the port's own screen for the name and the sex, the
+/// original's size preset (page 2), then one page per appearance option (pages 3–7) and the
+/// 3D preview (page 10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     /// The name with its caret and the sex, enter confirms.
     Name,
+    /// The original's page 2: five preview size presets per sex (`+0xda4`).
+    Size,
     Appearance(Part),
+    /// The original's page 10: the created hero drawn alone (`ov_009::02187b34`).
+    Preview,
 }
+
+/// The five size presets of the original's page 2, per sex: width and height factors in FX12,
+/// read by `ov_009::02188bf8` from `0x0218aa70` (five pairs per sex, `+0xda4` the index).
+/// `ov_023::021e5e68` applies a pair as the preview model's scale: x and z
+/// `width × height / 4096`, y `height`.
+const SIZE_PRESETS: [[(u16, u16); 5]; 2] = [
+    [
+        (3768, 4255),
+        (3637, 4136),
+        (3850, 4014),
+        (4132, 3891),
+        (3870, 3764),
+    ],
+    [
+        (3768, 4177),
+        (3641, 4091),
+        (3809, 3973),
+        (4132, 3891),
+        (3768, 3764),
+    ],
+];
+
+/// The preset both sexes start on (`+0xda4` = 2, `ov_009::02185634`'s seed).
+const SIZE_DEFAULT: u8 = 2;
 
 /// The parts the current look resolves to, as the rig will assemble them: the preview line of
 /// the appearance pages (`Outfit::resolve`, the same code the scene builds the hero with).
@@ -52,6 +90,20 @@ struct Preview {
     face: Option<String>,
     hair: Option<String>,
     hair_texture: Option<String>,
+}
+
+/// The preview page's 3D frame: the hero's rig in a scene without a map
+/// ([`AnimatedScene::bare`]), uploaded once when the page opens. The original's page 10 loads
+/// the same models into an object of its own (`ov_009::02187b34` case 4).
+pub(super) struct ModelPreview {
+    pub(super) runtime: AnimatedScene,
+    pub(super) renderer: Renderer,
+}
+
+impl std::fmt::Debug for ModelPreview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ModelPreview")
+    }
 }
 
 /// The creation screen's state: the typed name, the sex, the appearance columns and the page.
@@ -63,9 +115,13 @@ pub(super) struct Creation {
     page: Page,
     /// One column per sex, as `ov_009` keeps them (`+0xda3` indexes `+0xda4`..`+0xdaf`).
     looks: [CreationAppearance; 2],
+    /// Page 2's preset per sex (`+0xda4`), not saved: the original only scales its preview.
+    sizes: [u8; 2],
     /// The look's resolved parts, refreshed when the choice changes; `None` until a ROM is
     /// available (the window's screen always has one).
     preview: Option<Preview>,
+    /// The preview page's model, built when the page opens (window only: no GPU, no model).
+    model: Option<ModelPreview>,
 }
 
 impl Creation {
@@ -78,7 +134,9 @@ impl Creation {
                 CreationAppearance::default_for(Sex::Man),
                 CreationAppearance::default_for(Sex::Woman),
             ],
+            sizes: [SIZE_DEFAULT; 2],
             preview: None,
+            model: None,
         }
     }
 
@@ -91,15 +149,53 @@ impl Creation {
         self.sex
     }
 
-    /// The choices of the selected sex (the column the arrows edit).
+    /// The choices of the selected sex (the arrows edit).
     fn appearance(&self) -> CreationAppearance {
         self.looks[self.sex.index()]
+    }
+
+    /// The page-2 preset of the selected sex.
+    fn size(&self) -> u8 {
+        self.sizes[self.sex.index()]
+    }
+
+    /// The width and height the selected preset gives the preview model in FX12: the table's
+    /// pair, with x and z scaled by `height / 4096` (`ov_023::021e5e68`: `(w × h + 0x800) >> 12`
+    /// on x and z, `h` on y).
+    fn scale(&self) -> (u16, u16) {
+        let (width, height) = SIZE_PRESETS[self.sex.index()][usize::from(self.size())];
+        let scale = (i32::from(width) * i32::from(height) + 0x800) >> 12;
+        (u16::try_from(scale).unwrap_or(u16::MAX), height)
     }
 
     /// The appearance the chosen options give the selected sex: the creation defaults of
     /// `ov_009::02185634` for everything the pages do not touch (outfit, body build).
     pub(super) fn look(&self) -> HeroLook {
         self.appearance().to_look(self.sex)
+    }
+
+    /// The preview page's model, when the page is up and the window built it (`app/draw.rs`
+    /// presents it; a headless construction has none).
+    pub(super) fn preview_model(&self) -> Option<&ModelPreview> {
+        self.model.as_ref()
+    }
+
+    /// [`Creation::preview_model`] mutably: the renderer uploads its scene once, so the frame
+    /// that draws it borrows it mutably.
+    pub(super) fn preview_model_mut(&mut self) -> Option<&mut ModelPreview> {
+        self.model.as_mut()
+    }
+
+    /// The look the preview page's model is built with: the confirmed look with page 2's
+    /// preset as the body build, the field `HeroRig::build` turns into the Object3D scale
+    /// (`+0x5c`, `0x10a × factor / 4096`). The preset is not part of the save, so the field
+    /// the confirm starts keeps the default build.
+    fn preview_look(&self) -> HeroLook {
+        let (width, height) = self.scale();
+        HeroLook {
+            build: (width, height),
+            ..self.look()
+        }
     }
 
     /// The name as the save stores it: the glyphs, zero-padded to [`NAME_LEN`].
@@ -128,6 +224,29 @@ fn preview_of(rom: &[u8], look: &HeroLook) -> Option<Preview> {
         hair: outfit.hair.as_ref().map(|hair| hair.model.clone()),
         hair_texture: outfit.hair.map(|hair| hair.texture),
     })
+}
+
+/// Builds the preview page's frame: the hero's rig in a scene without a map, uploaded to the
+/// GPU once. `look.build` carries page 2's preset ([`Creation::preview_look`]), which the rig
+/// turns into the model's Object3D scale exactly as `ov_023::021e5e68` does for the original.
+fn model_preview(
+    rom: &[u8],
+    look: &HeroLook,
+    gpu: &crate::gpu::Gpu,
+) -> anyhow::Result<ModelPreview> {
+    let image = nds_rom::Rom::parse(rom)?;
+    let mut runtime = AnimatedScene::bare();
+    runtime
+        .add_hero(look, |path| dq9_formats::map::rom_file(&image, path))
+        .map_err(|e| anyhow::anyhow!("the hero's rig: {e}"))?;
+    let renderer = Renderer::new_with(
+        &gpu.device,
+        &gpu.queue,
+        gpu.config.format,
+        &runtime.scene,
+        None,
+    );
+    Ok(ModelPreview { runtime, renderer })
 }
 
 /// The glyph index of a typed character in the message font. `None` when the font has no such
@@ -224,6 +343,11 @@ const OPTION_GAP: i32 = 18;
 const PREVIEW_TOP: i32 = 112;
 const TEXTURE_TOP: i32 = 128;
 const FIRST_FOOTER_TOP: i32 = 136;
+/// The preview page's text bands over the model: the title above, the preset and keys below.
+const PREVIEW_BAND: i32 = 44;
+const PREVIEW_HEADING_TOP: i32 = 8;
+const PREVIEW_PARTS_TOP: i32 = 24;
+const PREVIEW_FOOTER_BAND: i32 = 30;
 const FOOTER_TOP: i32 = 152;
 const BACKGROUND: [f32; 4] = [0.02, 0.03, 0.10, 1.0];
 const WHITE: [f32; 4] = [1.0; 4];
@@ -251,15 +375,16 @@ impl App {
         let page = self.creation.as_ref().map(|creation| creation.page);
         match code {
             KeyCode::Escape => match page {
-                Some(Page::Appearance(_)) => self.creation_page_prev(),
-                _ => {
+                Some(Page::Name) | None => {
                     self.creation = None;
                     self.show_title();
                 }
+                _ => self.creation_page_prev(),
             },
             KeyCode::Enter => match page {
-                Some(Page::Appearance(_)) => self.creation_page_next(),
-                _ => self.creation_confirm(),
+                Some(Page::Name) => self.creation_confirm(),
+                Some(_) => self.creation_page_next(),
+                None => self.creation_confirm(),
             },
             KeyCode::ArrowDown => self.creation_page_next(),
             KeyCode::ArrowUp => self.creation_page_prev(),
@@ -283,8 +408,9 @@ impl App {
         false
     }
 
-    /// Left/Right: the sex on the name page (as the original's sex page), the option on an
-    /// appearance page (clamped to the list's ends).
+    /// Left/Right: the sex on the name page (as the original's sex page), the preview size on
+    /// the original's page 2, the option on an appearance page (all clamped to their list's
+    /// ends, as the original's list widget never wraps).
     fn creation_step(&mut self, delta: i32) {
         let Some(page) = self.creation.as_ref().map(|creation| creation.page) else {
             return;
@@ -297,6 +423,13 @@ impl App {
                 }
                 self.refresh_creation_preview();
             }
+            Page::Size => {
+                if let Some(creation) = &mut self.creation {
+                    let sex = creation.sex.index();
+                    let value = i32::from(creation.sizes[sex]) + delta;
+                    creation.sizes[sex] = value.clamp(0, 4) as u8;
+                }
+            }
             Page::Appearance(part) => {
                 if let Some(creation) = &mut self.creation {
                     let sex = creation.sex;
@@ -304,42 +437,108 @@ impl App {
                 }
                 self.refresh_creation_preview();
             }
+            Page::Preview => {}
         }
     }
 
-    /// Down/Enter: the next page (name → hair → … → eyes → name).
-    fn creation_page_next(&mut self) {
-        let Some(creation) = &self.creation else {
-            return;
-        };
-        let page = match creation.page {
-            Page::Name => Page::Appearance(Part::Hair),
+    /// The page after `page`: name → size → hair → hair colour → face → skin tone → eye
+    /// colour → preview → name (the original's 1 → 2 → 3 … 7 → 8 → 9 → 10 chain; the port
+    /// keeps the name and the sex on its first page and confirms there).
+    fn next_page(page: Page) -> Page {
+        match page {
+            Page::Name => Page::Size,
+            Page::Size => Page::Appearance(Part::Hair),
             Page::Appearance(part) => match Part::ALL.iter().position(|&p| p == part) {
                 Some(index) if index + 1 < Part::ALL.len() => {
                     Page::Appearance(Part::ALL[index + 1])
                 }
-                _ => Page::Name,
+                _ => Page::Preview,
             },
-        };
-        if let Some(creation) = &mut self.creation {
-            creation.page = page;
+            Page::Preview => Page::Name,
         }
     }
 
-    /// Up/Escape: the previous page (eyes → … → hair → name; the name page stays).
+    /// The page before `page` (the name page stays, as the title is one Escape away).
+    fn prev_page(page: Page) -> Page {
+        match page {
+            Page::Name => Page::Name,
+            Page::Size => Page::Name,
+            Page::Appearance(part) => match Part::ALL.iter().position(|&p| p == part) {
+                Some(0) | None => Page::Size,
+                Some(index) => Page::Appearance(Part::ALL[index - 1]),
+            },
+            Page::Preview => Page::Appearance(*Part::ALL.last().expect("appearance pages")),
+        }
+    }
+
+    /// Down/Enter: the next page (name → size → hair → … → eyes → preview → name).
+    fn creation_page_next(&mut self) {
+        let Some(page) = self
+            .creation
+            .as_ref()
+            .map(|creation| Self::next_page(creation.page))
+        else {
+            return;
+        };
+        self.set_creation_page(page);
+    }
+
+    /// Up/Escape: the previous page (preview → eyes → … → hair → size → name; the name page
+    /// stays).
     fn creation_page_prev(&mut self) {
+        let Some(page) = self
+            .creation
+            .as_ref()
+            .map(|creation| Self::prev_page(creation.page))
+        else {
+            return;
+        };
+        self.set_creation_page(page);
+    }
+
+    /// Switches the page and keeps the preview page's model in step: built on the way in
+    /// (once per entry), dropped on the way out.
+    fn set_creation_page(&mut self, page: Page) {
+        let Some(creation) = &mut self.creation else {
+            return;
+        };
+        if creation.page == page {
+            return;
+        }
+        creation.page = page;
+        self.refresh_creation_model();
+    }
+
+    /// Builds the preview page's model when that page is up and drops it otherwise: a scene
+    /// without a map ([`AnimatedScene::bare`]) and the hero's rig in it, uploaded once. The
+    /// pose is the rig's stand frame (the page never steps a clock), so every visit draws the
+    /// same picture. Without a window (the headless drivers) there is no GPU and no model.
+    fn refresh_creation_model(&mut self) {
+        let wanted = self
+            .creation
+            .as_ref()
+            .is_some_and(|creation| creation.page == Page::Preview);
+        if !wanted {
+            if let Some(creation) = &mut self.creation {
+                creation.model = None;
+            }
+            return;
+        }
         let Some(creation) = &self.creation else {
             return;
         };
-        let page = match creation.page {
-            Page::Name => Page::Name,
-            Page::Appearance(part) => match Part::ALL.iter().position(|&p| p == part) {
-                Some(0) | None => Page::Name,
-                Some(index) => Page::Appearance(Part::ALL[index - 1]),
-            },
+        let look = creation.preview_look();
+        let (Some(rom), Some(gpu)) = (&self.rom, &self.gpu) else {
+            status("character creation: the preview needs the window's renderer");
+            return;
         };
-        if let Some(creation) = &mut self.creation {
-            creation.page = page;
+        match model_preview(rom, &look, gpu) {
+            Ok(model) => {
+                if let Some(creation) = &mut self.creation {
+                    creation.model = Some(model);
+                }
+            }
+            Err(e) => status(&format!("character preview: {e:#}")),
         }
     }
 
@@ -395,6 +594,15 @@ impl App {
     /// appearance page, drawn with the game's font.
     pub(super) fn creation_quads(&self, atlas: &Atlas, font: &Font<'_>) -> Vec<Quad> {
         let mut out = Vec::new();
+        let Some(creation) = &self.creation else {
+            return out;
+        };
+        // The preview page draws the hero over the whole screen: it has no window frame, only
+        // the heading and the hints over the model (`docs/app/character-creation.md`).
+        if creation.page == Page::Preview {
+            self.preview_page_quads(creation, atlas, font, &mut out);
+            return out;
+        }
         out.push(atlas.solid([0, 0, SCREEN.0 as i32, SCREEN.1 as i32], BACKGROUND));
         atlas.window(WINDOW, crate::talk::FILL, &mut out);
         let heading = b"Create your hero";
@@ -408,12 +616,11 @@ impl App {
             WHITE,
             &mut out,
         );
-        let Some(creation) = &self.creation else {
-            return out;
-        };
         match creation.page {
             Page::Name => self.name_page_quads(creation, atlas, font, &mut out),
+            Page::Size => Self::size_page_quads(creation, atlas, font, &mut out),
             Page::Appearance(part) => Self::appearance_quads(creation, part, atlas, font, &mut out),
+            Page::Preview => {}
         }
         out
     }
@@ -472,7 +679,7 @@ impl App {
             }
             text(atlas, font, label, x, SEX_LABEL_TOP, WHITE, out);
         }
-        let pages = b"Down: hair, face and colours";
+        let pages = b"Down: size, looks and preview";
         let width = font.measure(pages);
         text(
             atlas,
@@ -532,24 +739,7 @@ impl App {
             }
             text(atlas, font, number.as_bytes(), x, OPTIONS_TOP, WHITE, out);
         }
-        let preview = match &creation.preview {
-            Some(preview) => format!(
-                "{}  {}",
-                preview.face.as_deref().unwrap_or("-"),
-                preview.hair.as_deref().unwrap_or("-")
-            ),
-            None => "no model preview (no ROM)".to_owned(),
-        };
-        let width = font.measure(preview.as_bytes());
-        text(
-            atlas,
-            font,
-            preview.as_bytes(),
-            WINDOW[0] + (WINDOW[2] - width) / 2,
-            PREVIEW_TOP,
-            WHITE,
-            out,
-        );
+        Self::parts_line(creation, atlas, font, PREVIEW_TOP, out);
         if part == Part::HairColour
             && let Some(Some(texture)) = creation.preview.as_ref().map(|p| p.hair_texture.as_ref())
         {
@@ -565,7 +755,181 @@ impl App {
                 out,
             );
         }
-        let hint = b"Left/Right: change   Enter: next   Esc: back";
+        Self::hint_line(
+            atlas,
+            font,
+            b"Left/Right: change   Enter: next   Esc: back",
+            out,
+        );
+    }
+
+    /// The original's page 2 (`ov_009::021865dc`): the five preview size presets of the
+    /// selected sex, the scale the pair gives the model, the resolved parts and the hints.
+    /// The preset only sizes the preview: the confirmed look keeps the default build.
+    fn size_page_quads(creation: &Creation, atlas: &Atlas, font: &Font<'_>, out: &mut Vec<Quad>) {
+        let value = creation.size();
+        let label = format!("Preview size: {} / 5", value + 1);
+        text(
+            atlas,
+            font,
+            label.as_bytes(),
+            WINDOW[0] + MARGIN,
+            APPEARANCE_LABEL_TOP,
+            WHITE,
+            out,
+        );
+        for index in 0..5u8 {
+            let x = WINDOW[0] + MARGIN + i32::from(index) * OPTION_GAP;
+            let number = (index + 1).to_string();
+            if index == value {
+                out.push(atlas.solid(
+                    [
+                        x - 3,
+                        OPTIONS_TOP - 3,
+                        font.measure(number.as_bytes()) + 6,
+                        i32::from(font.height) + 4,
+                    ],
+                    crate::talk::SELECTED,
+                ));
+            }
+            text(atlas, font, number.as_bytes(), x, OPTIONS_TOP, WHITE, out);
+        }
+        let (width, height) = creation.scale();
+        let percent = |fx: u16| (i32::from(fx) * 100 + 2048) / 4096;
+        let scale = format!("Width {} %   Height {} %", percent(width), percent(height));
+        let width = font.measure(scale.as_bytes());
+        text(
+            atlas,
+            font,
+            scale.as_bytes(),
+            WINDOW[0] + (WINDOW[2] - width) / 2,
+            PREVIEW_TOP,
+            WHITE,
+            out,
+        );
+        Self::parts_line(creation, atlas, font, TEXTURE_TOP, out);
+        Self::hint_line(
+            atlas,
+            font,
+            b"Left/Right: change   Enter: next   Esc: back",
+            out,
+        );
+    }
+
+    /// The original's page 10 (`ov_009::02187b34`): the created hero drawn by the app's own
+    /// renderer (`app/draw.rs`), so the text is two translucent bands over the model: the title
+    /// and the look above, the preset and the keys below. Without a renderer (a headless
+    /// construction) the screen is the placeholder panel and these bands.
+    fn preview_page_quads(
+        &self,
+        creation: &Creation,
+        atlas: &Atlas,
+        font: &Font<'_>,
+        out: &mut Vec<Quad>,
+    ) {
+        let (wide, tall) = (SCREEN.0 as i32, SCREEN.1 as i32);
+        let band = [0.02, 0.03, 0.10, 0.72];
+        out.push(atlas.solid([0, 0, wide, PREVIEW_BAND], band));
+        let heading = b"Your hero";
+        let width = font.measure(heading);
+        text(
+            atlas,
+            font,
+            heading,
+            (wide - width) / 2,
+            PREVIEW_HEADING_TOP,
+            WHITE,
+            out,
+        );
+        Self::parts_line_at(creation, atlas, font, 0, wide, PREVIEW_PARTS_TOP, out);
+        out.push(atlas.solid(
+            [0, tall - PREVIEW_FOOTER_BAND, wide, PREVIEW_FOOTER_BAND],
+            band,
+        ));
+        let (size, height) = creation.scale();
+        let percent = |fx: u16| (i32::from(fx) * 100 + 2048) / 4096;
+        let line = format!(
+            "Preview size {} / 5   {} % × {} %",
+            creation.size() + 1,
+            percent(size),
+            percent(height)
+        );
+        let width = font.measure(line.as_bytes());
+        text(
+            atlas,
+            font,
+            line.as_bytes(),
+            (wide - width) / 2,
+            tall - PREVIEW_FOOTER_BAND + 4,
+            WHITE,
+            out,
+        );
+        let hint = b"Enter: back to the name   Esc: back";
+        let width = font.measure(hint);
+        text(
+            atlas,
+            font,
+            hint,
+            (wide - width) / 2,
+            tall - i32::from(font.height) - 4,
+            GREY,
+            out,
+        );
+    }
+
+    /// The parts the look resolves to (the face and hair models the rig assembles), centred in
+    /// the screen's window at `top`.
+    fn parts_line(
+        creation: &Creation,
+        atlas: &Atlas,
+        font: &Font<'_>,
+        top: i32,
+        out: &mut Vec<Quad>,
+    ) {
+        Self::parts_line_at(
+            creation,
+            atlas,
+            font,
+            WINDOW[0],
+            WINDOW[0] + WINDOW[2],
+            top,
+            out,
+        );
+    }
+
+    /// [`Creation::parts_line`] between `left` and `right` (the preview page's whole screen).
+    #[allow(clippy::too_many_arguments)]
+    fn parts_line_at(
+        creation: &Creation,
+        atlas: &Atlas,
+        font: &Font<'_>,
+        left: i32,
+        right: i32,
+        top: i32,
+        out: &mut Vec<Quad>,
+    ) {
+        let preview = match &creation.preview {
+            Some(preview) => format!(
+                "{}  {}",
+                preview.face.as_deref().unwrap_or("-"),
+                preview.hair.as_deref().unwrap_or("-")
+            ),
+            None => "no model preview (no ROM)".to_owned(),
+        };
+        let width = font.measure(preview.as_bytes());
+        text(
+            atlas,
+            font,
+            preview.as_bytes(),
+            left + (right - left - width) / 2,
+            top,
+            WHITE,
+            out,
+        );
+    }
+
+    /// A grey hint centred in the window, above the screen's bottom edge.
+    fn hint_line(atlas: &Atlas, font: &Font<'_>, hint: &[u8], out: &mut Vec<Quad>) {
         let width = font.measure(hint);
         text(
             atlas,

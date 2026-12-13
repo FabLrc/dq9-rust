@@ -102,6 +102,22 @@ fn letter(upper: u8) -> KeyCode {
     }
 }
 
+/// Walks Down from the name page to `page` on the port's cycle (name → size → hair → hair
+/// colour → face → skin tone → eyes → preview → name), failing if it never comes back.
+fn open_page(app: &mut App, page: Page) {
+    for _ in 0..10 {
+        if app
+            .creation
+            .as_ref()
+            .is_some_and(|creation| creation.page == page)
+        {
+            return;
+        }
+        app.creation_key(KeyCode::ArrowDown);
+    }
+    panic!("page {page:?} is not on the cycle");
+}
+
 fn glyphs(app: &App) -> Vec<u8> {
     app.creation
         .as_ref()
@@ -412,9 +428,9 @@ fn a_written_save_carries_the_created_name_sex_and_look() {
     );
 }
 
-/// The creation screen's page, reached through the keys: Down/Enter advance (name → hair → hair
-/// colour → face → skin tone → eyes → name), Escape/Up go back one page, and Escape on the name
-/// page still returns to the title.
+/// The creation screen's pages, reached through the keys: Down/Enter advance (name → size →
+/// hair → hair colour → face → skin tone → eyes → preview → name), Escape/Up go back one page,
+/// and Escape on the name page still returns to the title.
 #[test]
 fn the_appearance_pages_advance_and_go_back() {
     let Some(rom) = testrom::load() else {
@@ -427,8 +443,14 @@ fn the_appearance_pages_advance_and_go_back() {
     app.creation_key(KeyCode::ArrowDown);
     assert_eq!(
         app.creation.as_ref().unwrap().page,
+        Page::Size,
+        "Down opens the original's size page (page 2)"
+    );
+    app.creation_key(KeyCode::ArrowDown);
+    assert_eq!(
+        app.creation.as_ref().unwrap().page,
         Page::Appearance(Part::Hair),
-        "Down opens the first appearance page"
+        "Down then opens the first appearance page"
     );
     for part in [
         Part::HairColour,
@@ -446,9 +468,16 @@ fn the_appearance_pages_advance_and_go_back() {
     app.creation_key(KeyCode::Enter);
     assert_eq!(
         app.creation.as_ref().unwrap().page,
-        Page::Name,
-        "Enter on the last appearance page returns to the name"
+        Page::Preview,
+        "Enter on the last appearance page opens the preview (the original's page 10)"
     );
+    app.creation_key(KeyCode::Enter);
+    assert_eq!(
+        app.creation.as_ref().unwrap().page,
+        Page::Name,
+        "Enter on the preview returns to the name, as the appearance pages do"
+    );
+    app.creation_key(KeyCode::ArrowDown);
     app.creation_key(KeyCode::ArrowDown);
     app.creation_key(KeyCode::Enter);
     app.creation_key(KeyCode::Escape);
@@ -460,8 +489,14 @@ fn the_appearance_pages_advance_and_go_back() {
     app.creation_key(KeyCode::Escape);
     assert_eq!(
         app.creation.as_ref().unwrap().page,
+        Page::Size,
+        "the first appearance page goes back to the size page"
+    );
+    app.creation_key(KeyCode::Escape);
+    assert_eq!(
+        app.creation.as_ref().unwrap().page,
         Page::Name,
-        "the first appearance page goes back to the name"
+        "the size page goes back to the name"
     );
     app.creation_key(KeyCode::Escape);
     assert!(
@@ -469,6 +504,114 @@ fn the_appearance_pages_advance_and_go_back() {
         "Escape on the name returns to the title"
     );
     assert!(app.title.is_some());
+}
+
+/// The original's page 2 (`ov_009::021865dc`): five preview size presets per sex, preset 2 to
+/// start, clamped at both ends, one column per sex, and never part of the confirmed look (the
+/// save does not keep `+0xda4`).
+#[test]
+fn the_size_page_keeps_one_preset_per_sex_and_sizes_only_the_preview() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipping: DQ9_ROM missing");
+        return;
+    };
+    let mut app = app(rom, None);
+    app.show_creation();
+    open_page(&mut app, Page::Size);
+    assert_eq!(
+        app.creation.as_ref().unwrap().size(),
+        2,
+        "both sexes start on preset 2 (`+0xda4`)"
+    );
+    assert_eq!(
+        app.creation.as_ref().unwrap().scale(),
+        (3773, 4014),
+        "the man's third pair, scaled as `ov_023::021e5e68` does"
+    );
+    for _ in 0..3 {
+        app.creation_key(KeyCode::ArrowLeft);
+    }
+    assert_eq!(
+        app.creation.as_ref().unwrap().scale(),
+        (3914, 4255),
+        "the first preset clamps"
+    );
+    for _ in 0..9 {
+        app.creation_key(KeyCode::ArrowRight);
+    }
+    assert_eq!(
+        app.creation.as_ref().unwrap().scale(),
+        (3556, 3764),
+        "the last preset clamps"
+    );
+    assert_eq!(
+        app.creation.as_ref().unwrap().look().build,
+        (4096, 4096),
+        "the preset sizes the preview only, not the confirmed look"
+    );
+    // The woman keeps her own column and her own default; the man keeps his choice.
+    app.creation_key(KeyCode::Escape); // name
+    app.creation_key(KeyCode::ArrowRight); // woman
+    open_page(&mut app, Page::Size);
+    assert_eq!(app.creation.as_ref().unwrap().size(), 2);
+    assert_eq!(
+        app.creation.as_ref().unwrap().scale(),
+        (3695, 3973),
+        "the woman's own third pair"
+    );
+    app.creation_key(KeyCode::ArrowLeft);
+    assert_eq!(
+        app.creation.as_ref().unwrap().size(),
+        1,
+        "the woman's column steps on its own"
+    );
+    // The man's column kept its own choice.
+    app.creation_key(KeyCode::Escape); // name
+    app.creation_key(KeyCode::ArrowLeft); // man
+    open_page(&mut app, Page::Size);
+    assert_eq!(
+        app.creation.as_ref().unwrap().size(),
+        4,
+        "the man's column kept its choice"
+    );
+}
+
+/// The original's page 10: the preview is not a confirmation step and, without a window (the
+/// headless constructions and the tests), it holds no model because there is no renderer.
+#[test]
+fn the_preview_page_never_confirms_and_has_no_model_without_a_window() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipping: DQ9_ROM missing");
+        return;
+    };
+    let mut app = app(rom, None);
+    app.show_creation();
+    open_page(&mut app, Page::Preview);
+    assert!(
+        app.creation.as_ref().unwrap().preview_model().is_none(),
+        "a headless app has no GPU, hence no preview model"
+    );
+    assert!(!app.options.new_game, "the preview confirms nothing");
+    app.creation_key(KeyCode::ArrowLeft);
+    app.creation_key(KeyCode::ArrowRight);
+    assert_eq!(
+        app.creation.as_ref().unwrap().page,
+        Page::Preview,
+        "the arrows do not move the preview"
+    );
+    app.creation_key(KeyCode::Enter);
+    assert_eq!(
+        app.creation.as_ref().unwrap().page,
+        Page::Name,
+        "Enter returns to the name"
+    );
+    assert!(!app.options.new_game, "the preview page never confirms");
+    app.creation_key(KeyCode::ArrowDown);
+    assert_eq!(
+        app.creation.as_ref().unwrap().page,
+        Page::Size,
+        "the name page still starts the cycle"
+    );
 }
 
 /// Left/Right cycle the selected page's option and clamp at both ends; the choice reaches the
@@ -481,7 +624,7 @@ fn the_arrows_cycle_the_option_and_clamp() {
     };
     let mut app = app(rom, None);
     app.show_creation();
-    app.creation_key(KeyCode::ArrowDown);
+    open_page(&mut app, Page::Appearance(Part::Hair));
     assert_eq!(app.creation.as_ref().unwrap().look().hair_item, 9000);
     let preview = app.creation.as_ref().unwrap().preview.clone();
     assert!(preview.is_some(), "the preview resolves on the ROM");
@@ -539,18 +682,18 @@ fn the_sex_switches_the_appearance_column() {
     };
     let mut app = app(rom, None);
     app.show_creation();
-    // A man's face preset 5 and hair preset 3.
-    app.creation_key(KeyCode::ArrowDown);
-    app.creation_key(KeyCode::Enter); // hair colour
-    app.creation_key(KeyCode::Enter); // face
+    // A man's face preset 5.
+    open_page(&mut app, Page::Appearance(Part::Face));
     for _ in 0..5 {
         app.creation_key(KeyCode::ArrowRight);
     }
     assert_eq!(app.creation.as_ref().unwrap().look().face_item, 9025);
     // The woman's column is still her defaults: face 9021, hair 9006, eyes 5, hair colour 3.
-    app.creation_key(KeyCode::Escape); // hair colour
-    app.creation_key(KeyCode::Escape); // hair
-    app.creation_key(KeyCode::Escape); // name
+    for _ in 0..4 {
+        // face → hair colour → hair → size → name
+        app.creation_key(KeyCode::Escape);
+    }
+    assert_eq!(app.creation.as_ref().unwrap().page, Page::Name);
     app.creation_key(KeyCode::ArrowRight);
     let look = app.creation.as_ref().unwrap().look();
     assert_eq!(
@@ -583,7 +726,7 @@ fn a_written_save_carries_a_chosen_face_hair_and_colours() {
     let mut app = app(rom, Some(bytes));
     app.creation = Some(super::Creation::new());
     type_name(&mut app, "Borin");
-    app.creation_key(KeyCode::ArrowDown); // hair
+    open_page(&mut app, Page::Appearance(Part::Hair));
     for _ in 0..3 {
         app.creation_key(KeyCode::ArrowRight);
     }
@@ -603,6 +746,7 @@ fn a_written_save_carries_a_chosen_face_hair_and_colours() {
     for _ in 0..2 {
         app.creation_key(KeyCode::ArrowRight);
     }
+    app.creation_key(KeyCode::Enter); // preview
     app.creation_key(KeyCode::Enter); // back to the name
     assert_eq!(app.creation.as_ref().unwrap().page, Page::Name);
     // The Confession's write needs the demo container open, as in the sibling test: the

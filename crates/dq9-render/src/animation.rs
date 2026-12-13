@@ -190,6 +190,38 @@ fn released_texture() -> SceneTexture {
 }
 
 impl AnimatedScene {
+    /// A scene with no map: no geometry, no placements, no cast and no animations. A screen
+    /// that draws characters alone adds them with [`AnimatedScene::add_hero`] or
+    /// [`AnimatedScene::add_companion`] and uploads the result like a field's scene; the
+    /// caller places them. The original's creation preview does the same with a bare
+    /// `Object3D` group (`ov_009::02187b34` case 4: the hero's models load into an object the
+    /// overlay allocated, not into the field's zone).
+    pub fn bare() -> Self {
+        Self {
+            scene: Scene {
+                textures: Vec::new(),
+                models: Vec::new(),
+                instances: Vec::new(),
+                unbound_textures: Vec::new(),
+                placements: Vec::new(),
+                undrawn_placements: Vec::new(),
+                warnings: Vec::new(),
+                billboards: Default::default(),
+            },
+            models: Vec::new(),
+            sprites: Vec::new(),
+            hero: None,
+            companions: Vec::new(),
+            actors: Vec::new(),
+            npc_rigs: Vec::new(),
+            pivots: Vec::new(),
+            pivot_phase: false,
+            cast: Vec::new(),
+            billboards_dirty: false,
+            frame: 0,
+        }
+    }
+
     /// Builds map animations selected by the parts' resource flags, then the cast selected
     /// by `story`. Missing optional cast archives mean no NPCs; malformed resources fail.
     pub fn build<'a>(

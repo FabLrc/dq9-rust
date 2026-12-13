@@ -24,6 +24,8 @@ use dq9_render::CameraMode;
 use dq9_render::EnhancedOptions;
 use dq9_render::Panel;
 use dq9_render::Renderer;
+#[cfg(not(target_arch = "wasm32"))]
+use dq9_render::Scene;
 use dq9_render::TexelTint;
 use dq9_render::Viewport;
 use dq9_render::map_screen;
@@ -286,13 +288,24 @@ impl App {
         if !self.session_renders() {
             return;
         }
-        // The title and the creation screen draw their own frame: no scene, no renderer.
+        // The title and the creation screen's pages draw their own frame; the creation
+        // preview page draws the created hero with a scene of its own (`ov_009::02187b34`,
+        // `app/character.rs::model_preview`), which `App::creation_quads` then overlays.
         #[cfg(not(target_arch = "wasm32"))]
         if self.creation.is_some() {
+            let model = self
+                .creation
+                .as_ref()
+                .and_then(|creation| creation.preview_model())
+                .is_some();
             let quads = self
                 .talk
                 .with_ui(|atlas, font| self.creation_quads(atlas, font));
-            self.draw_placeholder(quads, "creation");
+            if model {
+                self.draw_creation_model(quads);
+            } else {
+                self.draw_placeholder(quads, "creation");
+            }
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -400,6 +413,67 @@ impl App {
             .panel
             .get_or_insert_with(|| Panel::new(&gpu.device, gpu.config.format));
         panel.draw(&mut encoder, &view, Viewport::full(w.max(1), h.max(1)));
+        if let Some(quads) = quads {
+            self.talk.draw_screens(
+                &gpu.device,
+                &gpu.queue,
+                gpu.config.format,
+                &mut encoder,
+                &view,
+                &[(field, quads)],
+            );
+        }
+        gpu.queue.submit([encoder.finish()]);
+        gpu.queue.present(frame);
+    }
+
+    /// Presents the creation screen's preview page: the hero's rig from the page's own scene
+    /// (`app/character.rs::model_preview`) on the screen the field would use, the placeholder
+    /// panel where the field is not, then the page's text bands. No map, no field scene: the
+    /// model is the whole picture (`ov_009::02187b34` draws the created hero alone).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn draw_creation_model(&mut self, quads: Option<Vec<Quad>>) {
+        let Some(model) = self
+            .creation
+            .as_mut()
+            .and_then(|creation| creation.preview_model_mut())
+        else {
+            return;
+        };
+        let camera = frame_hero(&model.runtime.scene);
+        let Some(gpu) = &mut self.gpu else {
+            return;
+        };
+        let frame = match gpu.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(f)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                gpu.surface.configure(&gpu.device, &gpu.config);
+                return;
+            }
+            _ => return,
+        };
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let (w, h) = (gpu.config.width, gpu.config.height);
+        let field =
+            screens::screens(self.options.layout, w, h).field_for(self.presentation.screens, false);
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("creation preview"),
+            });
+        model.renderer.render(
+            &gpu.device,
+            &gpu.queue,
+            &mut encoder,
+            (&view, (w, h)),
+            field,
+            &camera,
+        );
+        // No placeholder panel: the renderer's pass clears the whole window and paints the
+        // page's background, and the bands are drawn over the field's viewport.
         if let Some(quads) = quads {
             self.talk.draw_screens(
                 &gpu.device,
@@ -566,6 +640,53 @@ impl App {
         gpu.queue.submit([encoder.finish()]);
         gpu.queue.present(frame);
     }
+}
+
+/// The box the scene draws: [`Scene::bounds`] when the models carry one, else the vertices of
+/// its drawn instances. The hero's rig model records no box (`HeroRig::build` merges the parts
+/// into a model of its own), so the fallback is what the preview page frames.
+#[cfg(not(target_arch = "wasm32"))]
+fn hero_bounds(scene: &Scene) -> Option<[Vec3; 2]> {
+    if let Some(bounds) = scene.bounds() {
+        return Some(bounds);
+    }
+    let mut out: Option<[Vec3; 2]> = None;
+    for instance in scene.instances.iter().filter(|instance| instance.drawn()) {
+        let Some(model) = scene.models.get(instance.model) else {
+            continue;
+        };
+        for vertex in &model.vertices {
+            let point = instance
+                .world
+                .transform_point3(Vec3::from_array(vertex.position));
+            out = Some(out.map_or([point, point], |[lo, hi]| [lo.min(point), hi.max(point)]));
+        }
+    }
+    out
+}
+
+/// Frames the creation preview's hero: the scene's own box, seen front-on (the rig faces +z;
+/// the camera looks down -z from +z), filling about three quarters of the frame's height.
+///
+/// The original moves two 3D view objects to the constant vectors `(0, 0xf800, 0x42ccc)` and
+/// `(0, 0xf800, 0)` over `0x1e000` ticks (`ov_009::02187b34` case 0, the pointers at
+/// `0x02188390` and `0x02188394`); whether those are an eye and a target, and in which units,
+/// is **[unknown]**, so the port frames the model it draws instead of copying numbers it
+/// cannot interpret.
+#[cfg(not(target_arch = "wasm32"))]
+fn frame_hero(scene: &Scene) -> Camera {
+    let mut camera = Camera::default();
+    let Some([lo, hi]) = hero_bounds(scene) else {
+        return camera;
+    };
+    let height = (hi.y - lo.y).max(0.1);
+    camera.target = (lo + hi) * 0.5;
+    camera.pitch = 0.0;
+    camera.yaw = 0.0;
+    // The visible height at `distance` is `2 × distance × tan(fovy / 2)`.
+    camera.distance = height / (0.75 * 2.0 * (camera.fovy * 0.5).tan());
+    camera.far = camera.far.max(camera.distance + height * 4.0);
+    camera
 }
 
 /// The palette operation the winged form gives the hero's models (`WINGED_TINT`, added), or
