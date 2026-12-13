@@ -262,7 +262,7 @@ every network request, the state of the controls at each step and full-page scre
 |---|---|
 | Loaded, no ROM (`shots/01`, `d8faa31dad24`) | "New game" disabled; ROM, save and selectors enabled; status `Choose your Dragon Quest IX ROM (.nds); a .sav save is optional. These files stay in this browser.`; the canvas is empty. WebGPU adapter available. |
 | Click on the disabled "New game" | nothing happens (status and state unchanged). |
-| ROM chosen | `#rom` is disabled while read (256 MiB, about 1 s); "New game" is enabled only after it, and the page **starts a field at once**: map 1100 `M01` (Angel Falls / Exterior), hero and one NPC, the party panel (`shots/02`, `104bf121baf2`). No title rows, no slot list, no creation page. The Time selector still reads "night" while the HUD says Day (the lighting script settles the clock on entry; the select keeps the option, **[hypothesis]**, not checked in code). |
+| ROM chosen | `#rom` is disabled while read (256 MiB, about 1 s); "New game" is enabled only after it, and the page **starts a field at once**: map 1100 `M01` (Angel Falls / Exterior), hero and one NPC, the party panel (`shots/02`, `104bf121baf2`). No title rows, no slot list, no creation page. The Time selector still read "night" while the HUD said Day (the selector was never pushed the phase: § [Time selector](#time-selector-web-time-select-december-13-2026)). |
 | Click on "New game" | `New game: loading the prologue…`, `new game: story 1.1.1, first scene 21500`; the opening event 21500 runs on map 1112 (the starry sky with the narration lines, `shots/03`–`12`, e.g. `shots/07` `ad8b2cfec536`) with the default hero: **no name, sex, face or colour is asked**. |
 | Enter pressed (360 times, 0.4 s apart, on the canvas) | event 21500 ends at 92 s of wall time, event 21507 runs and its swirl starts battle 26 (the tutorial fight, `shots/38`, `a31af050ed68`, the cruelcumber attacking), won in 4 rounds (5 experience, 9 gold); event 21520 then opens on map 20101 `F01M01` (Angel Falls Region, `shots/51`, `5c336b092b4b`: HP 8/20, 9 G). The pass stops there: it never takes control of the hero. |
 
@@ -282,6 +282,49 @@ Evidence: `build/evidence/j5-web-title/run2/` (`console.log`, `network.log`, `st
 window boots on the title and the creation screen when none of `--new-game`, `--save`, `--map`,
 `--event` or `--battle` is given; the page always starts a field (or, from "New game" or
 `?newgame=1`, the prologue with the default hero).
+
+## Time selector (`web-time-select`, December 13, 2026)
+
+**Defect** (issue #63): after the ROM is read, the page's Time selector read "night" while
+the HUD said "Day".
+
+**Cause.** `web.rs` set the selector's option once, at startup, from `?time=` (else 0,
+night); that value is the input a session start takes. The phase the HUD draws is the app's
+own (`App::day`, `hud::time_label`), and a map's entry clock commands move it
+(`App::apply_event_lighting`, `App::sync_day_phase`); nothing wrote it back to the page, so
+the selector kept an option the app never had. The wrong side was the page's selector, not
+the field clock.
+
+| Step | Selector | HUD (`#dq9[data-time]`) |
+|---|---|---|
+| ROM read, old page (`before/`) | `night` | `Day` |
+| one ArrowDown on the selector, mirror only, no sync (`mirror-only/`) | `morning` | `Day` |
+| after the fix (`after/`) | `day` | `Day` |
+
+**Fix.** `web.rs::show_time_of_day` puts the phase the HUD draws on the page: it moves
+`<select id=time>` to it and writes the HUD's own label to `#dq9`'s `data-time`.
+`App::sync_time_select` (`app/daytime.rs`) compares the selector's live option with
+`self.day.phase()` and calls it only when they differ and a map (hence a HUD) is up; one
+call from `App::update`, so a phase an event or an inn moved reaches the page too. Reading
+the selector's live value, not a cached push, also corrects a selection the game does not
+take: the entry clock commands of a map pin its phase and `set_time` reloads that map, so a
+change can be refused, and the selector must not keep it. The field's time-of-day behavior is
+unchanged.
+
+**Check.** `scripts/web-title-pass.mjs` records the selector (`time`) and the HUD mirror
+(`hudTime`) in every `states.jsonl` line and asserts they agree after the ROM is read and
+after a real `ArrowDown` on the selector; `result.json` carries `timeSelectOnLoad`,
+`hudTimeOnLoad`, `timeSelectAfterChange`, `hudTimeAfterChange`, `timeAgreesOnLoad` and
+`timeAgreesAfterChange`, and `ok` requires both. On the old page (mirror only, no sync) the
+pass exits 1 with `night` against `Day`; after the fix it exits 0 with `day` against `Day`,
+no console error and the same five same-origin requests (no new one).
+
+```powershell
+# Serve the page's directory on 127.0.0.1:8015 (debug wasm bundle as in § Build and local
+# server), then drive Edge/Chrome through the DevTools protocol:
+node scripts/web-title-pass.mjs --rom <ROM> --url http://127.0.0.1:8015/ `
+    --out build/evidence/web-time-select/after
+```
 
 ## Keyboard and accessibility audit (`web-accessibility`, December 13, 2026)
 

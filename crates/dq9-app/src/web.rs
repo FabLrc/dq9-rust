@@ -20,6 +20,9 @@ thread_local! {
     /// Whether this page records its session (`?record=1`): a record picked then would start
     /// the page's session over under another file's options, so it is refused.
     static RECORDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The page's Time selector (`#time`), once `watch_time_select` found it.
+    static TIME_SELECT: std::cell::RefCell<Option<web_sys::HtmlSelectElement>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 fn document() -> Option<web_sys::Document> {
@@ -620,6 +623,7 @@ fn watch_time_select(proxy: EventLoopProxy<UserEvent>, initial: u32) {
         return;
     };
     select.set_value(&initial.to_string());
+    TIME_SELECT.with(|slot| *slot.borrow_mut() = Some(select.clone()));
     let target = select.clone();
     let on_change = Closure::<dyn FnMut(web_sys::Event)>::new(move |_: web_sys::Event| {
         if let Ok(time) = target.value().parse::<u32>() {
@@ -634,6 +638,30 @@ fn watch_time_select(proxy: EventLoopProxy<UserEvent>, initial: u32) {
         error("Cannot watch the time-of-day selector.");
     }
     on_change.forget();
+}
+
+/// The option the page's Time selector shows, `None` before the page has one: the app
+/// compares it with the HUD's phase (`App::sync_time_select`).
+pub fn time_select() -> Option<u32> {
+    TIME_SELECT.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .and_then(|select| select.value().parse().ok())
+    })
+}
+
+/// Puts the phase the HUD draws on the page: the Time selector moves to it, and `#dq9`
+/// carries the HUD's own label in `data-time` (the browser pass compares the two,
+/// `docs/app/browser.md`). The selector is an input at startup, but the entry clock commands
+/// (`App::apply_event_lighting`) and the inn move the clock after it; the HUD is the
+/// reference, so a selection the game did not take must not stay in the page either.
+pub fn show_time_of_day(phase: dq9_core::state::TimeOfDay) {
+    if let Some(select) = TIME_SELECT.with(|slot| slot.borrow().clone()) {
+        select.set_value(&phase.index().to_string());
+    }
+    if let Some(canvas) = canvas() {
+        let _ = canvas.set_attribute("data-time", crate::hud::time_label(phase));
+    }
 }
 
 /// Sends the layout picked in the page's `<select id=layout>` (also set from `?layout=`).

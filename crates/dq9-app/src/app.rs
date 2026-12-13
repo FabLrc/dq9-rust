@@ -447,6 +447,10 @@ impl App {
     }
 
     fn update(&mut self) {
+        // The page's Time selector follows the HUD (`app/daytime.rs`): one comparison per
+        // frame, a page write only when the app's phase moved.
+        #[cfg(target_arch = "wasm32")]
+        self.sync_time_select();
         if self.session_running() {
             self.session_frame();
             return;

@@ -183,6 +183,10 @@ const state = async (label) => {
         session: el("session")?.hidden === false ? el("session").textContent : null,
         disabled: { rom: flag("rom"), save: flag("save"), newgame: flag("newgame"), layout: flag("layout") },
         canvas: c ? { w: c.width, h: c.height, focused: document.activeElement === c } : null,
+        // The Time selector and the phase its pushed mirror says the HUD draws (web.rs
+        // show_time_of_day): the pass asserts they agree, on load and after a change.
+        time: el("time") ? { value: el("time").value, text: el("time").selectedOptions[0]?.textContent ?? null } : null,
+        hudTime: c?.dataset.time ?? null,
         gpu: !!navigator.gpu,
       });
     })()`),
@@ -250,7 +254,21 @@ for (let i = 0; i < 600 && newGameEnabledAt === null; i++) {
 const afterRom = await state("ROM chosen (New game enabled or timeout)");
 await sleep(1500);
 await shot("rom-read-before-new-game");
-await state("ROM read, 1.5 s later");
+const settled = await state("ROM read, 1.5 s later");
+// The Time selector is the page's input; the HUD draws the game's own phase, which entry
+// clock commands may have moved. The pass changes the selector with a real key on the
+// control, lets the map reload, and compares the two again (`time`/`hudTime` in `state`).
+await evaluate("document.getElementById('time').focus()");
+await tap("ArrowDown", "ArrowDown", 40);
+await sleep(2500);
+const changed = await state("after one Time change");
+// The HUD's label is capitalised ("Day") and the option's text is not ("day").
+const agrees = (s) =>
+  s.time !== null && s.hudTime !== null && s.time.text.toLowerCase() === s.hudTime.toLowerCase();
+const loadAgrees = agrees(settled);
+const changeAgrees = agrees(changed);
+say(`Time select/HUD: load select=${settled.time?.text} hud=${settled.hudTime} (${loadAgrees}); `
+  + `after change select=${changed.time?.text} hud=${changed.hudTime} (${changeAgrees})`);
 
 if (newGameEnabledAt !== null) {
   await click("#newgame");
@@ -273,7 +291,7 @@ if (newGameEnabledAt !== null) {
 }
 
 const summary = {
-  ok: !crashed && newGameEnabledAt !== null,
+  ok: !crashed && newGameEnabledAt !== null && loadAgrees && changeAgrees,
   url: page.toString(),
   browser: version.Browser,
   graphics: gpu,
@@ -281,6 +299,12 @@ const summary = {
   romFieldDisabledWhileReading: sawDisabled,
   newGameEnabledAtWall: newGameEnabledAt,
   statusAfterRom: afterRom.status,
+  timeSelectOnLoad: settled.time?.text ?? null,
+  hudTimeOnLoad: settled.hudTime,
+  timeSelectAfterChange: changed.time?.text ?? null,
+  hudTimeAfterChange: changed.hudTime,
+  timeAgreesOnLoad: loadAgrees,
+  timeAgreesAfterChange: changeAgrees,
   consoleErrors,
   badRequests,
   requests: [...requests.values()].length,

@@ -69,4 +69,21 @@ impl App {
             renderer.environment = self.environment.clone();
         }
     }
+
+    /// Keeps the page's Time selector on the phase the HUD draws (`web.rs`,
+    /// `show_time_of_day`): the selector is an input at startup, but the entry clock commands
+    /// of [`Self::apply_event_lighting`] and an inn move the clock after it, so a selector
+    /// left at its first option disagreed with the HUD. Runs once per frame from
+    /// `App::update`; it writes to the page only when the phase moved, and only once a map
+    /// (hence a HUD) is up.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn sync_time_select(&mut self) {
+        if self.current.is_none() {
+            return;
+        }
+        let phase = self.day.phase();
+        if crate::web::time_select() != Some(phase.index()) {
+            crate::web::show_time_of_day(phase);
+        }
+    }
 }
