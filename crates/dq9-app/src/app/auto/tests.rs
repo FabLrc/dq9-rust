@@ -679,7 +679,15 @@ fn a_shown_battle_leaves_the_game_in_the_state_an_instant_one_does() {
             show_battles,
         });
         app.set_rom(rom.to_vec());
-        while app.tick < 12_000 {
+        // The comparison reads the battle's own checkpoint: the run stops on it instead of on
+        // the 12 000-step budget, which it spent walking on afterwards (battle 26 checked in at
+        // tick 8 000 with the instant session, 10 000 with the shown one).
+        while app.tick < 12_000
+            && !app
+                .checkpoints
+                .iter()
+                .any(|line| line.contains("\"kind\":\"battle\""))
+        {
             app.session_frame();
         }
         // The checkpoint of the settled battle, from `"map"` on: the clock fields come before.
