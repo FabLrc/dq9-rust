@@ -325,10 +325,17 @@ and `<R_TURN>` is `Op::ReleaseTurn`, executed mid-page. `Dialogue::take_turn_rel
 the tick, the application releases the pivot there and latches the conversation
 (`Talk::turn_back`), so no new request is made while it runs — a tag of a branch the answer did
 not take cannot release it, unlike the earlier raw-text scan. A plain `<END>` never reports.
-The `--screenshot` preview steps the same pivots (`AnimatedScene::step_turns`), so a capture
-shows the turn; the tags themselves are unit-tested on synthetic lines and on two real ones
+A map load ends the window (`Talk::enter_map`): the partner it was holding is kept for the next
+`face_partner`, which releases the pivot before anything else, so a reload of the same map —
+whose scene survives — turns the partner back to the heading the pivot found, and a load of
+another map brings a scene where that id names no pivot. The `--screenshot` preview steps the
+same pivots (`AnimatedScene::step_turns`), so a capture shows the turn; the tags themselves are
+unit-tested on synthetic lines and on two real ones
 (`M12J0/108_en.bin` record 13, `<R_TURN>` in the middle of its second page; `M01A0/108_en.bin`
-record 0, `<END_R_TURN>` at its end).
+record 0, `<END_R_TURN>` at its end). The reload rules are ROM tests too
+(`a_same_map_reload_releases_the_pivot`, `a_cast_rebuild_drops_the_pivot_with_the_old_cast`,
+`a_map_change_does_not_release_the_new_cast`): the cast rebuild (action 0x8d) needs no release,
+`AnimatedScene::rebuild_cast` dropping the pivots with the cast it tears down.
 
 Captures (`build/evidence/v3-dialogue-cast/`, M01, story 1.2.1, hero at `(-25.0, 3.72)`, horse
 NPC 4 at `(-23.68, 3.72)` facing `+x`): `m01-horse-before.png` (`959101d22f1f`) the horse facing
@@ -722,7 +729,10 @@ played by `Dialogue`.
   `M01A0/108_en.bin` record 0) are only unit-tested, and a model NPC's slower path is still
   read from the code rather than observed.
 - The heading a conversation leaves behind is **not** restored by a plain `<END>` (§ "Turned to
-  the hero"): the partner keeps facing the hero until a script or a cast rebuild moves it.
+  the hero"): the partner keeps facing the hero until a script or a cast rebuild moves it. An
+  open conversation cut by a map load does give the pivot back (`Talk::enter_map`, then the next
+  `face_partner`); `App::load_map` builds a new scene, so which load path keeps the scene is
+  **[unknown]**.
 - Services (`<INN=n>`, `<SHOP=n>`…), quests (`<QUEST=n>`), sounds, shake, `<AUTO>`,
   `<ALL_RECOVER>`.
 - The layout constants above to be confirmed on a melonDS capture; the language

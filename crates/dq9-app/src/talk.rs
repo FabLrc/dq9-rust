@@ -321,6 +321,9 @@ pub struct Talk {
     /// key on `<END_R_TURN>`): the pivot turns back and is not requested again while that
     /// conversation runs.
     turn_back: bool,
+    /// The partner of a conversation a map load ended ([`Talk::enter_map`]): the pivot it held
+    /// is released on the next [`Talk::face_partner`], which holds the scene.
+    release: Option<u16>,
     /// The service tag of the open talk line, if any (`<INN=n>`…): the facility opens when
     /// the window closes.
     service: Option<ServiceTag>,
@@ -414,8 +417,13 @@ impl Talk {
     pub fn enter_map(&mut self, npcs: Vec<Talkable>, counts: &mut TalkCounts) {
         self.npcs = npcs;
         counts.enter_map();
+        // The pivot the window held belongs to the scene the load keeps when the map is the
+        // same one (`TalkTask_Update` ends, `Cast_LoadMap` of a warp or of a cast rebuild tears
+        // down the cast, not the map): it is released on the next step, which alone has the
+        // scene. A load of another map brings a scene without that pivot, where the request
+        // names nothing.
+        self.release = self.facing.take().or(self.release.take());
         self.active = None;
-        self.facing = None;
         self.turn_back = false;
         self.balloon = None;
         self.balloon_npc = None;
@@ -463,6 +471,12 @@ impl Talk {
     /// happens without a window, and a script that moves the NPC
     /// ([`AnimatedScene::set_npc_angle`]) takes it back from the pivot.
     pub fn face_partner(&mut self, scene: &mut AnimatedScene, hero: Option<&Hero>) {
+        // A map load ended the conversation before this step, and the scene may be the one the
+        // pivot was requested on (a same-map reload keeps the cast's scene): the partner is
+        // given back the heading the pivot found instead of staying turned to the hero.
+        if let Some(previous) = self.release.take() {
+            scene.release_npc(previous);
+        }
         let id = self.talking_to();
         if id.is_none() {
             if let Some(previous) = self.facing.take()
@@ -1384,8 +1398,13 @@ mod wait_key_tests {
 
 #[cfg(test)]
 mod turn_tests {
-    use dq9_core::talk::{self, Script};
+    use dq9_core::Hero;
+    use dq9_core::talk::{self, Script, TalkCounts, Talkable};
+    use dq9_formats::cast::Story;
     use dq9_formats::font::{Font, FontId};
+    use dq9_formats::hero::HeroLook;
+    use dq9_render::AnimatedScene;
+    use glam::Vec3;
 
     use super::{Button, Dialogue, Names, Talk};
 
@@ -1437,6 +1456,44 @@ mod turn_tests {
         }
     }
 
+    /// The ROM's `name` at story 1.2.1: its NPCs and the scene its cast builds.
+    fn map(rom: &[u8], name: &str) -> crate::load::LoadedMap {
+        let look = HeroLook::new_game();
+        crate::load::load_party(rom, name, 0, &story(), None, None, &look, &[])
+            .unwrap_or_else(|e| panic!("loading {name}: {e:#}"))
+    }
+
+    fn story() -> Story {
+        Story {
+            chapter: 1,
+            step: 2,
+            substep: 1,
+            daytime: true,
+            ..Story::default()
+        }
+    }
+
+    /// The first NPC the scene draws facing far enough from `+z` (the heading a hero two units
+    /// along `+z` requests): its id, its feet and the heading it has.
+    fn partner_facing_away(
+        scene: &AnimatedScene,
+        npcs: &[Talkable],
+        away: f32,
+    ) -> (u16, Vec3, f32) {
+        for npc in npcs {
+            let (Some(position), Some(angle)) =
+                (scene.npc_position(npc.id), scene.npc_angle(npc.id))
+            else {
+                continue;
+            };
+            let turn = angle.rem_euclid(std::f32::consts::TAU);
+            if turn.min(std::f32::consts::TAU - turn) > away {
+                return (npc.id, position, angle);
+            }
+        }
+        panic!("no NPC of the map faces away from +z");
+    }
+
     /// `<R_TURN>` mid-line: the application takes the report on the step the window gives it,
     /// keeps the window open (the rest of the page still types) and latches the conversation,
     /// so [`Talk::face_partner`] makes no new request for it.
@@ -1478,6 +1535,115 @@ mod turn_tests {
         play(&mut talk, dq9_core::talk::CLOSE_STEPS as usize);
         assert!(!talk.is_active());
         assert!(!talk.turn_back, "a plain `<END>` keeps the heading");
+    }
+
+    /// A same-map reload keeps the scene (`Talk::enter_map`), so the pivot the conversation
+    /// held must be released: the partner turns back to the heading the pivot found instead of
+    /// staying turned to the hero.
+    #[test]
+    fn a_same_map_reload_releases_the_pivot() {
+        let Some(rom) = testrom::load() else {
+            return;
+        };
+        let mut loaded = map(rom, "M01");
+        let (partner, feet, start) = partner_facing_away(&loaded.runtime, &loaded.npcs, 0.2);
+        let hero = Hero::at(feet + Vec3::new(0.0, 0.0, 2.0), 0.0);
+        let mut talk = Talk {
+            conversation: Some((partner, 0)),
+            active: Some(Dialogue::new(script(b"ab<END>"))),
+            ..Talk::default()
+        };
+        talk.face_partner(&mut loaded.runtime, Some(&hero));
+        assert!(
+            loaded.runtime.npc_held(partner),
+            "the conversation holds the partner"
+        );
+        while loaded.runtime.npc_turning(partner) {
+            loaded.runtime.step_turns();
+        }
+        assert!(
+            (loaded.runtime.npc_angle(partner).unwrap() - start).abs() > 0.2,
+            "the partner turned to the hero"
+        );
+        // The same map loaded again: the window and the map counters go, the scene stays.
+        let mut counts = TalkCounts::default();
+        talk.enter_map(loaded.npcs.clone(), &mut counts);
+        talk.face_partner(&mut loaded.runtime, Some(&hero));
+        let mut steps = 0;
+        while loaded.runtime.npc_held(partner) {
+            loaded.runtime.step_turns();
+            steps += 1;
+            assert!(
+                steps < 64,
+                "the same-map reload left the pivot holding the partner"
+            );
+        }
+        let back = loaded.runtime.npc_angle(partner).unwrap();
+        assert!((back - start).abs() < 1e-3, "{back} against {start}");
+    }
+
+    /// Trigger action 0x8d rebuilds the cast on the same scene (`Talk::reload_npcs`):
+    /// `AnimatedScene::rebuild_cast` drops the pivots with the cast it tears down, so the
+    /// reload has nothing to release and the new NPC carries the heading of its data.
+    #[test]
+    fn a_cast_rebuild_drops_the_pivot_with_the_old_cast() {
+        let Some(rom) = testrom::load() else {
+            return;
+        };
+        let mut loaded = map(rom, "M01");
+        let (partner, feet, start) = partner_facing_away(&loaded.runtime, &loaded.npcs, 0.2);
+        let hero = Hero::at(feet + Vec3::new(0.0, 0.0, 2.0), 0.0);
+        let mut talk = Talk {
+            conversation: Some((partner, 0)),
+            active: Some(Dialogue::new(script(b"ab<END>"))),
+            ..Talk::default()
+        };
+        talk.face_partner(&mut loaded.runtime, Some(&hero));
+        assert!(loaded.runtime.npc_held(partner));
+        let (id, code) = (loaded.entry.id, loaded.entry.code.clone());
+        let rebuilt = crate::load::reload_cast(rom, &mut loaded.runtime, id, &code, &story())
+            .expect("rebuilding the cast");
+        talk.reload_npcs(rebuilt);
+        assert!(
+            !loaded.runtime.npc_held(partner),
+            "the pivot went with the torn-down cast"
+        );
+        let angle = loaded.runtime.npc_angle(partner).expect("the new cast");
+        assert!((angle - start).abs() < 1e-3, "{angle} against {start}");
+    }
+
+    /// A load of another map brings a scene of its own: the release the old conversation left
+    /// pending must not touch the new cast, whose ids are its own.
+    #[test]
+    fn a_map_change_does_not_release_the_new_cast() {
+        let Some(rom) = testrom::load() else {
+            return;
+        };
+        let mut old = map(rom, "M01");
+        let (partner, feet, _) = partner_facing_away(&old.runtime, &old.npcs, 0.2);
+        let hero = Hero::at(feet + Vec3::new(0.0, 0.0, 2.0), 0.0);
+        let mut talk = Talk {
+            conversation: Some((partner, 0)),
+            active: Some(Dialogue::new(script(b"ab<END>"))),
+            ..Talk::default()
+        };
+        talk.face_partner(&mut old.runtime, Some(&hero));
+        assert!(old.runtime.npc_held(partner));
+        // The next map's own cast and scene, and the load that brings it.
+        let mut new = map(rom, "1100");
+        let npcs = new.npcs.clone();
+        let mut counts = TalkCounts::default();
+        talk.enter_map(npcs.clone(), &mut counts);
+        // The application's next step, on the loaded scene.
+        talk.face_partner(&mut new.runtime, Some(&hero));
+        for npc in &npcs {
+            assert!(
+                !new.runtime.npc_held(npc.id),
+                "NPC {} of the loaded map was released",
+                npc.id
+            );
+        }
+        assert!(!talk.is_active());
     }
 }
 
