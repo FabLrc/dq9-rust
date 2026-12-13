@@ -468,8 +468,8 @@ the stylus, the Yes/No questions of messages 1000 and 1001 (Enter commits, X dis
 original's layout (the window is the port's own), the `<tc>` colour tags and the learned-panel
 announcement's other lines. **Enter with nothing added** stages the points the tree's next panel
 needs (a port convenience). The change is to the live party: no save is written; the Quick Save and
-the Confession write it as before. The Misc. list draws the entry enabled although
-`Services::misc_rows` still marks only the write handler (Quick Save) as one.
+the Confession write it as before. The Misc. list's two enabled rows are **Allocate Skill Points**
+and **Quick Save** (`Services::misc_rows`); the other seven draw greyed.
 
 **Containers.** Implementation: `crates/dq9-app/src/app/services/containers.rs`; the rules
 are `dq9_core::facility::treasure`. A map load reads `<map>.bin` of `treasure.nsarc` and the

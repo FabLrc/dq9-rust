@@ -93,7 +93,7 @@ fn the_misc_list_asks_before_the_quick_save_writes() {
     assert_eq!(services.screen, Screen::Misc);
     assert_eq!(services.cursor, 0);
 
-    // The eight entries this build does not model change nothing.
+    // The seven entries this build does not model change nothing.
     assert_eq!(
         services.press(Button::Confirm, &mut party, &mut rng, &mut clock),
         Effect::None
@@ -140,7 +140,7 @@ fn the_misc_list_asks_before_the_quick_save_writes() {
 }
 
 /// The Misc. list's words are the ROM's (`str_tm`: 4000 the title, 4001..=4009 the labels,
-/// 4020..=4028 the descriptions), and only Quick Save is enabled.
+/// 4020..=4028 the descriptions), and Allocate Skill Points and Quick Save are enabled.
 #[test]
 fn the_misc_list_reads_the_roms_own_rows() {
     let Some(rom) = testrom::load() else {
@@ -157,14 +157,50 @@ fn the_misc_list_reads_the_roms_own_rows() {
     assert_eq!(rows[0].0, b"Heal All");
     assert_eq!(rows[misc_line::QUICK_SAVE_ROW].0, b"Quick Save");
     assert_eq!(
-        rows.iter().filter(|(_, enabled, _)| *enabled).count(),
-        1,
-        "only Quick Save has a handler"
+        rows.iter()
+            .map(|(_, enabled, _)| *enabled)
+            .collect::<Vec<_>>(),
+        (0..MISC_ROWS)
+            .map(|code| matches!(code, misc_line::ALLOCATE_ROW | misc_line::QUICK_SAVE_ROW))
+            .collect::<Vec<_>>(),
+        "Allocate Skill Points opens a screen, Quick Save writes; the other seven stay disabled"
     );
     assert!(
         String::from_utf8_lossy(&rows[misc_line::QUICK_SAVE_ROW].2).contains("suspends"),
         "the description is the ROM's 4027"
     );
+}
+
+/// The other enabled row: Confirm on Allocate Skill Points opens `skillup`'s screen.
+#[test]
+fn the_allocate_row_opens_the_skill_screen() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipped: no ROM");
+        return;
+    };
+    let mut services = Services::default();
+    let mut party = party();
+    services.open_menu(rom, &mut party).unwrap();
+    services.cursor = MENU
+        .iter()
+        .position(|(_, screen)| *screen == Screen::Misc)
+        .unwrap();
+    let mut rng = Random::new(1);
+    let mut clock = DayClock::new(0.0, true);
+    assert_eq!(
+        services.press(Button::Confirm, &mut party, &mut rng, &mut clock),
+        Effect::None
+    );
+    assert_eq!(services.screen, Screen::Misc);
+    for _ in 0..misc_line::ALLOCATE_ROW {
+        services.press(Button::Down, &mut party, &mut rng, &mut clock);
+    }
+    assert_eq!(services.cursor, misc_line::ALLOCATE_ROW);
+    assert_eq!(
+        services.press(Button::Confirm, &mut party, &mut rng, &mut clock),
+        Effect::None
+    );
+    assert_eq!(services.screen, Screen::SkillUp);
 }
 
 #[test]

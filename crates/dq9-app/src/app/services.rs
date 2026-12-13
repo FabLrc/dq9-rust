@@ -1359,16 +1359,16 @@ impl Services {
     }
 
     /// The Misc. screen's rows, in the original's order: the ROM's label, whether the entry
-    /// has a write handler in this build (only Quick Save; Allocate Skill Points opens a screen and
-    /// the window draws it enabled too) and its description (4020 + code,
-    /// the file having no 4026).
+    /// has a handler in this build (Quick Save writes a slot, Allocate Skill Points opens
+    /// `skillup`'s screen) and its description (4020 + code, the file having no 4026).
     pub(super) fn misc_rows(&self) -> Vec<(Vec<u8>, bool, Vec<u8>)> {
         (0..MISC_ROWS)
             .map(|code| {
                 let code = code as u16;
                 (
                     self.misc_message(misc_line::LABEL_BASE + code),
-                    usize::from(code) == misc_line::QUICK_SAVE_ROW,
+                    code as usize == misc_line::QUICK_SAVE_ROW
+                        || code as usize == misc_line::ALLOCATE_ROW,
                     self.misc_message(misc_line::DESCRIPTION_BASE + code),
                 )
             })
@@ -1530,8 +1530,8 @@ const MENU: [(&[u8], Screen); 6] = [
 /// The Misc. screen's entries, in the original's order: `ov_002::02166168` switches on the
 /// chosen entry code, 0 to 8, and the labels are messages 4001..=4009 of
 /// `data/bin/menu/str_tm.gp2` (4000 is the list's title). Only code 7, **Quick Save**, has a
-/// handler in this build, and code 2, **Allocate Skill Points**, the screen of [`skillup`]; the
-/// others draw greyed.
+/// write handler in this build, and code 2, **Allocate Skill Points**, opens the screen of
+/// [`skillup`]; the others draw greyed.
 const MISC_ROWS: usize = 9;
 
 /// The Misc. file's message numbers (`data/bin/menu/str_tm.gp2`, `str_tm_en.nat`).

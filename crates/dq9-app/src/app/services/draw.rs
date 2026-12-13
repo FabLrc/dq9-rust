@@ -157,7 +157,7 @@ impl Services {
             }
             Screen::Misc => {
                 // The original's own list (`ov_002::02166168`): the title and the nine labels
-                // of `str_tm`, the selected row's description in the footer. The eight entries
+                // of `str_tm`, the selected row's description in the footer. The seven entries
                 // this build does not model draw greyed (`draw_rows`' `enabled`).
                 let title_line = self.misc_message(super::misc_line::TITLE);
                 title.extend_from_slice(if title_line.is_empty() {
@@ -166,11 +166,9 @@ impl Services {
                     &title_line
                 });
                 let misc = self.misc_rows();
-                for (code, (label, enabled, _)) in misc.iter().enumerate() {
-                    // Allocate Skill Points opens `skillup`'s screen: enabled, though it is not
-                    // the write `misc_rows` marks.
-                    let opens_screen = code == super::misc_line::ALLOCATE_ROW;
-                    rows.push((label.clone(), *enabled || opens_screen));
+                for (label, enabled, _) in &misc {
+                    // Allocate Skill Points and Quick Save are the rows `misc_rows` enables.
+                    rows.push((label.clone(), *enabled));
                 }
                 cursor = Some(self.cursor);
                 let mut description = misc
