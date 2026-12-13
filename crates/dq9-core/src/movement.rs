@@ -183,6 +183,13 @@ impl Hero {
         self.body.fall = 0;
     }
 
+    /// Writes the pose without the generic update or collision, as the scene formation does to
+    /// every companion in steps 3 to 5 (`0x020391ac`: `Vector3i::operator=(+0x44, leader+0x44)`,
+    /// the three axes, the fall speed `+0xac` untouched).
+    pub fn snap_pose(&mut self, position: Fx3) {
+        self.body.position = position;
+    }
+
     /// One update of `ticks` frames (1 at 60 Hz; the game counts the frames since its last
     /// update, 2 when it runs at 30 Hz) with `input` held and the camera at `camera_yaw`
     /// (`fx32`, 0 looks towards `-z`).

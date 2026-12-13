@@ -683,6 +683,103 @@ impl Character {
     }
 }
 
+/// A party member's live status word, word 0 of the block `+0x130` points at (HP and MP are
+/// its `+4` and `+6`, the rest is not modelled). Bit 0 is **down**, and the follow rule reads
+/// it instead of the HP (`0x020391ac`: `(**(uint **)(member + 0x130)) & 1`; `func_02010088`
+/// reads the record's own copy, `(*(uint *)(*(member + 0x138) + 0x14)) & 1`).
+///
+/// It is **not** `hp == 0`:
+///
+/// - lethal damage sets both (`func_020482e0`),
+/// - a non-lethal zero leaves HP at 1 and the word alone (the same function's `param_3`),
+/// - restoring HP raises it but touches no bit (`func_02048228`): a healed member that was
+///   knocked out stays down while its HP is above 0,
+/// - a restore (revive) writes the HP and clears every bit but [`Status::KEPT`]
+///   (`func_02048150`),
+/// - a load rebuilds the word from the record's flags (`func_02048b0c`), independently of the
+///   HP it copies.
+///
+/// The caller keeps one beside each [`Character`]: the port's `Character` is the record, the
+/// word is the live object's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Status(u16);
+
+impl Status {
+    /// Bit 0: the member is down, knocked out.
+    pub const DOWN: u16 = 1;
+    /// Bit 2: kept across a restore and a lethal hit (`0x020482e0`, `0x02048150` keep it).
+    pub const KEPT: u16 = 4;
+
+    /// The word's bits.
+    pub fn word(self) -> u16 {
+        self.0
+    }
+
+    pub fn is_down(self) -> bool {
+        self.0 & Self::DOWN != 0
+    }
+
+    pub fn set_down(&mut self, down: bool) {
+        if down {
+            self.0 |= Self::DOWN;
+        } else {
+            self.0 &= !Self::DOWN;
+        }
+    }
+
+    /// `func_02048b0c` (`0x02048b0c`): the word rebuilt from the member record's own flags
+    /// (bits 0 to 2, which `func_02082d6c` loads from the save's `+0x13E`). A member can load
+    /// down at full HP, or standing at 0 HP, by its record.
+    pub fn from_record(flags: u32) -> Self {
+        Self((flags & 0x7) as u16)
+    }
+
+    /// `func_020482e0` (`0x020482e0`): `amount` damage, returning the HP it took.
+    /// `can_fall` is its `param_3`: when the hit reaches the HP and this is false, the member
+    /// is left at 1 HP and the word is untouched; when it is true, HP goes to 0 and bit 0 is
+    /// set (every bit but [`Status::KEPT`] cleared).
+    pub fn damage(&mut self, member: &mut Character, amount: u16, can_fall: bool) -> u16 {
+        if amount < member.hp {
+            member.hp -= amount;
+            return amount;
+        }
+        if can_fall {
+            let taken = member.hp;
+            member.hp = 0;
+            self.0 = Self::DOWN | (self.0 & Self::KEPT);
+            taken
+        } else {
+            let taken = member.hp.saturating_sub(1);
+            member.hp = 1;
+            taken
+        }
+    }
+
+    /// `func_02048228` (`0x02048228`): restores HP up to the maximum and returns the amount
+    /// restored. The word is neither read nor changed, so a knocked-out member healed this way
+    /// keeps bit 0.
+    pub fn heal(&self, member: &mut Character, amount: u16) -> u16 {
+        let missing = member.max_hp.saturating_sub(member.hp);
+        let healed = amount.min(missing);
+        member.hp += healed;
+        healed
+    }
+
+    /// `func_02048150` (`0x02048150`): writes the HP (`hp` of 0 restores the maximum when the
+    /// member is at 0) and clears every bit but [`Status::KEPT`]. The original also plays the
+    /// revival effect when the old word held bit 0; that effect and `param_3` are not modelled.
+    pub fn restore(&mut self, member: &mut Character, hp: u16) {
+        if hp == 0 {
+            if member.hp == 0 {
+                member.hp = member.max_hp;
+            }
+        } else {
+            member.hp = hp.min(member.max_hp);
+        }
+        self.0 &= Self::KEPT;
+    }
+}
+
 /// One member's level-up, as the battle's result window shows it: the new level and the
 /// increases it prints (`func_ov023_021f0a5c` applies the same values).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -917,6 +1014,49 @@ pub const TRAIL_FAST_SPEED: i32 = 0x24d;
 /// whose queue is empty still walks while the member it follows is more than spacing + `0xb33`
 /// away (1.2 units at the normal spacing, 1.6 while both are down).
 pub const TRAIL_CATCH_UP: i32 = 0xb33;
+/// The scene formation's walk stops this close to the leader (`0x1000`, one unit;
+/// `0x020391ac`'s `if (iVar3 < 0x1000)`), and runs at the leader's own top speed
+/// [`TRAIL_TOP_SPEED`] (`uRam02039710` again).
+pub const SCENE_ARRIVE: i32 = 0x1000;
+/// The inherited alpha `SetInheritedAlpha` gives a companion standing in a scene formation
+/// (`0x1f`, 31: opaque; `0x020391ac`'s step 3-5 branch and `0x020399b0`'s placement).
+pub const SCENE_ALPHA: u8 = 0x1f;
+
+/// The scene formation `func_020398b4` (`0x020398b4`) copies onto the party leader's `+0x26c`
+/// block: a 0x64-byte record a script (or `Object_Place`, `0x020399c0`) fills. While its mode
+/// is not 0, `0x020391ac` leaves the follow queue alone and moves every companion by the block
+/// instead: steps 0 to 2 walk it towards the leader at the leader's speed and fade it out, steps
+/// 3 to 5 snap it onto the leader. `func_02038508` (`0x02038508`) clears the block, which
+/// `func_02039d84` does on leaving the scene.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SceneFormation {
+    /// `+0x26c`: the mode. 0 is none; `Object_Place` (`0x020399c0`) starts a door walk with 1.
+    pub mode: u8,
+    /// `+0x26d`: the step. A door walk starts at 2 (`Object_Place`); `func_02038598`
+    /// (`0x02038598`) advances it 2 → 4/5 past the destination, then 5 ends the walk.
+    pub step: u8,
+}
+
+impl SceneFormation {
+    /// No formation: the follow queue runs as on the field.
+    pub const NONE: Self = Self { mode: 0, step: 0 };
+
+    pub fn is_active(self) -> bool {
+        self.mode != 0
+    }
+
+    /// Steps 0 to 2: the companion walks towards the leader and stands within
+    /// [`SCENE_ARRIVE`] (`0x020391ac`'s `bVar1 <= 2`).
+    pub fn walks(self) -> bool {
+        self.is_active() && self.step <= 2
+    }
+
+    /// Steps 3 to 5: the companion is snapped onto the leader (`2 < bVar1` and `bVar1` one of
+    /// 3, 4, 5). Any other step over 2 makes the rule return without touching the companion.
+    pub fn snaps(self) -> bool {
+        self.is_active() && matches!(self.step, 3..=5)
+    }
+}
 
 /// A member's state byte `+0xbe`, set by `Character_SetState` (`0x02033b78`): idle.
 pub const STATE_IDLE: u8 = 0;
@@ -975,6 +1115,13 @@ impl Trail {
         self.points[usize::from(self.head)]
     }
 
+    /// Empties the queue as `func_02039d24` (`0x02039d24`) does when the party is placed or a
+    /// scene formation snaps a companion onto the leader: head and tail to 0, not started, the
+    /// sixteen points zeroed.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
     /// `0x020391ac` on one update, after the follower's own generic update. `own` and
     /// `followed` are x and z in `fx32`; `moving` is the followed member's animation kind 1..5
     /// (its walking state), the gate that starts the queue the first time;
@@ -1018,7 +1165,8 @@ impl Trail {
             _ => TRAIL_FAST_SPEED,
         };
         let target = self.points[usize::from(self.tail)];
-        // `iVar6 = func_02046b08(...)`: the field runs this rule, so the gate is taken as true.
+        // `func_02046b08(GameResources+0x36fc)` gates the catch-up alone; the caller applies it
+        // (an active field task keeps an empty queue from catching up, `PartyField`).
         let walking = gap > 0 || spacing + TRAIL_CATCH_UP < followed_distance;
         if !walking {
             return TrailStep {
@@ -1057,6 +1205,12 @@ pub struct Follower {
     /// `+0xbe`: the state byte (`Character_SetState` `0x02033b78`); 1 walks, 2 is the
     /// battle-transition state a member mirrors from the one it follows.
     state: u8,
+    /// The inherited alpha, 0 to 31 (`SetInheritedAlpha`): 31 normally, `31 - fade` while a
+    /// scene formation walks the companion towards the leader (`0x020391ac`).
+    alpha: u8,
+    /// `+0x268`, the fade accumulator the formation's walk adds `1.5 × ticks` to; the field
+    /// branch keeps it at 0.
+    fade: i32,
 }
 
 impl Follower {
@@ -1081,6 +1235,11 @@ impl Follower {
     pub fn trail(&self) -> &Trail {
         &self.trail
     }
+
+    /// The inherited alpha `SetInheritedAlpha` last set, 0 (invisible) to 31 (opaque).
+    pub fn alpha(&self) -> u8 {
+        self.alpha
+    }
 }
 
 /// The party's other members on the field, behind the leader. Each one follows the member
@@ -1091,6 +1250,11 @@ impl Follower {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PartyField {
     followers: Vec<Follower>,
+    /// The leader's scene formation (`+0x26c`), which replaces the queue while it is active.
+    formation: SceneFormation,
+    /// `func_02046b08(GameResources+0x36fc) == 0` is false: the game's field-task list holds a
+    /// node, so a companion with an empty queue does not catch up (`0x020391ac`).
+    field_tasks: bool,
 }
 
 impl PartyField {
@@ -1127,7 +1291,28 @@ impl PartyField {
             heading: angle,
             max_speed: 0,
             state: STATE_IDLE,
+            alpha: SCENE_ALPHA,
+            fade: 0,
         }));
+    }
+
+    /// The leader's scene formation (`+0x26c`), the scripted placement that replaces the follow
+    /// queue while it runs. [`SceneFormation::NONE`] (the default) is the field.
+    pub fn set_formation(&mut self, formation: SceneFormation) {
+        self.formation = formation;
+    }
+
+    pub fn formation(&self) -> SceneFormation {
+        self.formation
+    }
+
+    /// Whether the list at `GameResources+0x36fc` (the **field-task list [hypothesis]**: 8-byte
+    /// nodes with a byte id, pushed by the quest and warp handlers) holds a node:
+    /// `func_02046b08` (`0x02046b08`) tests its head. The list is empty on the field (the
+    /// default, so an empty queue catches up); a node linked into it stops a companion with an
+    /// empty queue from catching up.
+    pub fn set_field_tasks(&mut self, active: bool) {
+        self.field_tasks = active;
     }
 
     /// One field update of every companion, leader first. `down` is the status bit 0 of each
@@ -1139,14 +1324,23 @@ impl PartyField {
     /// and top speed the rule asked for at the end of the previous update, and the rule then
     /// reads the pose it has now.
     ///
-    /// Two branches of `0x020391ac` come before the queue:
+    /// Three branches of `0x020391ac` come before the queue:
     ///
     /// - the followed member in [`STATE_MIRROR`] sets the companion to the same state
     ///   (`Character_SetState(2)` `0x02033b78`) and the rule returns; leaving it sets the
     ///   companion back to [`STATE_IDLE`] and the rule continues in the same update;
+    /// - the **leader's** scene formation (`+0x26c`, [`PartyField::set_formation`]) replaces
+    ///   the queue: steps 3 to 5 put the companion on the leader's pose, empty its queue and
+    ///   set [`SCENE_ALPHA`]; steps 0 to 2 turn it towards the leader, walk at
+    ///   [`TRAIL_TOP_SPEED`] until [`SCENE_ARRIVE`] and fade it out by `1.5 × ticks` per
+    ///   update from [`SCENE_ALPHA`];
     /// - a companion whose own fall speed `+0xac` is not 0 is airborne: in the walking branch
     ///   its facing and model angle snap to the followed member's `+0x54` (`0x02033874`) and
     ///   it takes [`STATE_IDLE`] instead of walking.
+    ///
+    /// The catch-up of an empty queue also reads `func_02046b08(GameResources+0x36fc)`
+    /// (`0x02046b08`): it runs only while the game's field-task list is empty
+    /// ([`PartyField::set_field_tasks`]).
     #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
@@ -1163,6 +1357,8 @@ impl PartyField {
         let mut followed_angle = leader_angle;
         let mut followed_state = leader_state;
         let mut followed_down = down.first().copied().unwrap_or(false);
+        let formation = self.formation;
+        let catch_up = !self.field_tasks;
         for (index, follower) in self.followers.iter_mut().enumerate() {
             let before = follower.hero.position_fx();
             follower
@@ -1183,32 +1379,79 @@ impl PartyField {
                     // `Character_SetState(0)` on the way out; the rule then continues.
                     follower.state = STATE_IDLE;
                 }
-                let step = follower.trail.step(
-                    own,
-                    followed,
-                    moving,
-                    planar(own, followed),
-                    own_down && followed_down,
-                );
-                // `bVar10` of 0x020391ac: the own fall speed `+0xac`, read after the generic
-                // update; it forces the walking branch even with an empty queue.
-                let airborne = follower.hero.is_airborne();
-                if airborne {
-                    // 0x02033874: the facing and the model angle take the followed
-                    // member's `+0x54`; `Character_SetState(0)` then stands the companion.
-                    follower.hero.snap_facing(followed_angle);
-                    follower.heading = follower.hero.angle();
-                    follower.max_speed = 0;
-                    follower.state = STATE_IDLE;
-                } else if let Some(target) = step.target {
-                    let delta = crate::fx::normalize([target[0] - own[0], 0, target[1] - own[1]]);
-                    follower.heading = crate::fx::atan2(delta[0], delta[2]);
-                    follower.max_speed = step.max_speed;
-                    follower.state = STATE_WALK;
+                if formation.is_active() {
+                    // `0x020391ac`: the leader's `+0x26c` is set, so the rule returns before
+                    // the queue, the facing and `+0xb4` of the field branch are used.
+                    if formation.snaps() {
+                        // Steps 3 to 5: `Vector3i::operator=(+0x44, leader+0x44)` on all
+                        // three axes, `func_02039d24` empties the queue, alpha 31,
+                        // `Character_SetState(0)` and bit 2 of `+0x1ce`.
+                        follower.fade = 0;
+                        follower.hero.snap_pose(leader);
+                        follower.trail.clear();
+                        follower.alpha = SCENE_ALPHA;
+                        follower.max_speed = 0;
+                        follower.state = STATE_IDLE;
+                    } else if formation.walks() {
+                        // Steps 0 to 2: turn to the leader, walk at `0x189` until one unit
+                        // away, and fade: `SetInheritedAlpha(0x1f - +0x268)` then
+                        // `+0x268 += 1.5 × ticks` (`0x3fc00000`), held at 0x1f.
+                        let delta = [leader[0] - own[0], 0, leader[2] - own[1]];
+                        let distance = crate::fx::mag(delta);
+                        let direction = crate::fx::normalize(delta);
+                        follower.heading = crate::fx::atan2(direction[0], direction[2]);
+                        follower.max_speed = if distance < SCENE_ARRIVE {
+                            // `Character_SetState(0)`: `+0xb4` stays, the state stands it.
+                            0
+                        } else {
+                            TRAIL_TOP_SPEED
+                        };
+                        follower.state = if follower.max_speed > 0 {
+                            STATE_WALK
+                        } else {
+                            STATE_IDLE
+                        };
+                        follower.alpha = SCENE_ALPHA.saturating_sub(follower.fade as u8);
+                        follower.fade = (follower.fade + 3 * ticks / 2).min(i32::from(SCENE_ALPHA));
+                    }
                 } else {
-                    follower.heading = follower.hero.angle();
-                    follower.max_speed = 0;
-                    follower.state = STATE_IDLE;
+                    // `+0x268 = 0` in the field branch.
+                    follower.fade = 0;
+                    let step = follower.trail.step(
+                        own,
+                        followed,
+                        moving,
+                        planar(own, followed),
+                        own_down && followed_down,
+                    );
+                    // `bVar10` of 0x020391ac: the own fall speed `+0xac`, read after the
+                    // generic update; it forces the walking branch even with an empty queue.
+                    let airborne = follower.hero.is_airborne();
+                    // `func_02046b08(GameResources+0x36fc)`: an empty queue only catches up
+                    // while the field-task list is empty.
+                    let target = if step.gap > 0 || catch_up {
+                        step.target
+                    } else {
+                        None
+                    };
+                    if airborne {
+                        // 0x02033874: the facing and the model angle take the followed
+                        // member's `+0x54`; `Character_SetState(0)` then stands the companion.
+                        follower.hero.snap_facing(followed_angle);
+                        follower.heading = follower.hero.angle();
+                        follower.max_speed = 0;
+                        follower.state = STATE_IDLE;
+                    } else if let Some(target) = target {
+                        let delta =
+                            crate::fx::normalize([target[0] - own[0], 0, target[1] - own[1]]);
+                        follower.heading = crate::fx::atan2(delta[0], delta[2]);
+                        follower.max_speed = step.max_speed;
+                        follower.state = STATE_WALK;
+                    } else {
+                        follower.heading = follower.hero.angle();
+                        follower.max_speed = 0;
+                        follower.state = STATE_IDLE;
+                    }
                 }
             }
             followed = own;
@@ -2130,5 +2373,153 @@ mod trail_tests {
             "leaving the mirror returns every companion to state 0"
         );
         assert_eq!(STATE_MIRROR, 2);
+    }
+
+    #[test]
+    fn the_live_down_flag_is_the_status_word_not_the_hp() {
+        // 0x020391ac reads bit 0 of the live status word (`+0x130`), not `hp == 0`: a heal
+        // (`func_02048228`) brings the HP back without clearing it, and a load
+        // (`func_02048b0c`) rebuilds it from the record independently of the HP.
+        let mut member = Character::hero();
+        member.max_hp = 40;
+        member.hp = 40;
+        let mut status = Status::default();
+        assert!(!status.is_down());
+        // A lethal hit: HP 0 and bit 0, the kept bit preserved (`func_020482e0`).
+        status = Status::from_record(Status::KEPT as u32);
+        assert_eq!(status.damage(&mut member, 40, true), 40);
+        assert_eq!(member.hp, 0);
+        assert!(status.is_down());
+        assert_eq!(status.word(), Status::DOWN | Status::KEPT);
+        // Healed above 0 and still down: `hp == 0` no longer says down, the word does.
+        assert_eq!(status.heal(&mut member, 10), 10);
+        assert_eq!(member.hp, 10);
+        assert!(status.is_down());
+        // A restore clears the word but for the kept bit (`func_02048150`); 0 means the
+        // maximum only when the member is at 0 HP.
+        status.restore(&mut member, 0);
+        assert_eq!(member.hp, 10);
+        assert!(!status.is_down());
+        assert_eq!(status.word(), Status::KEPT);
+        member.hp = 0;
+        status.restore(&mut member, 0);
+        assert_eq!(member.hp, 40);
+        // A non-lethal zero floors the HP at 1 and leaves the word alone.
+        assert_eq!(status.damage(&mut member, 1000, false), 39);
+        assert_eq!(member.hp, 1);
+        assert!(!status.is_down());
+        // A load rebuilds bit 0 from the record's flags, whatever the HP (`0x02048b0c`):
+        // 0 HP with the flag clear is a standing member, and the flag set is down at full HP.
+        member.hp = 0;
+        assert_eq!(member.hp, 0);
+        assert!(!Status::default().is_down());
+        assert!(Status::from_record(1).is_down());
+    }
+
+    #[test]
+    fn a_scene_formation_snaps_and_walks_the_companions() {
+        // 0x020391ac: while the leader's `+0x26c` is set the follow queue is not fed nor
+        // walked. Steps 3 to 5 snap every companion onto the leader's pose and empty its
+        // queue; steps 0 to 2 walk it to the leader at `0x189` until `0x1000` and fade it.
+        use crate::collision::STAND_HEIGHT;
+        use crate::testing::{floor, world};
+        let w = world(&floor(30_000, 0));
+        let start = [0, STAND_HEIGHT, 0];
+        assert_eq!(SCENE_ARRIVE, 0x1000);
+        assert_eq!(SCENE_ALPHA, 0x1f);
+        assert!(!SceneFormation::NONE.is_active());
+        assert!(SceneFormation { mode: 1, step: 0 }.walks());
+        assert!(SceneFormation { mode: 1, step: 3 }.snaps());
+        assert!(!SceneFormation { mode: 1, step: 6 }.snaps());
+        assert!(!SceneFormation { mode: 0, step: 4 }.snaps());
+
+        // A snap puts each companion exactly on the leader, queue emptied, alpha 31.
+        let mut field = PartyField::default();
+        field.place(start, 0, 2);
+        field.set_formation(SceneFormation { mode: 1, step: 4 });
+        let leader = [u(3.0), STAND_HEIGHT, u(-2.0)];
+        // Both members down: the formation ignores the queue's wider spacing.
+        let down = [true, true, true];
+        field.step(&w, leader, true, 0, STATE_WALK, &down, 2);
+        for follower in field.followers() {
+            assert_eq!(
+                follower.hero().position_fx(),
+                leader,
+                "snapped onto the leader"
+            );
+            assert_eq!(follower.trail().gap(), 0, "the queue was emptied");
+            assert_eq!(follower.state(), STATE_IDLE);
+            assert_eq!(follower.alpha(), SCENE_ALPHA);
+        }
+
+        // A walk: the companion walks to the leader at `0x189` and fades out from alpha 31
+        // (`+0x268 += 1.5 × ticks`), while the down flags leave the queue alone.
+        let mut field = PartyField::default();
+        field.place(start, 0, 2);
+        field.set_formation(SceneFormation { mode: 1, step: 2 });
+        let far = [u(6.0), STAND_HEIGHT, 0];
+        field.step(&w, far, true, 0, STATE_WALK, &down, 2);
+        let first = &field.followers()[0];
+        assert_eq!(first.state(), STATE_WALK, "one unit away is out of reach");
+        assert_eq!(first.alpha(), SCENE_ALPHA);
+        assert_eq!(
+            first.trail().gap(),
+            0,
+            "the formation never feeds the queue"
+        );
+        field.step(&w, far, true, 0, STATE_WALK, &down, 2);
+        assert_eq!(field.followers()[0].alpha(), SCENE_ALPHA - 3);
+        for _ in 0..10 {
+            field.step(&w, far, true, 0, STATE_WALK, &down, 2);
+        }
+        assert_eq!(field.followers()[0].alpha(), 0, "faded out");
+        for _ in 0..50 {
+            field.step(&w, far, true, 0, STATE_WALK, &down, 2);
+        }
+        let at = field.followers()[0].hero().position_fx();
+        let distance = planar([at[0], at[2]], [far[0], far[2]]);
+        assert!(
+            distance <= SCENE_ARRIVE && distance > SCENE_ARRIVE - 900,
+            "stops within one unit of the leader: {distance}"
+        );
+        assert_eq!(field.followers()[0].state(), STATE_IDLE);
+        assert_eq!(field.followers()[0].trail().gap(), 0);
+    }
+
+    #[test]
+    fn an_active_field_task_stops_an_empty_queue_from_catching_up() {
+        // `func_02046b08(GameResources+0x36fc)` answers whether the game's field-task list is
+        // empty; `0x020391ac` catches an empty queue up only while it is.
+        use crate::collision::STAND_HEIGHT;
+        use crate::testing::{floor, world};
+        let w = world(&floor(30_000, 0));
+        let start = [0, STAND_HEIGHT, 0];
+        let far = [u(8.0), STAND_HEIGHT, 0];
+        let mut field = PartyField::default();
+        field.place(start, 0, 1);
+        // The leader stands on the companion: the queue starts on its pose.
+        field.step(&w, start, true, 0, STATE_WALK, &[], 2);
+        // The leader is now far. The first update appends it and consumes the old point,
+        // which was the companion's own pose.
+        field.set_field_tasks(true);
+        field.step(&w, far, false, 0, STATE_IDLE, &[], 2);
+        let held = field.followers()[0].hero().position_fx();
+        for _ in 0..20 {
+            field.step(&w, far, false, 0, STATE_IDLE, &[], 2);
+        }
+        assert_eq!(
+            field.followers()[0].hero().position_fx(),
+            held,
+            "a running field task keeps the empty queue standing"
+        );
+        // The list emptied: the same updates catch up.
+        field.set_field_tasks(false);
+        for _ in 0..20 {
+            field.step(&w, far, false, 0, STATE_IDLE, &[], 2);
+        }
+        assert!(
+            field.followers()[0].hero().position_fx()[0] > held[0],
+            "nothing queued, the companion walks to the leader again"
+        );
     }
 }

@@ -241,20 +241,16 @@ The other members follow the leader through a queue of positions. Facts read in 
 - **Freezing.** Bit 0 of `+0x1ce` (set by `0x02039894`, cleared by `0x020398a4`) makes the
   follower rule return without moving; bit 2 is set on followers in a party of four.
 
-**Modelled** (`dq9_core::party::{Trail, PartyField, Follower}`, `Hero::step_toward`): the
-queue, the chain (member *i* follows *i − 1*, the leader being 0), the spacing (the down pair's
-too), the arrival, the three speeds and the catch-up; the field update runs on the same 30 Hz
+**Modelled** (`dq9_core::party::{Trail, PartyField, Follower, SceneFormation, Status}`,
+`Hero::step_toward`, `Hero::snap_pose`): the queue, the chain (member *i* follows *i − 1*,
+the leader being 0), the spacing (the down pair's too), the arrival, the three speeds and the
+catch-up; the field update runs on the same 30 Hz
 update as the hero (`App::step_field_party`, `app/map.rs`) and in the original's order
 (`0x02037d88`: the generic update first, then the rule, which sets the facing and `+0xb4` for
 the next one), each follower placed by `CollisionWorld::resolve` like the leader. `PartyField::step`
 takes the leader's model angle `+0x54` and state byte `+0xbe` beside its pose, and each companion
-passes its own on to the next one. Two branches of `0x020391ac` come before the queue:
+passes its own on to the next one. Three branches of `0x020391ac` come before the queue:
 
-- **Airborne.** The own fall speed `+0xac` (`bVar10`) is not 0: the companion copies the followed
-  member's model angle `+0x54` into its facing `+0xae` and model angle `+0x54` at once
-  (`0x02033874`, no `Character_TurnToFacing` turn), takes state 0 (`Character_SetState(0)`,
-  `0x02033b78`) instead of walking, and still feeds and consumes its queue. `Hero::is_airborne`
-  / `Hero::snap_facing`.
 - **State 2.** A followed member in state 2 (`+0xbe`; the battle transition) makes the companion
   take state 2 (`Character_SetState(2)`) and the rule returns before the queue, the facing and
   `+0xb4`. When the followed member leaves state 2, the companion is set back to 0 and the rule
@@ -263,36 +259,78 @@ passes its own on to the next one. Two branches of `0x020391ac` come before the 
   modelled. The application has no state 2 of its own yet (no battle transition), so
   `app/map.rs` passes `u8::from(hero.is_walking())` (0 or 1): the mirror is exercised by the
   tests and ready for a caller that sets the state.
+- **Scene formation.** While the **leader's** `+0x26c` is not 0 the rule returns before the
+  queue too. `func_020398b4` (`0x020398b4`) fills the 0x64-byte block at `+0x26c` and
+  `func_02038508` (`0x02038508`) clears it; the step is `+0x26d`. Steps **3 to 5** copy the
+  leader's pose onto the companion on all three axes, empty its queue (`func_02039d24`,
+  `0x02039d24`) and set the inherited alpha to 31. Steps **0 to 2** turn it towards the
+  leader, walk it at the leader's top speed `0x189` until one unit (`0x1000`), and fade that
+  alpha: `SetInheritedAlpha(0x1f − +0x268)`, then `+0x268 += 1.5 × ticks` (`0x3fc00000`),
+  held at `0x1f` — the companion disappears as it joins the walk. The block describes the
+  field's **traversal walk**, not a cutscene: `Object_Place` (`0x020399c0`) builds it on a
+  map arrival whose warp links two nodes, and `Field_CheckType9Zones` (`ov_017::021975e4`)
+  on a type-9 zone, both with mode 1 and step 2; `func_02038598` (`0x02038598`) advances
+  the walk (2 → 4 or 5 past the destination, 5 ends it, 6 is a map change). Model:
+  `SceneFormation`, `PartyField::set_formation`, `Follower::alpha`.
+- **Airborne.** The own fall speed `+0xac` (`bVar10`) is not 0: the companion copies the followed
+  member's model angle `+0x54` into its facing `+0xae` and model angle `+0x54` at once
+  (`0x02033874`, no `Character_TurnToFacing` turn), takes state 0 (`Character_SetState(0)`,
+  `0x02033b78`) instead of walking, and still feeds and consumes its queue. `Hero::is_airborne`
+  / `Hero::snap_facing`.
+
+**The catch-up gate.** `func_02046b08` (`0x02046b08`) answers whether
+`GameResources+0x36fc` — a linked list of 8-byte nodes with a byte id (`func_020469b4` links
+one, `func_02046b24` reads the head's id; the quest and warp handlers push nodes), the
+**field-task list [hypothesis]** for the nodes' meaning — is empty. `0x020391ac`
+catches an **empty** queue up with the leader only while it is: with a task linked (a door
+walk, a quest update, another control task), a companion whose queue is empty stands.
+`PartyField::set_field_tasks` is that input, empty (the field) by default.
+
+**The down flags.** `0x020391ac` reads bit 0 of each member's live status word,
+`(**(u32 **)(member + 0x130)) & 1`, never the HP; `func_02010088` (`0x02010088`) reads the
+record's own copy, `(*(u32 *)(*(member + 0x138) + 0x14)) & 1`. The pair diverges:
+`func_020482e0` (`0x020482e0`) sets both on lethal damage (HP 0 and bit 0, keeping bit 2)
+but a non-lethal zero (`param_3`) leaves HP at **1** and the word alone; `func_02048228`
+(`0x02048228`) only raises the HP, so a knocked-out member healed this way has HP above 0
+and stays down; `func_02048150` (`0x02048150`) writes the HP and clears every bit but 2;
+`func_02048b0c` (`0x02048b0c`) rebuilds the word from the record's flags on load,
+independently of the HP it copies. Model: `party::Status` (`DOWN`, `KEPT`, `damage`,
+`heal`, `restore`, `from_record`), one per member beside its `Character`. `PartyField::step`'s
+`down` argument is that bit, leader first (two members down space their queue wider);
+`app/map.rs` still passes `m.hp == 0` — the port has no live status word at the call site yet
+(see "Not modelled").
 
 A party of one has no companion and its path is unchanged. Tests:
 `dq9-core` `party::trail_tests` (spacing, stop, sharp turns, speeds, catch-up, the chain on a
 flat floor, an airborne companion copying the leader's angle, a state-2 member mirrored through
-the chain) and `app/map/tests.rs`
+the chain, a formation snap and walk with both members down, the status word against `hp == 0`,
+the field-task gate) and `app/map/tests.rs`
 `the_party_follows_the_leader_and_a_party_of_one_does_not`.
-Evidence for the two branches (`build/evidence/field-follower-angle/`): `trail-tests.txt`
-(`f353dfdd4bf4`, the rule's nine tests including the airborne angle copy and the state-2
-mirror), `rule-constants-rom.txt` (`70513af85763`, the ROM words at `0x02039710`/`14`/`18`) and
-`parity.txt` (`3684903c445e`, 2/2). The earlier evidence (`build/evidence/v3-party-companions/`):
-`trail-tests.txt` (`880b33f6f306`, the rule's
-seven tests and the member's rig test), `four-member-trace.txt` (`996109dd0f76`, the leader's
-`--walk` path and the three
-companions' poses, 314 fx moved per update at queue gap 1), `m01-four-walking.png`
-(`5343c16b9a17`, the four members in line on `M01`, 33 scene instances against 30 solo) and
-`m01-solo.png` = `m01-solo-after.png` (`1bb6b7def044`: a party of one is pixel-identical to
-the build before this batch).
+Evidence: `build/evidence/field-companion-formation/` — `trail-tests.txt` (`315e1b3172ef`, the
+twelve rule tests), `verify.txt` (`cf3b7013d766`, `verify.ps1 -RequireRom` green),
+`parity.txt` (`575504c44a2f`, 2/2), `rule-functions.txt` (`322ef7d3330f`, the four status
+functions and `func_02046b08`) and `formation-callers.txt` (`5a6e97061cd5`, the two setters);
+the earlier `build/evidence/field-follower-angle/` `trail-tests.txt`
+(`f353dfdd4bf4`, the airborne angle copy and the state-2 mirror), `rule-constants-rom.txt`
+(`70513af85763`, the ROM words at `0x02039710`/`14`/`18`) and `parity.txt` (`3684903c445e`,
+2/2); `build/evidence/v3-party-companions/` `trail-tests.txt` (`880b33f6f306`),
+`four-member-trace.txt` (`996109dd0f76`, 314 fx moved per update at queue gap 1),
+`m01-four-walking.png` (`5343c16b9a17`) and `m01-solo.png` = `m01-solo-after.png`
+(`1bb6b7def044`).
 
 **Not modelled** (each is marked where it would show):
 
-- The scene formation: while the party leader's `+0x26c` is set (`func_020399a8`, modes 3–5
-  snap a member onto the leader, modes 0–2 fade it in walking to him) a script places the
-  members; a cutscene is not played with the queue. `[unknown]`: which scripts set it (the
-  setters are `0x020398b4`/`0x0203983c`, called from `ov_017`).
-- The gate `func_02046b08(...) != 0` in front of the catch-up branch is taken as true: the
-  rule only runs on the field. `[hypothesis]` (its argument, `GameResources+0x36fc`, is not
-  named).
+- The formation's other effects: the hidden flag `+0x1ce` bit 2 it sets with `0x1f`, the
+  transition it starts with `func_02037d88`'s `+0xb2` timer, and the scene camera sides
+  `+0x26f` are not driven, and no caller sets `PartyField::set_formation` (the application has
+  no traversals of its own yet). The inherited alpha is modelled ([`Follower::alpha`]) but the
+  rigs draw opaque: `dq9-render` has no per-instance alpha.
+- The field-task list itself: the port has no node walk, so `set_field_tasks` is the caller's
+  input and stays empty (the field's catch-up behaviour) everywhere.
+- The application's down input: `app/map.rs` still derives it from `hp == 0`; `party::Status`
+  is the model to feed it with, not wired at the call site yet.
 - The wall-push of `0x0218df50`/`0x0218dfd8` (leader) and of the companions against each other,
-  as for the hero. The "down" flags come from the party's HP (`hp == 0`), not from the live
-  status word `+0x130` bit 0.
+  as for the hero.
 
 ## Starting position
 
