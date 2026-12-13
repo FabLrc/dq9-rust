@@ -5,7 +5,7 @@ Documents: this file (coordinator), `worker-rules.md` (rules shared by all worke
 (worker launch prompt). Current state: `docs/status.md` only.
 
 This is the maintainer's internal toolchain (Orca workers through OMP). It is not needed to
-build, test or verify the port: external contributors follow [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
+build, test or verify the port: external contributors follow [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md)
 and the pull-request flow described in [`../maintainer.md`](../maintainer.md).
 
 ## Harness and models
