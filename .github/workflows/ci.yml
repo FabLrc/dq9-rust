@@ -52,6 +52,21 @@ jobs:
       - shell: pwsh
         run: ./scripts/verify.ps1 -Only test
 
+  # macOS parity for the test gate: the "Windows | macOS | Linux | Web" claim and the quick
+  # start's `pwsh` path rest on this job. Same steps as `test`, no apt line: cpal uses
+  # CoreAudio on macOS and the runner image ships Xcode's Clang, which the native crates link
+  # with. Not in another job's `needs`: it stays visible without gating a merge until it has
+  # been green on `main` for a full cycle (docs/maintainer.md).
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # The ROM is never available in CI; real-ROM tests skip themselves.
+      - shell: pwsh
+        run: ./scripts/verify.ps1 -Only test
+
   wasm:
     runs-on: ubuntu-latest
     steps:

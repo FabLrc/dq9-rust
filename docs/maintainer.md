@@ -97,6 +97,9 @@ Settings → Rules → Rulesets → New branch ruleset:
   own pull request);
 - require the status checks `lint`, `test`, `wasm`, `coverage`, `deny`
   (`deny`: the `deny.toml` licence allowlist and the RustSec advisories, no ROM needed);
+  `test-macos` runs on every pull request but is **not required yet**: add it once it has
+  been green on `main` for a full cycle, so a first macOS-only breakage cannot block every
+  merge;
 - require conversation resolution;
 - block force pushes; restrict deletions;
 - optional: require linear history (squash merges keep it linear).
@@ -243,6 +246,7 @@ Monthly: release notes, roadmap checkboxes, `scripts/prune-branches.ps1` then `-
 - Do not mirror the internal AI batches as issues. The public backlog is for work someone can
   claim; the batch specs stay in `build/batches/` (ignored by git).
 - Do not turn `status.md` into a changelog. It is a snapshot, rewritten.
-- Do not require a check that a path filter can skip. If you add a CI job, add it to the
-  ruleset and make sure it runs on every pull request.
+- Do not require a check that a path filter can skip. If you add a CI job, make sure it runs
+  on every pull request; a job on probation (today `test-macos`) stays out of the required
+  list until it has been green on `main` for a full cycle, then it joins the ruleset.
 - Do not accept a ROM, a save or extracted data, even as a "small" test fixture.
