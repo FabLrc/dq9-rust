@@ -56,7 +56,8 @@ eight, the guard level and the dazzle flag, and the twelve several-target record
 the target's rank (below, "The several-target falloff"); a plain Attack's reach and that falloff
 come from the worn weapon's `itembtlprm` `+0x00` bits 0–1 (`docs/re/item.md`, "The weapon's
 reach"), both in the command's target list and in the kernel. Everything else is **refused
-before any draw** with `Unsupported`: damage handlers 1..66, riders, a party member's scaling
+before any draw** with `Unsupported`: damage handlers 1..66 (inventoried in "The damage handlers
+past slot 0" below), riders, a party member's scaling
 accuracy, a tension level above 4, a guard level above 3, a trait `0x11d` critical, an
 elemental weapon, the accuracy die of four, a reach the model does not establish
 (8, which Egg On 168 and 330 carry), and the actions the code
@@ -1426,6 +1427,185 @@ ascending by remaining count (the page's 63/75/88/100), and dazzle's own array g
 one array keyed one index late (rolls 75/88/100/100, dazzle reusing the defence table); it now
 holds `WEAR_OFF_CHANCE` and `DAZZLE_WEAR_OFF_CHANCE`, both read on the ROM (above), indexed by the
 decremented count.
+
+## The damage handlers past slot 0 (batch `j5-damage-handlers`)
+
+Inventory of the 66 ids 1–66 of the damage-handler table behind `DispatchDamageHandler`
+(`ov_024::021da55c`, `func_ov024_021da55c`). **Read only: no code changes, nothing here is
+modelled**; the kernel still refuses every `damage_handler != 0` (`Unsupported::DamageHandler`).
+
+**How to re-read it** (the next batch can check any row this way):
+
+- **The field.** Action record `+0x18`, `(word & 0x7ffffff) >> 18` (`actdt_*` `+0x18` bits 18–26,
+  `docs/re/battle-data.md`). The dispatcher refuses an id `>= 0x43` and an id whose entry is null.
+- **The call.** `ResolveAction` (`ov_024::021eb5d0`) calls it at `0x021ec534`, once per target that
+  passed the accuracy roll, **whatever the action's kind**, right after `GetAttackBaseDamage`
+  (`bl 0x021e7bc0` at `0x021ec504`): `handler(this, actor, target, n, record, B)`, `B` the amount
+  `GetAttackBaseDamage` returned, and the handler's return value is the amount that goes on (the
+  rank falloff, then `CalculateFinalDamage`; "The several-target falloff" above). `this` holds the
+  battle object (`*this`, the same pointer `NextRandom*` takes as the generator) and `n` is the
+  length of the action's target list after `ov_024::021e8dc0` repeated it per hit (**[inferred]**:
+  the decompiled `uVar15`, passed as the fifth argument).
+- **The table.** `0x021ff1e0` in the overlay's data: 67 entries of two words, an ARM
+  pointer-to-member (function address, `this` adjustment; every adjustment is 0 and every address
+  is even, so the call is a plain function). The dispatcher's literal pool is `0x021da638` (the
+  once-only guard, in `.bss`), `0x021da63c` (a pair copied over entries 0, 46, 51 and 53 on the
+  first call: it is `0, 0` on the ROM, the entries were already null) and `0x021da640` (the
+  table). Read from the overlay's bytes (`build/rom/overlays/ov_024.bin`, loaded at `0x021d8a40`,
+  `layout.json`), not from a RAM state: none of the 29 local melonDS states holds `ov_024`
+  (0 hits at `0x021da55c`), so the table in a running battle is **not** checked against RAM.
+  It is consistent with three actions whose multiplier is published independently of this read:
+  Dragon Slash, Falcon Slash and Multifists (`encyclopedia-audit.md`, A5) carry handlers 1, 9
+  and 11, whose ×1.5 / ×0.75 / ×0.5 are the table's, and Metal Slash, Metalicker and
+  Quadraslash carry 2 and 66 as the refusal list above says.
+- **Entries.** All 67: ids 0, 46, 51 and 53 are **null**; the 63 others are function starts of
+  `re/functions.txt`, all in `ov_024` (`0x021d8a40`–`0x021da47c`, in table order). Ids 4, 37 and 64
+  are reached by **no** action; 570 of the 681 actions carry 0 and 111 carry a handler
+  (one of 60 distinct ids).
+- **Actions.** Counted over `actdt_a_en.nat` (63 records) and `actdt_b_en.nat` (618), extracted
+  with `cargo dq9re gp2 data/prm/actdt_{a,b}.gp2 --out <dir>`; every handler id lies in `actdt_b`.
+  Action names are the English record's.
+- **A second reader of the same field.** `ov_024::021f736c`, called by `ov_024::021fa7ec`, indexes
+  a pointer table at `0x021ffda4` by the same bits (refusing an id above `0x41`) and fills a
+  minimum/maximum estimate (`+0x1c`, `+0x20`) from `+0x14`, `+0x18`: it mirrors the multipliers
+  for ids 1–4, 7, 9–34, 47, 64 and 65 (its non-null entries; `mirror.txt`). It reads like the
+  AI's expected-damage estimate, but it was **not read** beyond the spot checks below, so its
+  purpose is **[unknown]**. The spot checks agree with the handlers: ids 3 and 7 ×1.25, 4 and 9
+  ×0.75, 47 `5 + L/4`, 64 `max(2L, 35)` (the `max` below), and id 2 gives 2 / 1 on a metal body.
+  They differ in one place: id 65 adds the whole stat `S`, the handler adds a quarter of it.
+
+**Notation.** `B`: the amount handed in (a stack argument). "×k": `trunc(k × (float)B)` (`_fflt`,
+`_fmul`, `_ffix`, toward zero), all in `f32`. `L`: the actor's level: a party member's is the
+`u16` at `[member + 0x16c + 2 × [member + 0x950]]` (`func_ov000_02153710`: the member object is
+`[combatant + 0x150]`), a monster's is `mon_data` `+0x0A` bits 0–6 through `func_ov000_02159dbc`
+(which returns the grotto's level in a treasure-map grotto; not followed). `U(a, b)`: one
+`NextRandomFloatBetween` draw on the battle generator (`0x02074398`; two draws are two
+calls, in the order written). "Family n": `func_ov000_02156068(battle, target, n, 0)`, the target's
+`mon_data` `+0x0A` bits 7–10 equal `n` (a party member never matches); the family names are
+**[unknown]** (the action names hint at slimes for 0, dragons for 2 and plants for 5 only).
+`max(a, b)`: with a floor `b`. "Actor" / "target" are the combatant objects of the 2nd / 3rd
+argument; the live record is `[combatant + 0x138]`: `+0x00` HP, `+0x02` MP, `+0x04` maximum HP,
+`+0x06` maximum MP (**[inferred]**: `+0x02` is the MP the cost is taken from, `ov_000.c:4965`, and
+`+0x06 <= +0x02` refuses a refill, `ov_000.c:3028`), `+0x08` attack, `+0x0A` defence (the buff
+words of "Oomph and Blunt"). When the actor or a party actor's member record is missing, every
+handler that reads it returns `B` (the asm: `ldreq r0, [sp, #…]`). `_fls(a, b)` (`0x0200c088`)
+sets the carry iff `a < b` and the handlers follow it with `movlo`, so the pattern is
+**`max(a, b)`, a floor**, not a cap (`0x0200c0b0`–`0x0200c0c4`; handler 43's real cap uses `_fgr`,
+`0x0200bfc4`, with `ldrhi`).
+
+Column "read": `asm` = the disassembly (`handlers.asm`) was read for this row, `dec` = the
+decompilation only (`handlers-decomp.txt`), whose float results Ghidra drops but whose shape,
+constants and literal pools are the same in every handler of one class.
+
+| id | EU address | actions (number, name) | effect | read |
+|---:|---|---|---|---|
+| 1 | `0x021d8a40` | 63 Dragon Slash | family 2 target: ×1.5, else `B` | dec |
+| 2 | `0x021d8a84` | 64 Metal Slash, 126 Metalicker | metal body target (`+0x0A` bit 12): `B + 1`, else `B` | asm |
+| 3 | `0x021d8ab4` | 65 Miracle Slash | ×1.25 | dec |
+| 4 | `0x021d8ad8` | none | **no action.** `CalculatePhysicalDamage(trunc(0.75 × actor attack), target defence, battle)` truncated (live record `+0x08`, `+0x0A`); `B` ignored | dec |
+| 5 | `0x021d8b68` | 244 | actor's base attack (`[combatant + 0x134] + 0x34`) × `U(0.85, 0.95)`; `B` ignored | dec |
+| 6 | `0x021d8bc8` | 245 | ×2.5 | dec |
+| 7 | `0x021d8bec` | 15 actions: 90, 235, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 557 | ×1.25 | dec |
+| 8 | `0x021d8c10` | 28 Magic Burst | actor's MP at the action's start (`[battle + 0x8e54]`) × 1.5, or × 1 when the **actor's** live record `+0x18` bit 9 is set (**[unknown]** what that bit is); `B` ignored | asm |
+| 9 | `0x021d8c70` | 66 Falcon Slash, 69 Mercurial Thrust, 100 Hardclaw, 539 Double Trouble | ×0.75 | dec |
+| 10 | `0x021d8c90` | 70 Cattle Prod | family 1 target: ×1.5, else `B` | dec |
+| 11 | `0x021d8cd4` | 7 actions: 71, 73, 107, 131, 134, 143, 292 | ×0.5 | dec |
+| 12 | `0x021d8cf4` | 76 Fly Swat | family 3 target: ×1.5, else `B` | dec |
+| 13 | `0x021d8d38` | 77 Victimiser | target poisoned (either level of `+0x22` bits 0–1 under `+0x14` bit 1) or paralysed (`+0x14` bit 3): ×1.5, else `B` | asm |
+| 14 | `0x021d8dac` | 79 HP Hoover, 89 Schadenfreude | `B` unchanged | dec |
+| 15 | `0x021d8db4` | 80 Persecutter | target asleep (`+0x14` bit 4) or confused (`+0x14` bit 5): ×2, else `B` | dec |
+| 16 | `0x021d8e18` | 86 Lashings of Love | family 11 target: ×1.25, else `B` | asm |
+| 17 | `0x021d8e60` | 91 Serpent's Bite | ×2 (`B << 1`) | dec |
+| 18 | `0x021d8e6c` | 93 Deliverance | family 8 target: ×1.5, else `B` | dec |
+| 19 | `0x021d8eb0` | 95 Crushed Ice, 125 Firebird Throw, 542, 804 Have a Ball | ×0.3 | dec |
+| 20 | `0x021d8ed4` | 98 Can Opener | family 7 target: ×1.5, else `B` | dec |
+| 21 | `0x021d8f18` | 99 Flailing Nails | `B × U(0.1, 0.5)` | asm |
+| 22 | `0x021d8f4c` | 105 Water Slaughterer | family 12 target: ×1.5, else `B` | dec |
+| 23 | `0x021d8f90` | 110 Poplar Toppler | family 5 target: ×1.5, else `B` | dec |
+| 24 | `0x021d8fd4` | 111 Parallax | ×1.3 | dec |
+| 25 | `0x021d8ff8` | 8 actions: 117, 172, 249, 276, 277, 279, 280, 538 | ×1.2 | dec |
+| 26 | `0x021d901c` | 118 Monster Masher | family 6 target: ×1.5, else `B` | dec |
+| 27 | `0x021d9060` | 122 Power Throw, 551 | ×0.8 | dec |
+| 28 | `0x021d9084` | 123 Ooze Bruiser | family 0 target: ×1.5, else `B` | dec |
+| 29 | `0x021d90c8` | 127 Gigathrow | `(125 + 2L) × U(0.85, 1.15)`; `B` ignored | asm |
+| 30 | `0x021d9174` | 129 Flutter Disaster | family 4 target: ×1.5, else `B` | dec |
+| 31 | `0x021d91b8` | 132 Hallowed Arrow | `B` unchanged | dec |
+| 32 | `0x021d91c0` | 141 Wind Sickles | family 10 target: ×1.5, else `B` | dec |
+| 33 | `0x021d9204` | 142 Knuckle Sandwich, 174 Blind Man's Biff, 540, 541 | ×1.5 | dec |
+| 34 | `0x021d9224` | 145 Miracle Moon | `B × 4 / (n + 1)` (integer division, `_s32_div_f`), `n` the handler's 4th argument, the length of the action's expanded target list (**[inferred]** from the decompiled `uVar15`) | asm |
+| 35 | `0x021d923c` | 148 Body Slam | stores `trunc(0.8 × actor HP) + 2` at `[battle + 0x8e38]` (read by `ov_024::021e57e0` as a hit on the actor) and returns `trunc(0.8 × target HP)`; `B` ignored | asm |
+| 36 | `0x021d92d0` | 175 Double-Edged Slash | ×1.5 | dec |
+| 37 | `0x021d92f0` | none | `B` unchanged | dec |
+| 38 | `0x021d92f8` | 233 | ×0.7 | dec |
+| 39 | `0x021d931c` | 287 | actor's maximum HP (`+0x04`) × `U(0.2, 0.3)`; `B` ignored | dec |
+| 40 | `0x021d937c` | 288 | actor's maximum HP × `U(0.4, 0.6)`; `B` ignored | dec |
+| 41 | `0x021d93dc` | 290, 550 | `2.5 · L × U(0.9, 1.1)`; `B` ignored | dec |
+| 42 | `0x021d947c` | 294 | `3 · L × U(0.9, 1.1)`; `B` ignored | dec |
+| 43 | `0x021d951c` | 300 Thin Air, 477 Autograph, 549 | `a = min(30 + 2L, 150)`, amount `a + a × U(−0.1, 0.1)`; `B` ignored | asm |
+| 44 | `0x021d95e0` | 27 Kamikazee (kind 35) | `NextRandomMax(2)`: 0 → `trunc(0.99 × target HP)`; otherwise sets `[battle + 0x8e94] = 1` and returns `0xFFFF`; `B` ignored | asm |
+| 45 | `0x021d9654` | 72 Thunder Thrust, 112 Hatchet Man | `NextRandomMax(2)`: 0 → actor's base attack (`+0x134`→`+0x34`) × `U(0.95, 1.05)`, otherwise **0**; `B` ignored | dec |
+| 46 | — | none | **null**: no handler | dec |
+| 47 | `0x021d96d0` | 469 Drain Magic, 501, 916 (kinds 28, 0) | `trunc(5 + L / 4)`; `B` ignored | asm |
+| 48 | `0x021d974c` | 514 Spelly Breath (kind 26) | actor's maximum MP (`+0x06`) × `U(0.2, 0.5)`; `B` ignored | dec |
+| 49 | `0x021d97a8` | 266 Hellfire, 543 | `a = (70 + L²/22) × (1 + U(−0.1, 0.1))`, amount `max(a, 180 × U(0.9, 1.1))`; `B` ignored | asm |
+| 50 | `0x021d98b8` | 270 C-C-Cold Breath | same shape: `a = (90 + L²/22) × (1 + U(−0.1, 0.1))`, `max(a, 200 × U(0.9, 1.1))` | asm |
+| 51 | — | none | **null**: no handler | dec |
+| 52 | `0x021d99c8` | 535 Dark Breath, 537 | same shape: `a = (100 + L²/23) × (1 + U(−0.1, 0.1))`, `max(a, 170 × U(0.9, 1.1))` | asm |
+| 53 | — | none | **null**: no handler | dec |
+| 54 | `0x021d9ad8` | 545 | `(10 + 2L) × (1 + U(−0.1, 0.1))`; `B` ignored | dec |
+| 55 | `0x021d9b8c` | 552, 553 Break Down, 565 Blinder, 588 Thin Air | `a = (53 + 3L) × U(0.9, 1.1)`, amount `max(a, 140 × U(0.9, 1.1))`; `B` ignored | asm |
+| 56 | `0x021d9c7c` | 554 Starfall | `a = (50 + 5L) × U(0.9, 1.1)`, amount `max(a, 200 × U(0.9, 1.1))`; `B` ignored | asm |
+| 57 | `0x021d9d6c` | 555, 556 Wrath of the Gods | `B / 2 + 37` (signed halving toward 0) | asm |
+| 58 | `0x021d9d80` | 578 Kafrizzle | `a = 7L × U(0.95, 1.05)`, amount `max(a, 280 × U(0.95, 1.05))`; `B` ignored | asm |
+| 59 | `0x021d9e60` | 579 Kaboomle | `a = (100 + L²/23) × (1 + U(−0.05, 0.05))`, amount `max(a, 217 × U(0.9, 1.1))`; `B` ignored | asm |
+| 60 | `0x021d9f70` | 580 Kacrackle | `a = (150 + L²/26) × (1 + U(−0.1, 0.1))`, amount `max(a, 200 × U(0.95, 1.05))`; `B` ignored | asm |
+| 61 | `0x021da080` | 581 Kaswooshle | `a = L × 6 × U(0.6, 1.1)`, amount `max(a, 180 × U(0.7, 1.3))`; `B` ignored | asm |
+| 62 | `0x021da168` | 582 Kazammle | `a = 7L × U(0.9, 1.1)`, amount `max(a, 260 × U(0.9, 1.1))`; `B` ignored | asm |
+| 63 | `0x021da248` | 583 Magic Burst | `a = 6L × U(0.9, 1.0)`, amount `max(a, 160 × U(0.9, 1.1))`; `B` ignored | asm |
+| 64 | `0x021da328` | none | **no action.** `max(35 × U(0.85, 1.15), 2L × U(0.85, 1.15))`; `B` ignored | asm |
+| 65 | `0x021da404` | 201 Wolf Whistle | party actor only: `B / 2 + trunc(0.25 × S)`, `S` = word `+0x04` bits 0–9 of the member object (deftness by `party.md`'s field order, **[inferred]**); a monster actor: `B` | asm |
+| 66 | `0x021da47c` | 517 Quadraslash | party actor only: the sum of the live attacks (`+0x08`) of the present party members × `U(0.95, 1.5)`; a monster actor: `B`; `B` ignored | asm |
+
+Slot 0 and ids 46, 51 and 53 are **null** (570 actions carry 0): the amount passes through
+unchanged.
+
+**What the table shows.** The 63 live handlers fall in three classes. (a) 34 work on `B` alone:
+a flat multiplier, `B × U`, `B / 2 + 37`, `B × 4 / (n + 1)`, or a family, status or metal test
+(ids 1–3, 6, 7, 9–28, 30–34, 36–38, 57; 14, 31 and 37 are the identity, the same code as a null
+slot, so either something else reads those ids by number or they are leftovers). (b) 18 ignore `B`
+and compute from the actor's level (ids 29, 41–43, 47, 49–50, 52, 54–56, 58–64); 49–50, 52, 55–56
+and 58–64 take the **larger** of the level formula and a flat number, so a low-level caster still
+deals the floor. (c) 11 read the combatants' records (HP, MP, attack, a party member's stat):
+ids 4, 5, 8, 35, 39, 40, 44, 45, 48, 65 and 66. Two write state outside the amount: id 35
+writes `[battle + 0x8e38]` (a hit on the actor taken at `ov_024::021e57e0`, `ov_024.c:8997`) and
+id 44 writes `[battle + 0x8e94]` (the flag the HP-application routine `ov_024::021de9dc` reads at
+`ov_024.c:4410`, where it applies `HP − 1` when `func_ov024_021ea78c` agrees, and
+`CalculateFinalDamage` at `ov_024.c:10132`); what 44's `0xFFFF` and `HP − 1` mean for the action
+is **[unknown]** (probably a survive-at-1-HP outcome). `[battle + 0x8e54]`, read by id 8, is the
+actor's MP stored at `ov_024.c:13466` by `ResolveAction` before the targets.
+
+**Cross-checks.** `encyclopedia-audit.md` A5 (Falcon Slash ×0.75, Multifists ×0.5, Dragon Slash
+×1.5) agrees with ids 9, 11 and 1, except that the ×1.5 is **conditional** on a family-2 target
+(amended there); B14 (Metal Slash and Metalicker, `1 + random(2)` on a metal body) is the
+`CalculateFinalDamage` rule above, and id 2's `B + 1` on the same target comes first. Magic Burst
+exists twice: action 28 (id 8, `MP × 1.5`, spends all MP: its record's MP byte is 255) and action
+583 (id 63, a level formula).
+
+**Not established here.** The names of the families; what the actor's `+0x18` bit 9 is (id 8); the
+outcome of id 44's `0xFFFF` flag; which code, if any, reads ids 14, 31 and 37 by number; the
+purpose of the mirror table at `0x021ffda4`; the exact `n` (id 34); the live record's `+0x04` and
+`+0x06` as maximum HP and MP, and `S` of id 65 as deftness (inferred, not run).
+
+**Evidence** (`build/evidence/j5-damage-handlers/`, local): `table.txt` (`a509463827dc`: the 67
+entries, pointers, function starts, action counts), `actions.txt` (`5cd3e8a930b1`: every id's
+actions with kind, rider and MP), `handlers.asm` (`1a6f0e7f3e00`: the 63 bodies, literal pools
+resolved), `handlers-decomp.txt` (`1b8efb0ebbf6`), `mirror.txt` (`19c38c93082d`), `reread.py`
+(`e7d6632454c6`: regenerates all of them; needs `capstone`, the extracted overlay and the
+decompilation corpus).
+
+**Symbols.** None proposed (`re/symbols.txt` is not this batch's, and `DispatchDamageHandler` is
+already named there): no handler has a name beyond its id, and a `DamageHandler_NN` would only
+restate it. The 63 starts are `ov_024::021d8a40` … `ov_024::021da47c`, listed in `table.txt`.
 
 ## The transition's phases (batch `v4-battle-presentation`, read)
 
