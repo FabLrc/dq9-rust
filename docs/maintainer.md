@@ -100,6 +100,12 @@ Settings → Rules → Rulesets → New branch ruleset:
   `test-macos` runs on every pull request but is **not required yet**: add it once it has
   been green on `main` for a full cycle, so a first macOS-only breakage cannot block every
   merge;
+- `docs` (every pull request, no ROM, no Rust build) runs `scripts/check-docs.ps1`: relative
+  links and anchors in `docs/**`, `README.md`, `CONTRIBUTING.md` and `AGENTS.md`, then
+  spelling with the pinned `typos` and `typos.toml`. Its baseline exceptions are the
+  `typos.toml` entries (each with a reason) and the link baseline of the script (the
+  git-ignored `tools/` checkouts). It is **not required yet** either: add it once it has been
+  green on `main` for a full cycle.
 - require conversation resolution;
 - block force pushes; restrict deletions;
 - optional: require linear history (squash merges keep it linear).
@@ -159,7 +165,7 @@ For each new issue:
 
 Checklist:
 
-- CI green, including `coverage`.
+- CI green, including `coverage` and `docs` (links, anchors, spelling).
 - The issue was claimed before the work (or the change is a small drive-by); a shared file was
   named in the issue.
 - Scope matches the issue; no `rom/`, `build/`, `tools/`, `*.nds` or `*.sav`.
@@ -247,6 +253,6 @@ Monthly: release notes, roadmap checkboxes, `scripts/prune-branches.ps1` then `-
   claim; the batch specs stay in `build/batches/` (ignored by git).
 - Do not turn `status.md` into a changelog. It is a snapshot, rewritten.
 - Do not require a check that a path filter can skip. If you add a CI job, make sure it runs
-  on every pull request; a job on probation (today `test-macos`) stays out of the required
-  list until it has been green on `main` for a full cycle, then it joins the ruleset.
+  on every pull request; a job on probation (today `test-macos` and `docs`) stays out of the
+  required list until it has been green on `main` for a full cycle, then it joins the ruleset.
 - Do not accept a ROM, a save or extracted data, even as a "small" test fixture.

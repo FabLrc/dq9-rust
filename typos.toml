@@ -1,0 +1,32 @@
+# Spelling configuration for `scripts/check-docs.ps1` (issue #41).
+#
+# `typos` is run over `docs/**`, `README.md`, `CONTRIBUTING.md` and `AGENTS.md`. Every entry
+# below is a baseline exception with its reason: the word is deliberate, or it is a data
+# token quoted from the ROM, a hex digest or a source variable. A real typo is fixed in its
+# file instead of listed here.
+
+[default.extend-words]
+# File extensions and hexadecimal/address fragments. `typos` splits an address or a digest
+# such as `ov_017::021ba810` or `f4baed36c8c8` on the letter/digit boundaries and reports the
+# alphabetic run alone.
+sav = "sav"       # `.sav` save files
+ba = "ba"         # `021ba810`
+baed = "baed"     # `f4baed36c8c8`
+caf = "caf"       # `ebbca9caf9d0`
+ede = "ede"       # `9e8411c6ede4`
+afe = "afe"       # `d35afe4cfb87`
+daa = "daa"       # `aab6daa`, a commit hash
+
+# Project and game vocabulary.
+ths = "ths"             # `1024ths`, a fraction of an Obj3D radius
+tre = "tre"             # `tre01`, a map model prefix
+numer = "numer"         # `numer<<32`, the FX DIV source variable
+Fo = "Fo"               # `half-FoV`, field of view
+PN = "PN"               # `PNGs`
+NOTSE = "NOTSE"         # message tokens `<YESNO_NOTSE>` and `<YESNO_NOTSE_IIE>`
+ADDRESSE = "ADDRESSE"   # the data's own typo, quoted in docs/re/text.md
+criticals = "criticals" # "Woosh criticals", one per hit
+
+# Quoted wording, kept verbatim: GBATEK's "Anti-Aliasing is (accidently)" in
+# docs/re/lighting.md. Left for a docs batch that may paraphrase it.
+accidently = "accidently"
