@@ -95,7 +95,8 @@ Settings → Rules → Rulesets → New branch ruleset:
 - bypass list: repository admin, so the local `scripts/integrate.ps1` flow still pushes;
 - require a pull request before merging (0 approvals: a solo maintainer cannot approve their
   own pull request);
-- require the status checks `lint`, `test`, `wasm`, `coverage`;
+- require the status checks `lint`, `test`, `wasm`, `coverage`, `deny`
+  (`deny`: the `deny.toml` licence allowlist and the RustSec advisories, no ROM needed);
 - require conversation resolution;
 - block force pushes; restrict deletions;
 - optional: require linear history (squash merges keep it linear).

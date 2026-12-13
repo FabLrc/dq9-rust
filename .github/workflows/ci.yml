@@ -62,6 +62,18 @@ jobs:
       - shell: pwsh
         run: ./scripts/verify.ps1 -Only wasm
 
+  # Dependency policy (`deny.toml`): the licence allowlist and the RustSec advisories. No
+  # ROM and no build; the action image pins cargo-deny 0.22.2 (v2 commit below), so a new
+  # release never changes the verdict on its own.
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+        with:
+          command: check licenses advisories
+          arguments: --locked
+
   # Porting progress (`cargo dq9re coverage`, no ROM needed): checks the `port:` markers,
   # shows the result in the job summary and fails when the README block committed with the
   # change is stale. CI never commits: the block is refreshed locally by verify.ps1.

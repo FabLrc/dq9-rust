@@ -1,0 +1,35 @@
+# Dependency policy, checked by `cargo deny check licenses advisories` (CI job `deny`).
+#
+# [licenses] is an allowlist: a licence outside it fails the check, and a crate without a
+# licence is denied too (cargo-deny's default; the removed `unlicensed` key would be an error).
+# The list is the project's route (AGENTS.md "Legal and licences", CONTRIBUTING.md "The ROM
+# rule") plus the permissive licences the current graph already requires.
+
+[advisories]
+# Format of cargo-deny 0.22: vulnerability advisories always error, `yanked` warns,
+# `unmaintained`/`unsound` only error for direct workspace dependencies. No advisory is
+# ignored; adding one needs a dated reason here.
+version = 2
+ignore = []
+
+[licenses]
+allow = [
+    # The route's list.
+    "0BSD",
+    "AGPL-3.0",
+    "AGPL-3.0-or-later",
+    "Apache-2.0",
+    "GPL-3.0-or-later",
+    "MIT",
+    "Unlicense",
+    # Permissive licences the graph requires (transitive dependencies).
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+# The allowlist is the policy, not a usage report: GPL-3.0-or-later and AGPL-3.0 are kept
+# even when no crate of the current graph needs them.
+unused-allowed-license = "allow"
