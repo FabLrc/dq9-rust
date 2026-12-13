@@ -25,7 +25,7 @@ use dq9_render::Renderer;
 use dq9_render::TexelTint;
 use dq9_render::Viewport;
 use dq9_render::map_screen;
-use dq9_render::map_screen::{Content, Layers, MapScreen};
+use dq9_render::map_screen::{Content, Layers, MapScreen, Mode, View};
 use dq9_render::ui::{Atlas, Quad};
 use glam::Vec3;
 
@@ -69,20 +69,13 @@ impl Presentation {
     }
 }
 
-/// Whether the mode-0 loader's draw mode scrolls the picture for a map kind (`0x02021578`):
-/// kinds 0 and 7 take the fixed modes 3 and 1, every other kind mode 0.
-fn scrolls(kind: u8) -> bool {
-    !matches!(kind, 0 | 7)
-}
-
 /// The map screen's data for one map, decoded once per map load (`dq9_render::map_screen`).
 pub(super) struct MapScreenData {
     /// `MapEntry::id` of the map the data was decoded for.
     id: u16,
     content: Content,
-    /// Whether the map screen follows the leader (the mode-0 loader's draw mode, `0x02021578`:
-    /// every map kind but 0 and 7) and its scroll in picture pixels (`map_screen::follow`).
-    scroll: Option<(f32, f32)>,
+    /// The draw mode's state across frames: mode 0's scroll, mode 3's pan.
+    view: View,
 }
 
 impl App {
@@ -126,19 +119,14 @@ impl App {
                 self.presentation.map_layers =
                     Some(screen.layers(&gpu.device, &gpu.queue, &content));
                 // The mode-0 loader's draw mode comes from the map kind (`0x02021578`): kind 0
-                // is mode 3 and kind 7 mode 1, whose picture does not scroll; every other kind
-                // is mode 0 and starts with the leader on the anchor (`0x0202445c`,
-                // `map_screen::follow`).
+                // is mode 3 (vertical pan) and kind 7 mode 1 (fixed picture); every other kind
+                // is mode 0 and starts with the leader on the anchor (`0x0202445c`).
                 let leader = self.hero.as_ref().map_or((0.0, 0.0), |hero| {
                     let position = hero.position();
-                    map_screen::project((position.x, position.z), content.scale, content.corner)
+                    (position.x, position.z)
                 });
-                let scroll = scrolls(entry.byte_c & 0xf).then_some(leader);
-                self.presentation.map_data = Some(MapScreenData {
-                    id,
-                    content,
-                    scroll,
-                });
+                let view = View::new(Mode::of_kind(entry.byte_c & 0xf), &content, leader);
+                self.presentation.map_data = Some(MapScreenData { id, content, view });
                 self.presentation.map_error = None;
             }
             Err(e) => {
@@ -741,14 +729,44 @@ mod tests {
     use super::*;
     use crate::app::Options;
 
+    /// The map screen's draw mode per map kind, through the app's own frame step: the field plan
+    /// (kind 0, mode 3) rests centred and then pans vertically with the leader, the kind-7 plan
+    /// (mode 1) never moves, and the village (mode 0) starts anchored on the leader.
     #[test]
-    fn the_map_kind_picks_the_scrolling_draw_mode() {
-        // The village (M01), the church (C01M09) and the pass (S01M01) are kind 2: mode 0
-        // scrolls. F01 is kind 0 (mode 3) and O00 kind 7 (mode 1): fixed.
-        assert!(scrolls(2));
-        assert!(scrolls(1));
-        assert!(!scrolls(0));
-        assert!(!scrolls(7));
+    fn the_draw_modes_move_the_map_screen_as_the_original_does() {
+        let Some(rom) = testrom::load() else { return };
+        let data = |code: &str, kind: u8, leader: (f32, f32)| {
+            let content = load_map_screen(rom, code).unwrap();
+            let view = View::new(Mode::of_kind(kind), &content, leader);
+            MapScreenData {
+                id: 0,
+                content,
+                view,
+            }
+        };
+        // F01, kind 0: z 10 is inside the dead zone, so the picture rests 16 pixels above the
+        // screen; at z 100 the pan follows and the picture moves up by 70 more.
+        let mut field = data("F01", 0, (0.0, 10.0));
+        let rest = map_frame(&mut field, &[(0.0, 10.0)], (0.0, 10.0));
+        assert_eq!(rest.picture_offset, (0.0, -16.0));
+        let mut moved = rest.clone();
+        for _ in 0..3 {
+            moved = map_frame(&mut field, &[(0.0, 100.0)], (0.0, 100.0));
+        }
+        assert_eq!(moved.picture_offset, (0.0, -86.0));
+        assert_ne!(moved.picture_offset, rest.picture_offset);
+        assert_eq!(moved.sprites[1].dst[1] + 4.0, 126.0);
+        // O00, kind 7: the picture stays at the top-left wherever the leader goes.
+        let mut fixed = data("O00", 7, (0.0, 0.0));
+        for leader in [(0.0, 0.0), (40.0, 40.0)] {
+            let frame = map_frame(&mut fixed, &[leader], leader);
+            assert_eq!(frame.picture_offset, (0.0, 0.0));
+        }
+        // M01, kind 2: the first frame puts the leader's pixel on the anchor.
+        let leader = (-7.16, 16.31);
+        let mut village = data("M01", 2, leader);
+        let frame = map_frame(&mut village, &[leader], leader);
+        assert_eq!(frame.picture_offset, (7.0, -52.0));
     }
 
     fn app_at(map: &str, story: (u8, u8, u8)) -> Option<App> {
@@ -914,6 +932,18 @@ fn load_map_screen(rom: &[u8], code: &str) -> Result<Content, String> {
     .map_err(|e| e.to_string())
 }
 
+/// One field frame of the map screen: the view (`map_screen::View`: mode 0's scroll, mode 1's
+/// fixed picture or mode 3's vertical pan, `0x02021578`) follows the leader `at`, then the frame
+/// of the party at `positions` is built from it.
+fn map_frame(
+    data: &mut MapScreenData,
+    positions: &[(f32, f32)],
+    at: (f32, f32),
+) -> map_screen::Frame {
+    data.view.step(&data.content, at);
+    data.view.frame(&data.content, positions)
+}
+
 /// Draws the original's map screen into `region`: the picture, the party strips and dots
 /// (`dq9_render::map_screen`), then the area tab and the names from the game's font. Returns
 /// whether anything was drawn; `false` leaves the placeholder (`prepare_map_screen` said why).
@@ -944,16 +974,7 @@ fn draw_map_screen(
     let mut positions = vec![at];
     positions.extend(party.field.positions());
     positions.truncate(members);
-    // The original's window follows the leader's own picture pixel (`0x02024518`): it starts
-    // there and moves only past the dead zone (`map_screen::follow`). Map kinds 0 and 7 keep
-    // the fixed picture of their own mode.
-    let scroll = data.scroll.map(|previous| {
-        let leader = map_screen::project(at, data.content.scale, data.content.corner);
-        let scroll = map_screen::follow(previous, leader);
-        data.scroll = Some(scroll);
-        scroll
-    });
-    let frame = map_screen::Frame::new(&data.content, &positions, scroll);
+    let frame = map_frame(data, &positions, at);
     screen.draw(&gpu.device, encoder, target, region, layers, &frame);
     let names: Vec<&[u8]> = party
         .members

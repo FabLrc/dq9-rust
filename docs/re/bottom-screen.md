@@ -97,8 +97,8 @@ are 64 px wide each, in party order, irrespective of colour.
 original`): the `.obg` picture the map's `.bmmp` names, one pixel per texel, panned so the
 leader's picture pixel sits on the screen's (128, 96) and following it only past the original's
 30-px horizontal / 10-below / 20-above dead zone (`0x02027438`, `0x02024518`;
-`re/minimap.md` § 4.2) — for map kinds other than 0 and 7, whose modes 1 and 3 are not
-modelled and keep the picture at its top-left; under it, the backdrop the layout's `0x6a`
+`re/minimap.md` § 4.2) — for map kinds other than 0 and 7; kind 7 (mode 1, fixed) and kind 0
+(mode 3, vertical pan only) go through `map_screen::View` (§ 4.3); under it, the backdrop the layout's `0x6a`
 names (`minimapbg2`–`4`, 8×8 cells of paper) tiled at one texel per pixel over the whole
 256×192 screen from its top-left, fixed (sub BG1, `0x02020fc4`); the
 name strips cut from cell 2 of `obj_minimap.NCER` (rows 0..15) with palette slots 0..3 and each
@@ -251,7 +251,8 @@ Ghidra queries (cache under `build/ghidra-cache/`): `decomp ov_017::021b1564`,
 - Which element draws the area tab, the floor badge and the "X Menu" text/hand (asset and
   function). The draw mode is read (`0x02021578`: kind 0 → mode 3, kind 7 → mode 1, otherwise
   mode 0; `re/minimap.md` § 4.2); whether the field's areas always take the mode-0 loader stays
-  the previous **[hypothesis]**, and draw modes 1 and 3 are not modelled.
+  the previous **[hypothesis]**. Modes 1 and 3 are read and modelled in `map_screen::View`
+  (`re/minimap.md` § 4.3); `app/draw.rs` draws kinds 0 and 7 through it.
 - The colours of the party's dots: the original picks the dot's 5th argument from the party slot
   (`0x02039884` + `0x58`) and its palette from `object+4 + 4` (`0x020236ec`, § 3.1 of
   `re/minimap.md`); which cell of `obj_mm.pac` that names is not decoded, and the placement

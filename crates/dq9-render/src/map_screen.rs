@@ -12,8 +12,9 @@
 //! - the picture: the `.obg` the map's `.bmmp` names (`docs/re/minimap.md` § 2), at one pixel
 //!   per texel, scrolled so the leader's picture pixel sits at the screen's (128, 96)
 //!   (`0x02027438`, `0x02024518`, § 4.2): [`follow`] reproduces the original's 30-pixel
-//!   horizontal and 10/20-pixel vertical dead zone; maps whose map kind is 0 or 7 do not use
-//!   this mode and keep their picture at its top-left ([`picture_dst`], [unknown]);
+//!   horizontal and 10/20-pixel vertical dead zone. That is draw mode 0; the mode-0 loader gives
+//!   map kind 7 mode 1 (picture fixed at the top-left) and kind 0 mode 3 (fixed horizontally,
+//!   panned vertically), which [`View`] models ([`Mode`], [`pan_step`], § 4.3);
 //! - the party strips: cell 2 of `obj_minimap.NCER`, rows 0..15, 64×16 at y 176, one per member
 //!   in party order, palette slot 0..3 (blue, green, pink, orange in the file);
 //! - the party dots: cells 3..7 (8×8, palette slot 4) at the member's projected position
@@ -30,6 +31,12 @@
 //! [unknown] (§ 6). A colour is not invented ([`Frame::new`]).
 
 use std::fmt;
+
+mod mode;
+
+pub use mode::{
+    Mode, PAN_ABOVE, PAN_BELOW, PAN_REST_ROWS, View, fx, object_pixel, pan_seed, pan_step, scale_fx,
+};
 
 use dq9_formats::Gpc2;
 use dq9_formats::minimap::{Layout, Mark, Picture, party_strip};
@@ -360,8 +367,8 @@ pub fn project(position: (f32, f32), scale: f32, corner: (f32, f32)) -> (f32, f3
 }
 
 /// The picture's rectangle in screen pixels: its top-left at `offset`, one pixel per texel.
-/// With `None` as the frame's scroll (a map kind that does not use the original's mode 0) the
-/// caller passes (0, 0), the picture's top-left.
+/// A fixed picture (draw mode 1) passes (0, 0), the picture's top-left; mode 3 passes
+/// `(0, 8 × corner row + 96 − pan)` ([`View::frame`]).
 pub fn picture_dst(size: (u32, u32), offset: (f32, f32)) -> [f32; 4] {
     [offset.0, offset.1, size.0 as f32, size.1 as f32]
 }
@@ -491,28 +498,41 @@ impl Frame {
     /// position (`v3-party-companions`; the app passes the followers' places).
     ///
     /// `scroll` is the original's scrolling window in picture pixels ([`follow`]); `None` keeps
-    /// the picture at its top-left and the dots on their picture pixels (the draw modes 1 and 3
-    /// the mode-0 loader picks for map kinds 7 and 0, `0x02021578`, [unknown]).
+    /// the picture at its top-left and the dots on their rounded picture pixels. That is draw
+    /// mode 1 up to the dots' truncation: [`View`] draws modes 1 and 3 as the original does.
     pub fn new(content: &Content, party: &[(f32, f32)], scroll: Option<(f32, f32)>) -> Self {
+        let offset = scroll.map_or((0.0, 0.0), picture_offset);
+        Self::assemble(content, party, offset, |position| {
+            let pixel = project(position, content.scale, content.corner);
+            // The dot's 8×8 sprite is centred on the party's picture pixel once it is on screen.
+            match scroll {
+                Some(scroll) => (pixel.0 - scroll.0 + ANCHOR.0, pixel.1 - scroll.1 + ANCHOR.1),
+                None => pixel,
+            }
+        })
+    }
+
+    /// The frame with the picture's top-left at `picture_offset` and each member's dot centred
+    /// on `dot_at(position)`, in screen pixels.
+    fn assemble(
+        content: &Content,
+        party: &[(f32, f32)],
+        picture_offset: (f32, f32),
+        dot_at: impl Fn((f32, f32)) -> (f32, f32),
+    ) -> Self {
         let mut sprites = Vec::with_capacity(party.len().min(MEMBERS) * 2);
         for (slot, &position) in party.iter().take(MEMBERS).enumerate() {
             sprites.push(Sprite {
                 src: strip_src(content, slot),
                 dst: strip_dst(content, slot),
             });
-            let pixel = project(position, content.scale, content.corner);
-            // The dot's 8×8 sprite is centred on the party's picture pixel once it is on screen.
-            let on_screen = match scroll {
-                Some(scroll) => (pixel.0 - scroll.0 + ANCHOR.0, pixel.1 - scroll.1 + ANCHOR.1),
-                None => pixel,
-            };
             sprites.push(Sprite {
                 src: dot_src(content, slot),
-                dst: dot_dst(on_screen),
+                dst: dot_dst(dot_at(position)),
             });
         }
         Self {
-            picture_offset: scroll.map_or((0.0, 0.0), picture_offset),
+            picture_offset,
             picture: content.picture.size(),
             backdrop: content.backdrop.as_ref().map(Image::size),
             sheet: content.sprites.size(),

@@ -13,7 +13,7 @@ per section. Every count on this page was then measured again on our ROM, by the
 measurement disagrees with the wiki it is said so.
 
 The data readers are `dq9_formats::minimap`; the drawing in `dq9_render::map_screen` models
-only the mode-0 window, the backdrop and the dots' placement, not the whole draw, so it carries
+the mode-0 window, modes 1 and 3 (§ 4.3), the backdrop and the dots' placement, not the whole draw, so it carries
 no `port:` marker (`AGENTS.md`: no marker for a function that is only partially modelled). The
 code addresses cited are the ones `docs/re/bottom-screen.md` already established — `0x02020b98`
 opens the archive, `0x02021578` is the mode-0 loader (`minimap.gp2` + `obj_mm.pac`),
@@ -280,17 +280,11 @@ Read from the mode-0 draw `0x02024518` (`func_02024518`) and the sub-BG0 offset 
   leader, so the dot starts on the anchor and wanders up to 30 px horizontally (10 below, 20
   above) before the picture follows. There is **no clamp to the picture's edges**: near a map
   border the picture's torn edge moves on screen and the fixed BG1 backdrop fills the rest.
-- **Modes 1 and 3** (kinds 7 and 0) do not scroll this way. Mode 1 blits the pictures at their
-  `0x68` offsets once (`func_02024e78`) and keeps the dots on their picture pixels. Mode 3
-  (`func_0202555c`) pans vertically by its own `+0x48` (the dot's y is `projected − +0x48 +
-  0x5c`) and `func_0202445c` clamps its camera z to `0 .. 30 / scale` world units (30 pixels)
-  with different thresholds; it is **not modelled**. The port keeps both pictures at their
-  top-left with their dots on their picture pixels — the earlier behaviour, now limited to
-  those kinds.
+- **Modes 1 and 3** (kinds 7 and 0) do not scroll this way: § 4.3.
 
 The port's `map_screen::follow` / `picture_offset` / `Frame::new(…, Some(scroll))`
 (`crates/dq9-render/src/map_screen.rs`) implement the rule; `MapScreenData` (`app/draw.rs`)
-keeps the scroll across frames and picks it only for kinds other than 0 and 7. Tests:
+keeps its `View` (the scroll for every kind but 0 and 7, § 4.3) across frames. Tests:
 `the_scroll_holds_inside_the_dead_zone`, `a_scroll_puts_the_leader_on_the_anchor` and, on the
 ROM, `the_scroll_anchors_the_leader_on_two_layouts` (M01 at its road mark → picture top-left
 (7, −52); S01M01 at its first mark → (85, −91); a 20-pixel move holds the picture, a 40-pixel
@@ -306,6 +300,74 @@ Captures of the three states are in `build/evidence/v3-map-screen-details/`
 `original-S01M01.png`, `72ddf077c467`: the pass; `original-F01M01.png`, `127ab848910c`: a map
 without a layout, the placeholder). The port mode is unchanged: `port-m01.png`
 (`b6bd79252785`) is byte-identical to the previous batch's reference.
+
+### 4.3 Draw modes 1 and 3 (`j5-map-draw-modes`)
+
+Read from the EU ARM9 (`arm9.bin`, disassembled; the corpus's `func_*` names are USA, `0x10`
+lower) and implemented in `dq9_render::map_screen::{Mode, View}` (`map_screen/mode.rs`).
+
+**The mode.** `0x02021578` step 2 (the mode-0 loader) writes `+0x14` from the map record's kind
+(`+0xc & 0xf`): 0 → **3**, 7 → **1**, else 0. The grotto loader `0x02021b84` forces 1 and the
+tmap loader `0x02021f88` forces 0; the port models the mode-0 loader only
+(`Mode::of_kind`). On the 418 maps whose layout resolves: 56 take mode 3 (every `F` plan
+of kind 0), 1 mode 1 (`O00`), 361 mode 0 (test `the_kind_layouts_fit_their_draw_modes`).
+The per-frame dispatch is `0x020235d8`; the sub-BG0 scroll registers are written every field
+frame by `0x02027448` (called from `ov_017::0218b688`), which switches on `+0x14`:
+mode 0 `(scroll mod 8 + 0x80, scroll mod 8 + 0x20)`, **mode 1 `(0, 0)`**, **mode 3
+`(0, pan mod 8 + 0x20)`** (and modes 2 and 4 their own).
+
+**Mode 1** (`0x02024e88`, kind 7): once, when `+0x55c` is set at load, each `0x68` entry's
+picture is blitted at its tile `(+8, +0xc)` — the entry's own x and y, with **no corner and no
+scroll** (the `0x68` record is `(?, picture id, x, y)` by `0x02027920`, and every layout's is
+four 0s, § 3). The dots are `ffix(position × scale) − 8 × corner` with the sprite 4 up and left,
+drawn at that screen position directly. The picture therefore sits at the screen's top-left and
+the dots on their picture pixels: what the port already drew for kind 7, except that the
+dot's pixel is **truncated toward zero**, not rounded (`ffix` is `0x0200c5fc`: shift of the
+magnitude, then negate). `O00` is 256×192, exactly the screen.
+
+**Mode 3** (`0x0202556c`, kind 0). Horizontally it is mode 1: the picture's tile x is the
+entry's, `BG0HOFS` 0, dots at `ffix(x × scale) − 8 × corner x`. Vertically the picture's tile
+row is `corner z + entry z − tile_row(pan) + 16` and `BG0VOFS = pan mod 8 + 32`, which puts the
+picture's top at **`8 × corner z + 96 − pan`** pixels (`pan` = `+0x48`, `ffix(+0x5b0 × scale)`)
+and a dot's centre at `ffix(z × scale) − pan + 96` (its sprite at `+0x5c`, 4 up). The blit
+clips tile rows outside the 64×32 map (`0x0203b98c`), and the rows that would wrap are never
+on screen (`VOFS` 32..39 shows rows 4..28), so the position is the whole effect.
+
+The pan (`+0x5b0`, `fx32` world z) is its own state, with `Z` the leader's z and `P` the pan,
+both `ffix(× scale)`; per frame (`pan_step`):
+
+1. `Z − P > 30`: pan += `(Z − P − 30)/scale`; else `P − Z > 55`: pan −= `(P − Z − 55)/scale`
+   (`0x02025690`..`0x020256d8`);
+2. if the old and the new pan have opposite signs, the pan is 0 (`0x020256e4`);
+3. unless `corner row − tile_row(P) + 14 == 0 and P mod 8 == 0` (the **rest**: the 224-px picture
+   centred, top at −16, which is every kind-0 layout's corner row −14 at `P = 0`), the pan is
+   *set* from the previous frame's `Z − P`: to `Z − 30` if the leader was below the pan, to
+   `Z + 55` if above it (`0x02025760`..`0x020257b8`).
+
+Consequence, read from the code and not checked on a DS: **the dead zone `[−55, +30]` holds the
+picture only at the rest**; off it the pan tracks the leader every frame, so the leader's dot
+sits on screen row 126 (30 below the anchor) or 41 (55 above), and the picture re-centres when the
+pan next equals 0 exactly. The load seed `0x0202445c` (`pan_seed`) is 0 for `Z` in `[−55, 30]`,
+`z − 30/scale` beyond, and for a leader further north `−z − 55/scale` — positive, the code's
+sign (`rsb r0, r0, #0` at `0x020244dc`), which the first `pan_step` replaces
+(`a_pan_that_changes_sign_goes_to_zero`). Fixed-point details are kept: the scale is
+`ffix(scale × 4096)`, products carry `+0x800`, divisions are `FX_Div` (`0x020c2c04`, `(a << 12) /
+b`), `tile_row` is the original's idiom (a negative multiple of 8 is one row lower).
+
+Limits: the follow state is per frame in the original; the app steps `View` in
+`draw_map_screen`, once per presented frame, as it did for mode 0's `follow` (the original's own
+frame is the 30 Hz field step); positions enter as `f32` and become `fx32` by rounding; the
+kind-0 maps' own pan behaviour has not been observed on a DS or melonDS **[unverified]**.
+`MapScreenData` (`app/draw.rs`) holds a `View` built from `Mode::of_kind(kind)`; the app test
+`the_draw_modes_move_the_map_screen_as_the_original_does` asserts through `map_frame` that `F01`
+rests at −16, pans to −86 with the leader at z 100 (dot on row 126), `O00` never moves and `M01`
+starts anchored at (7, −52).
+
+Evidence: `build/evidence/j5-map-draw-modes/` — `mode3-F01-rest.png`, `mode3-F01-south.png`,
+`mode3-F01-north.png`, `mode1-O00.png`, `mode0-M01.png` (the frames composed on the CPU from the
+renderer's own rectangles, test `captures_of_the_modes`, `DQ9_EVIDENCE_DIR`); tests
+`the_pan_follows_the_leader_on_the_field_plans`, `mode_1_keeps_the_plan_on_the_screen` and the
+`map_screen::mode` unit tests.
 
 ## 5. `obj_minimap` — the party strip and the dots
 
@@ -355,8 +417,7 @@ panel's attribute is 23.
   count.
 - **[unknown]**: `0x65`/`0x67`/`0x68`/`0x6d`, `0x6e`/`0x6f` on `D01M01`, `0x66`'s first
   value, `unknown_03` of `.obg`, `CEBK`'s `unknown_0x10` and a cell's attribute, the `z` sets
-  and `pd_ab_*`, **mode 3's draw** (`func_0202555c`, the terrain regions' kind 0) and mode 1's
-  (`func_02024e78`, kind 7), which the port keeps fixed, which of the five
+  and `pd_ab_*`, which of the five
   markers a `.bmmp` mark takes (§ 3, § 4.1), `obj_mappoint.pac`'s role, how a character's dot
   colour is chosen (the wiki could not tie it to these palettes), and the tab at the picture's
   top right.
