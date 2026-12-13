@@ -238,3 +238,40 @@ differ. Evidence: `build/evidence/j4-web-show/hosted-instant/` (`console.log` `6
 console error is again the `favicon.ico` 404.
 Since the page links its own `crates/dq9-app/web/icon.svg` (an original mark, no game art; issue
 #39), the artifact ships that file and the browser requests it instead of `/favicon.ico`.
+
+## Title and New game on the hosted page (`j5-web-title`, December 13, 2026)
+
+One pass on `https://fablrc.github.io/dq9-rust/` with the European ROM chosen through the page's
+`<input type=file>` and a real mouse click on "New game" (`node scripts/web-title-pass.mjs --rom
+<ROM> --out <dir>`: Edge 159.0.4402.55 over the DevTools protocol, WebGPU adapter present, cache
+off). The Pages artifact was the latest successful deploy, of `100f9be` (December 13, 16:48 UTC);
+`6c3c89e`, the commit this pass started from, only changes CI. The script writes the console,
+every network request, the state of the controls at each step and full-page screenshots.
+
+**What the page does** (the wasm module has no title screen and no creation screen, as
+[title.md](title.md) and [character-creation.md](character-creation.md) say):
+
+| Step | Observed |
+|---|---|
+| Loaded, no ROM (`shots/01`, `d8faa31dad24`) | "New game" disabled; ROM, save and selectors enabled; status `Choose your Dragon Quest IX ROM (.nds); a .sav save is optional. These files stay in this browser.`; the canvas is empty. WebGPU adapter available. |
+| Click on the disabled "New game" | nothing happens (status and state unchanged). |
+| ROM chosen | `#rom` is disabled while read (256 MiB, about 1 s); "New game" is enabled only after it, and the page **starts a field at once**: map 1100 `M01` (Angel Falls / Exterior), hero and one NPC, the party panel (`shots/02`, `104bf121baf2`). No title rows, no slot list, no creation page. The Time selector still reads "night" while the HUD says Day (the lighting script settles the clock on entry; the select keeps the option, **[hypothesis]**, not checked in code). |
+| Click on "New game" | `New game: loading the prologue…`, `new game: story 1.1.1, first scene 21500`; the opening event 21500 runs on map 1112 (the starry sky with the narration lines, `shots/03`–`12`, e.g. `shots/07` `ad8b2cfec536`) with the default hero: **no name, sex, face or colour is asked**. |
+| Enter pressed (360 times, 0.4 s apart, on the canvas) | event 21500 ends at 92 s of wall time, event 21507 runs and its swirl starts battle 26 (the tutorial fight, `shots/38`, `a31af050ed68`, the cruelcumber attacking), won in 4 rounds (5 experience, 9 gold); event 21520 then opens on map 20101 `F01M01` (Angel Falls Region, `shots/51`, `5c336b092b4b`: HP 8/20, 9 G). The pass stops there: it never takes control of the hero. |
+
+**Console** (`run2/console.log`, `9581b6fadcb3`, 127 lines): no error, no exception, one
+warning, `The ScriptProcessorNode is deprecated. Use AudioWorkletNode instead.`, raised by the
+sound code of `pkg/dq9-app.js` when the ROM is read (not in the page's reach; the Rust audio
+output uses that node). Everything else is the engine's own status lines, which the page also
+copies into `#status` (the last line stays visible, even a battle-motion or `sound effect` line).
+**Network** (`network.log`, `284fc3aca30d`): five requests, all 200 and all to
+`fablrc.github.io/dq9-rust/` (the page, `pkg/dq9-app.js`, `pkg/dq9-app_bg.wasm`, `icon.svg` twice);
+no 404, no CSP report, no request carrying the ROM, and nothing from another origin. No defect
+in the page or its documented flow was found, so `index.html` is unchanged.
+
+Evidence: `build/evidence/j5-web-title/run2/` (`console.log`, `network.log`, `states.jsonl`
+`8b1c87816d79`, `result.json` `afbf9e533f67`, 51 screenshots, manifest in
+`build/evidence/j5-web-title/manifest.json`). Differences from the native window: the native
+window boots on the title and the creation screen when none of `--new-game`, `--save`, `--map`,
+`--event` or `--battle` is given; the page always starts a field (or, from "New game" or
+`?newgame=1`, the prologue with the default hero).

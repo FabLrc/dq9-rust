@@ -100,4 +100,7 @@ normal when no suspend, nothing when both are empty, a stale checksum not ranked
   play time) are not modelled.
 - The title's graphics, sound and the DS START button are not modelled: the title appears
   directly, without the original's "press START" frame.
-- The Web build keeps its page flows; it has no title screen.
+- The Web build keeps its page flows; it has no title screen. Observed on the hosted page
+  (December 13, 2026, `build/evidence/j5-web-title/run2/`): reading the ROM starts the Angel Falls
+  exterior field at once, and "New game" starts the prologue with the default hero, with no
+  slot list and no creation page ([browser.md](browser.md#title-and-new-game-on-the-hosted-page-j5-web-title-december-13-2026)).
