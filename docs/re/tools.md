@@ -447,7 +447,7 @@ Limits: `--walk` cannot start from an arbitrary yaw, hence the original preparat
 only first player control points have an original reference in the existing evidence;
 orientation is compared after conversion (original raw angle, application yaw).
 
-## REA (MCP) — installed, but no raw ARM on Windows
+## REA (MCP) — PE on Windows, raw ARM on Linux/WSL2
 
 REA is the OMP agent's reverse-engineering server. It was updated on December 13, 2026 from
 `rea-agents` 6.8.0 to **7.1.0** (skill 63, 285 tools) and registered in `~/.omp/agent/mcp.json`
@@ -457,14 +457,111 @@ with `GHIDRA_INSTALL_DIR=<repo>/tools/ghidra` and `JAVA_HOME=<repo>/tools/jdk` �
 
 The **Windows Ghidra provider (P0) admits PE, DOS MZ and explicitly selected raw 6502 targets
 only**: opening `build/rom/arm9.bin` or an overlay as `raw-binary` ARM is refused with
-`target_format_unsupported`, and the existing-project mode (`REA_GHIDRA_PROJECT_PATH`) is
-supported on Linux/macOS only. So REA does **not** replace `scripts/ghidra-query.ps1` or
-`build/decomp` for the ARM9 and the overlays on this host; raw ARM/ELF analysis would need REA on
-a Linux/WSL2 machine with Ghidra 12.2. What does work on this host and can help the project: the
-browser/CDP tools for the hosted Web build (Playwright 1.66 is installed), artifact/evidence
-bundles, the reconstruction ledger/coverage tools over that Evidence, and
-`rea guidance`/`guided-workflows`; `define-native-data-types` exists for a provider that admits
-the target.
+`target_format_unsupported`, and REA's existing-project mode (`REA_GHIDRA_PROJECT_PATH`) is
+supported on Linux/macOS only. Raw ARM therefore needs REA on Linux/WSL2 (next section); what
+works on this host and helps the project: the browser/CDP tools for the hosted Web build
+(Playwright 1.66 is installed), artifact/evidence bundles, the reconstruction ledger/coverage
+tools over that Evidence, and `rea guidance`/`guided-workflows`; `define-native-data-types` exists
+for a provider that admits the target.
+
+### Raw ARM on Linux/WSL2 (issue #44)
+
+On WSL2 the Ghidra provider is the POSIX one and admits headerless ARM. Setup verified on
+December 14, 2026: Ubuntu 26.04.1 LTS (WSL2, kernel 6.18.58.1-microsoft-standard-WSL2), Node
+24.22.1, `rea-agents` 7.1.0, Ghidra 12.2 (`ghidra_12.2_PUBLIC_20261016.zip`, sha256
+`2c2cd776db3c…` — the pin of `scripts/setup-re-tools.ps1`) and the distribution's full 64-bit
+JDK 25 (`openjdk-25-jdk-headless`, 25.0.4.1; Ghidra 12.2 accepts it, so Temurin is not needed).
+Versions and the healthy `rea doctor` provider block are in
+`build/evidence/rea-wsl-raw-arm/versions.txt` (`7c08dc290ec3`).
+
+````sh
+sudo apt install openjdk-25-jdk-headless   # 25.0.4.1, already present here
+curl -sSfL -o ghidra.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip
+sha256sum ghidra.zip                     # 2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67
+unzip ghidra.zip && mv ghidra_12.2_PUBLIC ~/re-tools/ghidra
+npm install -g --prefix "$HOME/.local" rea-agents@7.1.0   # /usr/lib/node_modules is root-owned (EACCES)
+export GHIDRA_INSTALL_DIR=$HOME/re-tools/ghidra JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
+rea doctor                                # ghidra 12.2: headless, linux_x86_64 decompiler, JDK 25 accepted
+````
+
+npm blocks frida's install script (`allowScripts` policy), which the Ghidra provider does not use.
+
+**Load address.** In raw mode `--entry-point` is also the load address of file offset 0
+(`--base-address` exists only for the ARM M-profile variants), so it must be the address
+`build/rom/layout.json` loads the image at:
+
+| Image | Bytes | `--entry-point` | Note |
+|---|---|---|---|
+| `arm9.bin` | 1,000,984 | `0x02000000` | load address; the header entry `0x02000800` must **not** be given, it would shift every address by `0x800` |
+| `overlays/ov_017.bin` | 314,688 | `0x0218B5A0` | `ram_addr`; its first function there is `SetGameResources` (`re/functions.txt`) |
+
+With that base, `FUN_`/`DAT_` addresses land exactly on `re/functions.txt` and `re/symbols.txt`.
+
+```sh
+rea inspect  <extracted>/ov_017.bin --target-format raw-binary --architecture arm --entry-point 0x0218B5A0 --json
+rea function <extracted>/ov_017.bin 0x21ba810 --target-format raw-binary --architecture arm --entry-point 0x0218B5A0 --json
+rea decompile <extracted>/ov_017.bin 0x21ba810 --target-format raw-binary --architecture arm --entry-point 0x0218B5A0 --json
+```
+
+`inspect` on `ov_017.bin` returned 1,069 procedures and 144 strings in 22.8 s
+(`build/evidence/rea-wsl-raw-arm/ov017-inspect.json`, `13f3ccd2e95e`); on `arm9.bin`, 4,788
+procedures and 646 strings in 56.1 s (`arm9-inspect.json`, `5c2217969e81`). `function` returns the
+complete dossier that `scripts/ghidra-query.ps1` answers piecemeal — body ranges, locals,
+assembly, basic blocks, callees, callers, typed incoming/outgoing references, referenced
+names/strings, recovered API and def-use value flow (`ov017-fn-talk_select.json`,
+`4314f007f163`; `arm9-fn-gpc2.json`, `a1f1693ca1ee`).
+
+**Same pseudocode as the repository project.** `0x021ba810` (`Talk_SelectLine`) and `0x020d91ec`
+(`Gpc2_LoadIndex`) print the same statements from REA (`wsl-rea-021ba810.txt`,
+`98b8bf4b6a99`; `wsl-rea-020d91ec.txt`, `63ab670c6434`) and from the Windows Ghidra project
+(`windows-ghidra-021ba810.txt`, `3559ca749f61`; `windows-ghidra-020d91ec.txt`, `afd0b8765d31`);
+only the names differ. A callee printed as `FUN_020750a0` is `re/functions.txt`'s
+`func_02075090` at EU address `0x020750a0`: the suffix of those names is the USA address, not a
+displacement of the raw import.
+
+Limits, all observed:
+
+- **No names from the repository.** A fresh import reads no symbol map and REA has no bulk-apply
+  command. `annotate-native-function --name` and the MCP `set_addresses_names` rename in the
+  session only (`effects: persists_after_close: false`); REA's checkpoint mode covers ELF/PE/Mach-O
+  imports, not raw binaries.
+- **Existing-project mode does not admit raw ARM.** With `REA_GHIDRA_PROJECT_PATH` a raw target is
+  refused with "Existing-project mode supports native ELF/PE/Mach-O programs on POSIX …"
+  (`rea-existing-project-raw.json`, `cb71e086a9aa`); without `--target-format` the same file is
+  refused as an unsupported format (`rea-existing-project.json`, `7e7def793a88`).
+- **The Windows project cannot be opened on Linux anyway.** `analyzeHeadless` aborts with
+  `NotOwnerException: Project is owned by hiroc` (`windows-project-notowner.log`, `f561fcb7c78b`):
+  a Ghidra project belongs to the account that created it; only archive and restore change the
+  owner.
+- **Language.** REA analyses raw ARM as `ARM:LE:32:v7` (its profile's `language_id`), not the DS's
+  `ARM:LE:32:v5t`; no option pins it. The two functions above decompile identically, but
+  Thumb-heavy code is where v7 (Thumb-2) decoding could differ from the repo's import.
+- **Discovery is not exhaustive**: 4,788 ARM9 procedures for the 6,243 functions of
+  `re/functions.txt`, 1,069 for the overlay's 1,194 — the repo's import seeds functions from the
+  overlays' `sinit` tables (`NdsLayout.java`), REA uses Ghidra's default analyzers.
+- **The ARM9 tail is code to REA**: `arm9.bin` is imported whole (block to `0x020F4618`), so the
+  ITCM/DTCM payload appended after the 974,912-byte static module is disassembled as ARM9; the
+  repo's `NdsLayout.java` trims it.
+- **Cost**: each CLI invocation imports and analyzes the file again — 23 s for the overlay, 56 to
+  64 s for the ARM9. `--snapshot <file>` caches query results (a repeated `inspect` 1.4 s instead
+  of 32.8 s) but not a repeated `function` (23 s and 26 s on two identical runs). One MCP session
+  pays the import once: `open_binary` 1.1 s, first `procedure_pseudo_code` 20.5 s, then
+  `analyze_function` 47 ms and the repeated decompile 6 ms
+  (`mcp-session-timings.txt`, `45375290a2bd`; CLI times in `timings.txt`, `a28959d91e0f`).
+
+**Symbols strategy.** `re/symbols.txt` and `re/functions.txt` stay the source of truth, and the
+scripts that apply them are plain Java, so they run on Linux: `analyzeHeadless …
+-preScript NdsLayout.java layout.json`, then `-process arm9.bin -noanalysis
+-postScript ApplyFunctions.java re/functions.txt -postScript ApplySymbols.java re/symbols.txt`
+applied 14,778 function bounds and 1,055 symbols on this host, after which `Query.java decomp
+0x020d91ec` prints `Gpc2_LoadIndex` (`ghidra-linux-import.log`, `761f7480b362`;
+`ghidra-linux-symbols.log`, `386ddf337250`; `linux-project-020d91ec.txt`, `06b3545ac424`). That
+project is the named analysis; REA cannot open it for raw ARM. In a REA session the names come
+from those address maps by lookup, or are applied one at a time with `annotate-native-function`.
+This host's OMP still registers the Windows REA; a WSL2 server is `wsl.exe -d Ubuntu -- env
+GHIDRA_INSTALL_DIR=… JAVA_HOME=… /home/<user>/.local/bin/rea --mcp`, whose stdio server answered
+the MCP `initialize` handshake as 7.1.0 (`mcp-initialize-wsl.json`, `cca1f6201b05`). Registering
+it in `~/.omp/agent/mcp.json` needs an agent restart and was not done by this batch.
 
 `capture_browser_scenario` was verified on December 13, 2026 against
 `https://fablrc.github.io/dq9-rust/` with headless Edge (Chromium 159): it retains the screenshot,
