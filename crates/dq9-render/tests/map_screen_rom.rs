@@ -31,7 +31,8 @@ fn every_layout_names_a_picture_the_archive_holds() {
     let mut fields = 0;
     for entry in archive.entries.iter().filter(|e| e.name.ends_with(".bmmp")) {
         let code = entry.name.trim_end_matches(".bmmp");
-        let content = map_screen::content(layout_bytes, ncer, ncgr, nclr, code)
+        let pack = read(&rom, map_screen::tab::PACK);
+        let content = map_screen::content(layout_bytes, ncer, ncgr, nclr, pack, code)
             .unwrap_or_else(|e| panic!("{code}: {e}"));
         assert!(
             content.picture.width > 0 && content.picture.height > 0,
@@ -85,7 +86,14 @@ fn every_map_resolves_or_names_why() {
         let Ok(code) = core::str::from_utf8(record.code) else {
             continue;
         };
-        match map_screen::content(archive, ncer, ncgr, nclr, code) {
+        match map_screen::content(
+            archive,
+            ncer,
+            ncgr,
+            nclr,
+            read(&rom, map_screen::tab::PACK),
+            code,
+        ) {
             Ok(content) => {
                 assert!(content.strip == (64, 16), "{code}");
                 drawn += 1;
@@ -130,8 +138,15 @@ fn the_scroll_anchors_the_leader_on_two_layouts() {
         ("M01", (-7.16, 16.31), (121.0, 148.0)),
         ("S01M01", (-18.52, 41.69), (43.0, 187.0)),
     ] {
-        let content = map_screen::content(archive, ncer, ncgr, nclr, code)
-            .unwrap_or_else(|e| panic!("{code}: {e}"));
+        let content = map_screen::content(
+            archive,
+            ncer,
+            ncgr,
+            nclr,
+            read(&rom, map_screen::tab::PACK),
+            code,
+        )
+        .unwrap_or_else(|e| panic!("{code}: {e}"));
         let at = map_screen::project(leader, content.scale, content.corner);
         assert_eq!(at, pixel, "{code}");
         // At map load the scroll is the leader's own pixel: the picture's top-left is the
@@ -182,6 +197,7 @@ fn load(rom: &Rom<'_>, code: &str) -> map_screen::Content {
         read(rom, map_screen::SPRITE_CELLS),
         read(rom, map_screen::SPRITE_CHARS),
         read(rom, map_screen::SPRITE_PALETTE),
+        read(rom, map_screen::tab::PACK),
         code,
     )
     .unwrap_or_else(|e| panic!("{code}: {e}"))
@@ -207,6 +223,7 @@ fn the_kind_layouts_fit_their_draw_modes() {
             read(&rom, map_screen::SPRITE_CELLS),
             read(&rom, map_screen::SPRITE_CHARS),
             read(&rom, map_screen::SPRITE_PALETTE),
+            read(&rom, map_screen::tab::PACK),
             code,
         ) else {
             continue;
@@ -478,7 +495,16 @@ fn every_drawn_map_has_an_area_name() {
         let Ok(code) = core::str::from_utf8(record.code) else {
             continue;
         };
-        if map_screen::content(archive, ncer, ncgr, nclr, code).is_err() {
+        if map_screen::content(
+            archive,
+            ncer,
+            ncgr,
+            nclr,
+            read(&rom, map_screen::tab::PACK),
+            code,
+        )
+        .is_err()
+        {
             continue;
         }
         drawn += 1;
@@ -706,8 +732,8 @@ fn block(sheet: &map_screen::Image, [x, y, w, h]: [u32; 4]) -> Vec<[u8; 4]> {
 /// is one 8×8 part at tile 320, and `0x020236ec` draws it for party slot `i` with the OAM start
 /// `0x58 + i` and the palette bank `4 + i` (`0x02024518` → `0x0202757c`). The pack's banks are
 /// the file's own colours (blue, blue, blue, black at the fill index), not the game's four
-/// (pink, green, blue, cyan, `field-church.png`): the module keeps a stand-in, the loose
-/// `obj_minimap` dot of each slot, which this test pins as the same circle.
+/// (pink, green, blue, cyan, `field-church.png`): the renderer draws that art in the loose
+/// `obj_minimap` dot cell's colours as the stand-in, and this test pins both.
 #[test]
 fn the_party_dot_is_cell_5_with_palette_4_plus_slot() {
     let Some(bytes) = testrom::load() else { return };
@@ -762,6 +788,14 @@ fn the_party_dot_is_cell_5_with_palette_4_plus_slot() {
             first,
             "slot {slot}"
         );
+    }
+    // The colours are the stand-in file's, not the pack's stored banks: slot 1's fill pixel
+    // (art index 3, row 3 column 3) is the loose cell's green, while its bank 5 keeps the blue
+    // it shares with 4 and 6 (`docs/re/minimap.md` § 5.1).
+    for slot in 1..4 {
+        let drawn = block(&content.sprites, map_screen::dot_src(&content, slot));
+        let fill = drawn[3 * 8 + 3];
+        assert_ne!(fill, set.dot_colours(slot).unwrap()[3], "slot {slot}");
     }
 }
 

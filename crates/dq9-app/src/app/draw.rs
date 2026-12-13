@@ -904,6 +904,47 @@ mod tests {
         assert!(load_map_screen(rom, "O00", 10000).unwrap().tab.is_none());
     }
 
+    /// The app's map screen draws the pack's own dot (#66): `obj_mm.pac`'s cell 5 art, through
+    /// the app's loader, with the stand-in colours it had under the loose cells.
+    #[test]
+    fn the_map_screen_draws_the_packs_dot_cell() {
+        let Some(rom) = testrom::load() else { return };
+        let content = load_map_screen(rom, "M01", 1100).unwrap();
+        let parsed = nds_rom::Rom::parse(rom).unwrap();
+        let pack = parsed.file_by_path(map_screen::tab::PACK).unwrap();
+        let set = dq9_formats::minimap::SpriteSet::parse(pack).unwrap();
+        let art = set
+            .dot_indices()
+            .expect("the pack's cell 5 is one 8x8 part");
+        let mask: Vec<bool> = art.iter().map(|&index| index != 0).collect();
+        let dot = |slot: usize| {
+            let [x, y, w, h] = map_screen::dot_src(&content, slot);
+            let mut pixels = Vec::with_capacity((w * h) as usize);
+            for py in y..y + h {
+                for px in x..x + w {
+                    let at = ((py * content.sprites.width + px) * 4) as usize;
+                    let mut rgba = [0u8; 4];
+                    rgba.copy_from_slice(&content.sprites.rgba[at..at + 4]);
+                    pixels.push(rgba);
+                }
+            }
+            pixels
+        };
+        for slot in 0..map_screen::MEMBERS {
+            assert_eq!(
+                dot(slot).iter().map(|p| p[3] != 0).collect::<Vec<_>>(),
+                mask,
+                "slot {slot} is the pack's cell 5"
+            );
+        }
+        // One colour per slot: the stand-in, not the pack's stored banks (blue, blue, blue,
+        // black at the fill index, `docs/re/minimap.md` § 5.1).
+        let first = dot(0);
+        for slot in 1..map_screen::MEMBERS {
+            assert_ne!(dot(slot), first, "slot {slot}");
+        }
+    }
+
     fn load_plain(rom: &[u8], code: &str) -> Content {
         let parsed = nds_rom::Rom::parse(rom).unwrap();
         let file = |path: &str| parsed.file_by_path(path).unwrap();
@@ -912,6 +953,7 @@ mod tests {
             file(map_screen::SPRITE_CELLS),
             file(map_screen::SPRITE_CHARS),
             file(map_screen::SPRITE_PALETTE),
+            file(map_screen::tab::PACK),
             code,
         )
         .unwrap()
@@ -1109,16 +1151,18 @@ fn load_map_screen(rom: &[u8], code: &str, id: u16) -> Result<Content, String> {
         rom.file_by_path(path).map_err(|e| format!("{path}: {e}"))
     }
     let parsed = nds_rom::Rom::parse(rom).map_err(|e| format!("ROM: {e}"))?;
+    // The pack holds the dot the original draws (cell 5) and the area tab's cells: one read.
+    let pack = file(&parsed, map_screen::tab::PACK)?;
     let content = map_screen::content(
         file(&parsed, map_screen::ARCHIVE)?,
         file(&parsed, map_screen::SPRITE_CELLS)?,
         file(&parsed, map_screen::SPRITE_CHARS)?,
         file(&parsed, map_screen::SPRITE_PALETTE)?,
+        pack,
         code,
     )
     .map_err(|e| e.to_string())?;
-    let tab =
-        map_screen::Tab::parse(file(&parsed, map_screen::tab::PACK)?).map_err(|e| e.to_string())?;
+    let tab = map_screen::Tab::parse(pack).map_err(|e| e.to_string())?;
     let names = Gpc2::parse(file(&parsed, map_screen::tab::NAMES_ARCHIVE)?)
         .map_err(|e| format!("{}: {e}", map_screen::tab::NAMES_ARCHIVE))?;
     let entry = names

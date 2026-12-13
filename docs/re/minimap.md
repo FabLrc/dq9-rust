@@ -1,9 +1,9 @@
 # The field's map screen: `minimap.gp2`, `.obg` pictures, `.bmmp` layouts, `obj_minimap`
 
 What the field's top LCD is drawn with (`docs/re/bottom-screen.md` § 2.1): an area plan from
-`/data/pack_lv5/minimap.gp2`, the party's dots and name strips from
-`/data/ani/obj_minimap.NCER/.NCGR/.NCLR` (and the same three files inside
-`/data/ani/obj_mm.pac`). The readers live in `nds_rom::nitro2d` (NCLR/NCGR/NCER) and
+`/data/pack_lv5/minimap.gp2`, the party's dot from cell 5 of `/data/ani/obj_mm.pac`, and the
+name strips, as the port draws them, from `/data/ani/obj_minimap.NCER/.NCGR/.NCLR` (no code
+path names those loose files § 5). The readers live in `nds_rom::nitro2d` (NCLR/NCGR/NCER) and
 `dq9_formats::minimap` (`.obg`, `.bmmp`, `.pac`); `dq9re minimap` prints them.
 
 The formats below are **the DQIX formats wiki's** (`Mini-Map`, `2D-Graphics`, `Pac`,
@@ -542,15 +542,18 @@ the sprite palette), and every `0x0500_0200`-range write of `arm9.bin` and the o
 The four name strips take their colour the same way (`0x02027100` draws cell `slot+1` with
 palette `slot`; the pack's banks 0–3 are all blue while the capture's four strips differ).
 
-**What the port has.** `dq9_formats::minimap::SpriteSet` types the rule (cell, part, bank and
-OAM per slot; `the_party_dot_is_cell_5_with_palette_4_plus_slot`, on the ROM). The renderer
-(`map_screen`, § 4.1) still draws the loose `obj_minimap` dot of each slot as the **stand-in**:
-the same 6-pixel circle (12 rim and 12 fill pixels, the test pins the masks equal) in the five
-file colours, because `map_screen::content`'s two call sites are in
-`crates/dq9-app/src/app/draw.rs`, owned by another batch this wave. Switching the dots to the
-pack's cell 5 and the bank `4 + slot` is a one-line change at those call sites (pass the pack
-`content` already loads for the tab); the port then also needs the character-colour source,
-which is the open item above.
+**What the port has (`app-map-dots-pack`, #66).** `dq9_formats::minimap::SpriteSet` types the
+rule (cell, part, bank and OAM per slot; `the_party_dot_is_cell_5_with_palette_4_plus_slot`, on
+the ROM). The renderer (`map_screen`, § 4.1) now draws that rule's art: `map_screen::content`
+takes the pack (`data/ani/obj_mm.pac`, the bytes the area tab already reads), cuts its cell 5
+(one 8×8 part, tile 320) and blits it for every slot. The colours are still the **stand-in**:
+the same 6-pixel circle (12 rim and 12 fill pixels; the test pins the drawn mask to the pack's
+art) painted with the rim and fill the loose `obj_minimap` dot cell of that slot shows in its
+own palette, which is what the screen drew before this change. They are a **[hypothesis]**: the
+four name strips and the dots still take their colour from a writer the port has not found, so
+the pack's stored banks `4 + slot` (blue, blue, blue and black at the fill index) are never
+drawn. The stand-in is the app's to replace once the character-colour source is read; the
+renderer carries the pack's art, not its banks.
 
 ## 6. INFERRED, confirmed, and open
 
@@ -695,3 +698,15 @@ which is the open item above.
   dots are the loose stand-in, so the capture pins the unchanged look.
 - `tests.txt` (`5e0840d9e030`), `verify.log` (`eb0a41556ba9`, all five steps ok) and
   `parity.log` (`331227a08b1f`, 2 references, 2 ok).
+
+`build/evidence/app-map-dots-pack/` (the app's dot from the pack, #66, manifest `manifest.json`):
+
+- `map-dots.png` (`9a5ed913d48b`): the M01 map screen with a four-member party composed on the
+  CPU from the renderer's rectangles (`capture_of_the_party_dots`); now the pack's cell 5 in the
+  loose stand-in colours, and **pixel-identical to `j5-map-dots`'s** capture (`9a5ed913d48b`),
+  the mask and the colours being the same.
+- `dot-cells.txt` (`87c33d64c95e`): the pack's cell 5 art (tile 320, indices 2 and 3) and the
+  bank `4 + slot` fills the sheet does not draw.
+- `app-dot-test.log` (`1c821c686fb8`): `cargo test -p dq9-app the_map_screen`, including
+  `the_map_screen_draws_the_packs_dot_cell`, which compares the app's four dots to the pack's
+  cell 5 for M01.

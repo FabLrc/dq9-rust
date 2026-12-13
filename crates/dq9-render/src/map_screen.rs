@@ -16,9 +16,11 @@
 //!   map kind 7 mode 1 (picture fixed at the top-left) and kind 0 mode 3 (fixed horizontally,
 //!   panned vertically), which [`View`] models ([`Mode`], [`pan_step`], § 4.3);
 //! - the party strips: cell 2 of `obj_minimap.NCER`, rows 0..15, 64×16 at y 176, one per member
-//!   in party order, palette slot 0..3 (blue, green, pink, orange in the file);
-//! - the party dots: cells 3..7 of `obj_minimap.NCER` (8×8, palette slot 4) at the member's
-//!   projected position (`pixel = position × scale − corner × 8`, rounded);
+//!   in party order, palette slot 0..3 (blue, green, pink, orange in the file) — a stand-in
+//!   until the strip reads the pack's panel cells;
+//! - the party dots: the pack's cell 5 (8×8, tile 320), the original's art, at the member's
+//!   projected position (`pixel = position × scale − corner × 8`, rounded), in the stand-in
+//!   colours below;
 //! - the area tab: three sprites of `obj_mm.pac` (cells `0x18`-`0x1a`, palette 8) sized to the
 //!   area's name, `Content::with_area_tab` (`docs/re/minimap.md` § 3.2, [`tab`]), which also stamps
 //!   the name in the small font into the plate.
@@ -30,11 +32,10 @@
 //! `0x58 + slot` and the palette bank `4 + slot` (`0x02024518` → `0x0202757c`). The pack's
 //! banks 4-7 hold blue, blue, blue and black at the dot's fill index, while the game's four
 //! dots are pink, green, blue and cyan: the original writes each character's colour into its
-//! slot's bank, and where it takes it from is [unknown]. This module therefore draws the loose
-//! `obj_minimap` dot of each slot as the **stand-in** — the same 6-pixel circle, whose colours
-//! are the file's (a **[hypothesis]**, `tools/wiki/Mini-Map.md`); switching it to the pack's
-//! cell 5 is `Content`'s caller's call (`crates/dq9-app/src/app/draw.rs` still passes the loose
-//! files).
+//! slot's bank, and where it takes it from is [unknown]. The sheet therefore carries the pack's
+//! art in the **stand-in** colours the loose `obj_minimap` dot cell of each slot holds (the
+//! same 6-pixel circle, index 2 the rim and 3 the fill; a **[hypothesis]**, `tools/wiki/Mini-Map.md`),
+//! never the pack's stored banks.
 //!
 //! The layout's marks (tag `0x6c`) are decoded and projected ([`Content::marks`]) but not
 //! drawn: the five `marker0`-`4` dots are blue, green, pink, yellow and red in that order
@@ -54,7 +55,7 @@ pub use mode::{
 pub use tab::{Place as TabPlace, Tab};
 
 use dq9_formats::font::Font;
-use dq9_formats::minimap::{Layout, Mark, Picture, party_strip};
+use dq9_formats::minimap::{Layout, Mark, Picture, SpriteSet, party_strip};
 use dq9_formats::{Gpc2, Table};
 use nds_rom::nitro2d::{Ncer, Ncgr, Nclr};
 use wgpu::util::DeviceExt as _;
@@ -63,7 +64,7 @@ use crate::renderer::Viewport;
 
 /// The archive the field's map screen loads (mode 0, `MapScreen_Load`'s `func_02020b98`).
 pub const ARCHIVE: &str = "data/pack_lv5/minimap.gp2";
-/// The loose Nitro 2D files the party strips and dots come from.
+/// The loose Nitro 2D files the party strips and the dots' stand-in colours come from.
 pub const SPRITE_CELLS: &str = "data/ani/obj_minimap.NCER";
 pub const SPRITE_CHARS: &str = "data/ani/obj_minimap.NCGR";
 pub const SPRITE_PALETTE: &str = "data/ani/obj_minimap.NCLR";
@@ -75,6 +76,10 @@ pub const STRIP_PITCH: u32 = 64;
 pub const STRIP_Y: u32 = 176;
 /// The dots' size: one 8×8 part each.
 pub const DOT_SIZE: u32 = 8;
+/// The pack's dot art indices (`dq9_formats::minimap::SpriteSet::dot_indices`): 0 clear, 2 the
+/// rim, 3 the fill.
+const DOT_RIM: u8 = 2;
+const DOT_FILL: u8 = 3;
 /// The screen point the original's scrolling window puts the leader at: sub BG0 is scrolled
 /// to `(scroll mod 8) + (128, 32)` and its tilemap is blitted at
 /// `corner + entry - scroll / 8 + (32, 16)`, so a picture pixel lands at
@@ -116,6 +121,8 @@ pub enum Error {
     Format(String),
     /// `obj_minimap` has no party panel cell to cut the strip from.
     NoStrip,
+    /// `obj_mm.pac` has no 8×8 dot cell at [`dq9_formats::minimap::set::DOT_CELL`].
+    NoDot,
 }
 
 impl fmt::Display for Error {
@@ -125,6 +132,7 @@ impl fmt::Display for Error {
             Self::NoPicture(name) => write!(f, "no {name} picture in {ARCHIVE}"),
             Self::Format(what) => write!(f, "{what}"),
             Self::NoStrip => write!(f, "{SPRITE_CELLS} has no party panel cell"),
+            Self::NoDot => write!(f, "{} has no 8x8 dot cell", tab::PACK),
         }
     }
 }
@@ -140,7 +148,7 @@ pub struct Content {
     /// The backdrop the layout names (tag `0x6a`), drawn under the picture; `None` when the
     /// layout has none or the archive does not hold it.
     pub backdrop: Option<Image>,
-    /// The sprite sheet: the four 64-pixel strips at rows 0..16, the five dots at row 16.
+    /// The sprite sheet: the four 64-pixel strips at rows 0..16, the four dots at row 16.
     pub sprites: Image,
     /// The strip cut from the party panel (64×16).
     pub strip: (u32, u32),
@@ -256,8 +264,10 @@ fn stamp_label(sheet: &mut Image, sprite: TabSprite, font: &Font<'_>, text: &[u8
     }
 }
 
-/// Decodes the map screen of `map` (a map code such as `M01` or `M01M01`) from the four files
-/// the original loads. `archive` is `minimap.gp2`, the three others the `obj_minimap` files.
+/// Decodes the map screen of `map` (a map code such as `M01` or `M01M01`) from the files the
+/// original loads. `archive` is `minimap.gp2`, the three loose `obj_minimap` files give the
+/// party strips and the dots' stand-in colours, and `pack` is `data/ani/obj_mm.pac`
+/// (`tab::PACK`), whose cell 5 is the dot the original draws.
 ///
 /// The layout is `<map>.bmmp`, else the layout listing `map` among its `0x70` codes (a room of
 /// an area draws the area's picture, `docs/re/minimap.md` § 3).
@@ -269,6 +279,7 @@ pub fn content(
     ncer: &[u8],
     ncgr: &[u8],
     nclr: &[u8],
+    pack: &[u8],
     map: &str,
 ) -> Result<Content, Error> {
     let archive = Gpc2::parse(archive).map_err(|e| Error::Format(format!("{ARCHIVE}: {e}")))?;
@@ -297,7 +308,7 @@ pub fn content(
         picture_name,
     )?;
     let backdrop = backdrop(&archive, layout.backdrop())?;
-    let (sprites, strip) = sprite_sheet(ncer, ncgr, nclr)?;
+    let (sprites, strip) = sprite_sheet(ncer, ncgr, nclr, pack)?;
     Ok(Content {
         picture,
         backdrop,
@@ -376,8 +387,15 @@ fn find_layout<'a>(
 }
 
 /// The party sprite sheet: the four name strips (palette slots 0..3 of the panel part) and the
-/// five dots (cells 3..7, palette slot 4).
-fn sprite_sheet(ncer: &[u8], ncgr: &[u8], nclr: &[u8]) -> Result<(Image, (u32, u32)), Error> {
+/// four party dots. The dots are the pack's cell 5 art, the original's rule
+/// (`dq9_formats::minimap::SpriteSet#dot_indices`), in the stand-in colours
+/// ([`stand_in_colours`]).
+fn sprite_sheet(
+    ncer: &[u8],
+    ncgr: &[u8],
+    nclr: &[u8],
+    pack: &[u8],
+) -> Result<(Image, (u32, u32)), Error> {
     let cells = Ncer::parse(ncer).map_err(|e| Error::Format(format!("{SPRITE_CELLS}: {e}")))?;
     let chars = Ncgr::parse(ncgr).map_err(|e| Error::Format(format!("{SPRITE_CHARS}: {e}")))?;
     let palette = Nclr::parse(nclr).map_err(|e| Error::Format(format!("{SPRITE_PALETTE}: {e}")))?;
@@ -410,27 +428,27 @@ fn sprite_sheet(ncer: &[u8], ncgr: &[u8], nclr: &[u8]) -> Result<(Image, (u32, u
             }
         }
     }
-    // The dots follow the strips: cells 3..7, their own palette slot, one 8×8 tile each.
-    let first_dot = *dq9_formats::minimap::DOT_CELLS.start();
-    for (index, cell) in cells.cells.iter().skip(first_dot).take(MEMBERS).enumerate() {
-        let Some(part) = cell.parts.first() else {
+    // The dots follow the strips: the pack's cell 5 for every slot, its bank `4 + slot`
+    // replaced by the loose file's own colours (the stand-in).
+    let set = SpriteSet::parse(pack).map_err(|e| Error::Format(format!("{}: {e}", tab::PACK)))?;
+    let art = set.dot_indices().ok_or(Error::NoDot)?;
+    for slot in 0..MEMBERS {
+        let Some((rim, fill)) = stand_in_colours(&cells, &chars, &palette, &art, slot) else {
             continue;
         };
-        let Some(colours) = palette.palette(u16::from(part.palette)) else {
-            continue;
-        };
-        for y in 0..DOT_SIZE {
-            for x in 0..DOT_SIZE {
-                let Some(colour) = pixel(&chars, colours, part.tile, x, y) else {
-                    continue;
-                };
-                blit(
-                    &mut rgba,
-                    width,
-                    (index as u32 * DOT_SIZE + x, strip_h + y),
-                    *colour,
-                );
-            }
+        for (at, &index) in art.iter().enumerate() {
+            let colour = match index {
+                DOT_RIM => rim,
+                DOT_FILL => fill,
+                _ => continue,
+            };
+            let (x, y) = (at as u32 % DOT_SIZE, at as u32 / DOT_SIZE);
+            blit(
+                &mut rgba,
+                width,
+                (slot as u32 * DOT_SIZE + x, strip_h + y),
+                colour,
+            );
         }
     }
     Ok((
@@ -441,6 +459,36 @@ fn sprite_sheet(ncer: &[u8], ncgr: &[u8], nclr: &[u8]) -> Result<(Image, (u32, u
         },
         (strip_w, strip_h),
     ))
+}
+
+/// The stand-in colours of party `slot`'s dot: the rim and fill the loose `obj_minimap` dot
+/// cell of that slot (`DOT_CELLS`) shows at the pack art's rim and fill positions, in the
+/// cell's own palette. The pack's stored banks `4 + slot` are not the game's colours
+/// (`docs/re/minimap.md` § 5.1); these file colours are the **[hypothesis]** the screen has
+/// drawn since `j5-map-dots`. `None` when the loose cell, its palette or a colour is missing.
+fn stand_in_colours(
+    cells: &Ncer,
+    chars: &Ncgr<'_>,
+    palette: &Nclr,
+    art: &[u8; 64],
+    slot: usize,
+) -> Option<([u8; 4], [u8; 4])> {
+    let cell = cells
+        .cells
+        .get(dq9_formats::minimap::DOT_CELLS.start() + slot)?;
+    let part = cell.parts.first()?;
+    let colours = palette.palette(u16::from(part.palette))?;
+    let (mut rim, mut fill) = (None, None);
+    for (at, &index) in art.iter().enumerate() {
+        let (x, y) = (at as u32 % DOT_SIZE, at as u32 / DOT_SIZE);
+        let colour = pixel(chars, colours, part.tile, x, y);
+        match index {
+            DOT_RIM if rim.is_none() => rim = colour.copied(),
+            DOT_FILL if fill.is_none() => fill = colour.copied(),
+            _ => {}
+        }
+    }
+    Some((rim?, fill?))
 }
 
 /// The RGBA of a 4-bit tile pixel, or `None` for colour 0 (transparent).
@@ -576,7 +624,8 @@ pub fn strip_src(content: &Content, slot: usize) -> [u32; 4] {
     ]
 }
 
-/// The dot's rectangle in [`Content::sprites`]; `DOT_CELLS` 3..7 in order.
+/// The dot's rectangle in [`Content::sprites`]: the pack's cell 5 art, one 8×8 cell per slot
+/// in order.
 pub fn dot_src(content: &Content, slot: usize) -> [u32; 4] {
     [slot as u32 * DOT_SIZE, content.strip.1, DOT_SIZE, DOT_SIZE]
 }
@@ -1146,7 +1195,7 @@ mod tests {
     }
 
     fn content_of(archive: &[u8], map: &str) -> Result<Content, Error> {
-        content(archive, &[], &[], &[], map)
+        content(archive, &[], &[], &[], &[], map)
     }
 
     #[test]
