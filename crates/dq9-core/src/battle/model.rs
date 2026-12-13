@@ -140,10 +140,13 @@ pub struct Fighter {
     /// fighter's from the member's live level (the save's level byte), and `BattleSetup` a
     /// monster's from its name record (`docs/re/battle.md`, "Tension").
     pub level: i32,
-    /// The element of the weapon a party member wields (0: none; looked up from the weapon's
-    /// kind by `CalculateFinalDamage`, `ov_024::021e6a90`). An elemental weapon (1 to 7) on an
-    /// action with [`Action::weapon_element`] multiplies the damage again, which is not modelled
-    /// ([`Unsupported::WeaponElement`]).
+    /// The element of the weapon a party member wields (0: none; bits 23–25 of the weapon's
+    /// record, `func_02085748`, which `CalculateFinalDamage` (`ov_024::021e6a90`) maps through
+    /// the table at `0x021fe798`). An elemental weapon (1 to 7) on an action with
+    /// [`Action::weapon_element`] multiplies the damage by the target's resistance to that
+    /// element (`0x021e6f30`–`0x021e6f88`, before the killer bonus), and the same element is the
+    /// coin's second resistance (`0x021e78a8`). Filled from the equipped weapon by
+    /// [`Character::fighter`](crate::party::Character::fighter).
     pub weapon_element: u8,
     /// Set for a character with the trait behind `+0x10` bit 16 (a die of four in the accuracy
     /// roll, which is **[unknown]**): the resolver refuses an action that carries the bit
@@ -484,8 +487,6 @@ pub enum Unsupported {
     Rider(u8),
     /// An accuracy that scales.
     AccuracyScaling,
-    /// A party attacker's elemental weapon.
-    WeaponElement,
     /// The trait behind the accuracy die of four.
     AccuracyTrait,
     /// An MP cost of 255 or 128.
@@ -532,7 +533,6 @@ impl fmt::Display for Unsupported {
             Self::DamageHandler(h) => write!(f, "damage handler {h} is not modelled"),
             Self::Rider(r) => write!(f, "rider effect {r} is not modelled"),
             Self::AccuracyScaling => write!(f, "a scaling accuracy is not modelled"),
-            Self::WeaponElement => write!(f, "a weapon's element is not modelled"),
             Self::AccuracyTrait => write!(f, "the accuracy die of four is not modelled"),
             Self::MpCost(c) => write!(f, "an MP cost of {c} is not modelled"),
             Self::CriticalTrait => write!(f, "trait 0x11d's critical rate is not established"),
@@ -601,10 +601,6 @@ pub fn validate(actor: &Fighter, action: &Action, targets: &[Fighter]) -> Result
     }
     if action.scales_accuracy && actor.side != Side::Monster {
         return Err(Unsupported::AccuracyScaling);
-    }
-    if action.weapon_element && actor.side == Side::Party && (1..=7).contains(&actor.weapon_element)
-    {
-        return Err(Unsupported::WeaponElement);
     }
     if action.trait_accuracy_die && actor.side == Side::Party && actor.accuracy_die_trait {
         return Err(Unsupported::AccuracyTrait);

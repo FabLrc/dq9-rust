@@ -267,13 +267,14 @@ carries neither reach bit, so even a second target would not weaken. Parity stay
 Order read in `build/evidence/j4-battle-kernel/ghidra-final-damage.txt` and re-read on the EU
 decompilation for this batch (`build/evidence/v4-metal-rules/final-damage.c`): tension multiply
 and flat bonus at the head (below, "Tension") → critical → `× GetResistance(element)` (`_fmul`,
-line 182, float) →
+line 182, float) → **the weapon's element** (`× GetResistance(weapon)`,
+`0x021e6f30`–`0x021e6f88`, float; below, "The weapon's element") →
 **the weapon's killer bonus by the target's family** (party attacker, `+0x10` bit 18; the twelve
 `_fmul` at lines 300–365, below) → block and dodge zero it → the poison needle's `1.0` →
 **the metal body's zeroing** → **coin**
 `NextRandomMax(2)` (line 529) when the damage is not above 0, the target was not blocked or
-dodged, the action is not `0x1B`/`0x48`/`0x70` and the target's resistances to the action's both
-elements are above 0 → **Metal Slash's `1 + random(2)`** → **the `+1` weapon** → **tension again
+dodged, the action is not `0x1B`/`0x48`/`0x70` and the target's resistances to the action's
+element and to the weapon's are above 0 → **Metal Slash's `1 + random(2)`** → **the `+1` weapon** → **tension again
 on a metal body** (`0x021e79d0`) → **a target at the maximum's half** (`0x021e7a58`) → guard
 (modelled as the guard level, above) → combo table (`0x021fe778`, `1.0 1.2 1.5 2.0`, counter
 held to 3, line 574–587) →
@@ -518,10 +519,11 @@ decompilation (`build/evidence/v4-family-bonus/final-damage-family.txt`; decompi
    therefore multiplied by exactly 1.0, which the port's default ten reproduces bit for bit
    (`Fighter::family_bonus = [10; 12]`).
 
-Where the step sits: after the resistance multiplication, **before** the target's status
-multipliers (`0x021e7494`), the needle and the metal zeroing. The port applies it at the same
-place (`resolve::final_amount`), and it draws nothing, so no vector or route changes from its
-call count.
+Where the step sits: after the resistance multiplication **and the weapon's element**
+(`0x021e6f30`–`0x021e6f88`, below), **before** the target's status multipliers (`0x021e7494`),
+the needle and the metal zeroing. The port applies it at the same place
+(`resolve::final_amount`), and it draws nothing, so no vector or route changes from its call
+count.
 
 **The pilot's route is unaffected, but not for the reason first assumed.** The new game's copper
 sword 20004 is **not** all ten: its family-2 row is eleven (`item-rows.txt`). What keeps the
@@ -545,6 +547,36 @@ Evidence (`build/evidence/v4-family-bonus/`): `final-damage-family.txt` (`6a4154
 (`1edd40de85c9`), `challenger.md` (`7ef09a895177`), `verify-full.log` (`8e0b1cdef429`),
 `route-long.log` (`8569516d0380`), `parity.log` (`b0ff7fac51e4`), `notes.md`
 (`1d5f470d9904`).
+
+### The weapon's element (`ov_024::021e6a90`, `0x021e6f30`–`0x021e6f88`; batch `battle-metal-element`)
+
+A party attacker's blow on an action carrying `+0x10` bit 18 is multiplied by the target's
+resistance to the **worn weapon's** element: `func_02085748` (`0x02085758`) reads bits 23–25 of
+the copied `itembtlprm` record (`+0x00`; `docs/re/item.md`, "The weapon words"), and the pair
+table at `0x021fe798` maps 1–7 to themselves and 0 to 8 (`[1,1] … [7,7] [8,0] 0xFF`). The
+multiply is `_fmul` in single precision (`0x021e6f7c`, the resistance through `func_02156b38` at
+`0x021e6f70`), after the action's own resistance (`0x021e6e8c`) and before the killer bonus
+(`0x021e7200`). The next block (`0x021e6f8c`–`0x021e71b8`) computes the elemental-weakness arm
+the port does not model and keeps the greater of the two (`0x021e71c0`–`0x021e71d8`); that arm
+reads 0 when its status tests fail, so the product stands. The same element is the **coin's
+second resistance** (`0x021e78a8`, beside the action's at `0x021e788c`): the coin fires only
+when the target takes both. The single `_ffix` at the end (`0x021e7b28`) truncates the whole
+chain once.
+
+On the ROM, every metal body — monsters 3, 27, 76 and 181 — is whole (100) against elements 1
+to 8 (`mon_btldata` `+0x6C`), so on a metal body the element is an exact `× 1.0` and the coin's
+weapon test passes; the 306 oracle vectors set no weapon element (`Fighter::weapon_element` 0,
+`resistance(0)` 1.0) and keep every resistance whole apart from Woosh's wind 75, so they cannot
+move. Firespirit (monster 7) takes 50 against fire and 150 against ice.
+
+Tests: `battle/tests.rs::the_weapon_element_multiplies_the_damage_by_the_targets_resistance`
+(whole, half and 125% of a flat 41, the single truncation, a monster attacker, the coin's weapon
+test on an immune target) and
+`a_metal_body_takes_the_weapon_element_with_tension` (each element 0 to 7 on a whole metal body:
+the old 0-or-1 coin and 0-or-6 at the maximum; an immune element skips the coin and leaves 0);
+`tests/battle_rom.rs::the_weapon_element_reads_the_rom_rows_and_the_metal_bodies` (the fire and
+ice records through `Character::fighter`, the four metal bodies whole against 1–8, a metal
+slime battle with tension for both weapons, firespirit's half and 150%).
 
 ### The metal body (`ov_000::02156648`, `ov_024::021e6a90`)
 
@@ -640,8 +672,10 @@ decompilation and its disassembly (evidence `build/evidence/v4-metal-rules/accur
    `func_020851d8`). Still absent, named: action `0xDB`'s zeroing
    without the aim gate (its reach 8 is refused anyway); action `0x61`'s second blow, which
    bypasses the whole accuracy roll (`ResolveAction`'s `param_7`, so it would hit a metal body at
-   full damage); the combo gate's second bit (`+0x2C` bit 26 as well as 27); and the metal-only
-   re-multiply by a weapon's element on a metal body, which tension alone reaches (refused).
+   full damage); and the combo gate's second bit (`+0x2C` bit 26 as well as 27). The weapon's
+   element is modelled now (above, "The weapon's element"): on the ROM's metal bodies it is an
+   exact `× 1.0`, so the 0-or-1 coin and the maximum's 0-or-6 stand; an element a metal body is
+   immune to would skip the coin and leave 0.
 
 Tests: `battle/tests.rs` (the miss, the 0/1 the coin leaves, the critical, the two exemptions,
 Needle Shot's guard-0..3 rule (`needle_shot_deals_one_below_a_full_guard_and_the_coin_at_it`),
@@ -661,7 +695,10 @@ and 19057 over the 1,423 records, the copper sword's two false flags, the metal 
 needle's, and the needle's exactly-1 blow through the party's adapter), and
 `tests/battle_rom.rs::a_dazzled_needle_bearer_auto_hits_before_the_die_of_eight` (an action record
 of the ROM bearing bits 3 and 18, item 19057 through the adapter: it lands on all 64 seeds while
-the copper sword keeps the die of eight). The assembly of the two
+the copper sword keeps the die of eight), and
+`the_weapon_element_reads_the_rom_rows_and_the_metal_bodies` (above, "The weapon's element": the
+fire and ice records, every metal body whole against 1–8, the metal slime's coin and tension, and
+firespirit's half and 150%). The assembly of the two
 functions and the constants they compare against are kept with the dumps
 (`accuracy.asm`, `final-damage.asm`); the decompiler's `0x47 < number` reading of the
 coin was refuted there by a separate challenger pass and by the disassembly. The item record

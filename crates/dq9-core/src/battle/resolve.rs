@@ -304,9 +304,10 @@ fn raise_tension(rng: &mut Counted<'_>, action: &Action, level: u8) -> u8 {
 }
 
 /// `CalculateFinalDamage` (`ov_024::021e6a90`) for the steps modelled, in the game's order:
-/// tension, critical, resistance, the weapon's family bonus, block / dodge zero, the poison
-/// needle, the metal body's zeroing, the coin, Metal Slash's `1 + random(2)`, the `+1` weapon,
-/// tension again on a metal body, the maximum's half, the combo, truncation, the cap.
+/// tension, critical, resistance, the weapon's element, the weapon's family bonus, block / dodge
+/// zero, the poison needle, the metal body's zeroing, the coin, Metal Slash's `1 + random(2)`,
+/// the `+1` weapon, tension again on a metal body, the maximum's half, the combo, truncation,
+/// the cap.
 fn final_amount(
     rng: &mut Counted<'_>,
     strike: &Strike<'_>,
@@ -357,6 +358,16 @@ fn final_amount(
     // The resistance stays a float: a blow of 1 against a half is 0.5, which is not "nothing"
     // for the coin but truncates to 0.
     damage *= target.resistance(action.element);
+    // The weapon's element (`0x021e6f30`–`0x021e6f88`): a party attacker on an action carrying
+    // `+0x10` bit 18 whose worn weapon names an element 1 to 7 — the table at `0x021fe798` maps
+    // the record's bits 23–25 (`func_02085748`) 1–7 to themselves and 0 to 8 — multiplies the
+    // damage by the target's resistance to that element. The code keeps the greater of it and
+    // the elemental-weakness arm at `0x021e6f8c`–`0x021e71b8`, which this resolver does not
+    // model; that arm reads 0 when its status tests fail, so the product stands.
+    if actor.side == Side::Party && action.weapon_element && (1..=7).contains(&actor.weapon_element)
+    {
+        damage *= target.resistance(actor.weapon_element);
+    }
     // The weapon's killer bonus by the target's family (`0x021e7200`–`0x021e7494` of
     // `final-damage.c`): for a **party** attacker on an action carrying `+0x10` bit 18, each of
     // the twelve families the target answers (`func_0x02156068(battle, target, n, 0)`) multiplies
@@ -400,8 +411,16 @@ fn final_amount(
     {
         damage = 0.0;
     }
+    // The coin's two resistances (`0x021e788c`, `0x021e78a8`): the action's element and the
+    // weapon's. The table reads 8 for a party member whose weapon names none and never runs for
+    // a monster, whose slot stays 0; `resistance()` reads both 0 and the never-modified element
+    // 8 as 1.0, so only a party member's elemental weapon changes the second test.
+    let weapon_element = match (actor.side, actor.weapon_element) {
+        (Side::Party, 0) => 8,
+        (_, element) => element,
+    };
     let takes_both =
-        target.resistance(action.element) > 0.0 && target.resistance(action.landing_element) > 0.0;
+        target.resistance(action.element) > 0.0 && target.resistance(weapon_element) > 0.0;
     if damage <= 0.0 && !nullified && takes_both {
         damage = rng.next_max(2) as f32;
     }

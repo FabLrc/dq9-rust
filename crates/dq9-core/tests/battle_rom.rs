@@ -1238,8 +1238,9 @@ fn the_metal_body_rules_read_the_rom_records() {
         .unwrap();
         assert_eq!(outcome.targets[0].amount, 1, "guard {guard}");
     }
-    // A full guard keeps the 0 the guard factor leaves. On the slime (whose landing element 11
-    // is not immune, unlike the metal slime's 0) the coin then gives 0 or 1.
+    // A full guard keeps the 0 the guard factor leaves. The coin's second resistance is the
+    // weapon's element (`0x021e78a8`; none here, so 1.0, not the landing element), so it then
+    // gives 0 or 1.
     let mut full_guard = slime_target.clone();
     full_guard.guard_level = 3;
     let mut seen = [false; 2];
@@ -1529,6 +1530,122 @@ fn the_weapon_family_bonus_reads_the_rom_rows_and_the_monster_family() {
         .amount;
     assert_eq!(boosted, plain);
     assert_eq!(member.family, 0);
+}
+
+/// The weapon's element on the ROM: `func_02085748` reads the worn record's bits 23–25, which
+/// `Character::fighter` copies to `Fighter::weapon_element`; every metal body of the name table
+/// is whole (100) against elements 1 to 8, so a metal blow's element is ×1 and its coin (and the
+/// maximum's 0-or-6) unchanged, while firespirit's 50 and 150 firm up a fire and an ice weapon.
+#[test]
+fn the_weapon_element_reads_the_rom_rows_and_the_metal_bodies() {
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let data = Data::load(&rom);
+    let tables = data.tables();
+    let params = BattleParams::parse(rom.file_by_path("data/prm/itembtlprm.nat").unwrap()).unwrap();
+    let weapons = member(&rom, "data/prm/itemdt_w.gp2", "itemdt_w_en.nat");
+    let items = ItemStats::from_members(&[&weapons]).unwrap();
+    let fighter = |weapon: u16| {
+        let mut character = Character::hero();
+        character.equipment.weapon = Some(weapon);
+        character.fighter(&items, &params)
+    };
+    // 19066 carries element 1 (fire), 20109 element 2 (ice), and the copper sword 20004 none.
+    assert_eq!(fighter(19066).weapon_element, 1);
+    assert_eq!(fighter(20109).weapon_element, 2);
+    assert_eq!(fighter(20004).weapon_element, 0, "the copper sword");
+
+    // Every metal body is whole against elements 1 to 8: the element is ×1 and the coin's
+    // second resistance passes.
+    let mut metal_bodies = 0;
+    for name in tables.names.monsters.iter().filter(|n| n.metal) {
+        if let Some(monster) = tables.monsters.find(name.number) {
+            metal_bodies += 1;
+            assert_eq!(
+                &monster.resistances[..8],
+                [100; 8],
+                "monster {} ({})",
+                name.number,
+                String::from_utf8_lossy(name.name)
+            );
+        }
+    }
+    assert!(metal_bodies >= 4, "the metal slime family: {metal_bodies}");
+
+    // A real metal battle: the elemental weapon leaves the metal slime's old 0-or-1 coin and the
+    // maximum's tension multiplies it by 6 — for the fire element as for none. No critical (it
+    // is not zeroed, `0x021e6d1c`), so only the coin path shows.
+    let mut attack = tables.actions.skill(1).unwrap().action.unwrap();
+    attack.critical_percent = 0;
+    let metal = BattleSetup::set_battle(&tables, &[(3, 1)])
+        .unwrap()
+        .monsters[0]
+        .fighter
+        .clone();
+    let copper = fighter(20004);
+    let fire = fighter(19066);
+    let mut seen = [[false; 2]; 2];
+    for seed in 0..32u64 {
+        for (n, weapon) in [&copper, &fire].into_iter().enumerate() {
+            let plain = resolve_action(
+                &mut Random::new(seed),
+                weapon,
+                &attack,
+                std::slice::from_ref(&metal),
+                0,
+            )
+            .unwrap()
+            .targets[0]
+                .amount;
+            assert!((0..=1).contains(&plain), "seed {seed}: {plain}");
+            seen[n][plain as usize] = true;
+            let mut tense = (*weapon).clone();
+            tense.tension_level = 4;
+            tense.level = 25;
+            let amount = resolve_action(
+                &mut Random::new(seed),
+                &tense,
+                &attack,
+                std::slice::from_ref(&metal),
+                0,
+            )
+            .unwrap()
+            .targets[0]
+                .amount;
+            assert!(matches!(amount, 0 | 6), "seed {seed}: {amount}");
+        }
+    }
+    assert_eq!(seen, [[true; 2]; 2], "the coin on both weapons");
+
+    // Firespirit: 50 against fire (element 1), 150 against ice (element 2). A stronger hero so
+    // the physical blow bases above 0, and no accuracy roll to lose the ratio to.
+    let mut firespirit = BattleSetup::set_battle(&tables, &[(7, 1)])
+        .unwrap()
+        .monsters[0]
+        .fighter
+        .clone();
+    firespirit.evasion_rate = 0.0;
+    firespirit.block_rate = 0.0;
+    let blow = |weapon: u16| {
+        let mut f = fighter(weapon);
+        f.attack = 100;
+        let mut action = attack.clone();
+        action.critical_percent = 0;
+        resolve_action(
+            &mut Random::new(3),
+            &f,
+            &action,
+            std::slice::from_ref(&firespirit),
+            0,
+        )
+        .unwrap()
+        .targets[0]
+            .amount
+    };
+    let plain = blow(20004);
+    assert!(plain > 0, "{plain}");
+    assert_eq!(blow(19066), plain / 2, "fire at 50");
+    assert_eq!(blow(20109), plain * 3 / 2, "ice at 150");
 }
 
 /// The needle's accuracy auto-hit (`RollAccuracy`, `ov_000::02156648`, `0x02156814`–`0x02156830`):

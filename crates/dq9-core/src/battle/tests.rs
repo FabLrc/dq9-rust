@@ -903,6 +903,53 @@ fn the_weapon_family_bonus_needs_the_party_the_bit_and_the_target_family() {
     assert_eq!(amount(&beast, &action, &target), 10);
 }
 
+/// The weapon's element (`0x021e6f30`–`0x021e6f88`): a party blow carrying `+0x10` bit 18 and a
+/// worn weapon of element 1 to 7 (the table at `0x021fe798`) multiplies the damage by the
+/// target's resistance to that element, in the float, after the action's own resistance and
+/// before the killer bonus; the same element is the coin's second resistance (`0x021e78a8`). A
+/// monster attacker never reads the weapon record, and the product truncates once at the end.
+#[test]
+fn the_weapon_element_multiplies_the_damage_by_the_targets_resistance() {
+    let mut action = flat(41);
+    action.weapon_element = true;
+    let amount = |weapon_element: u8, resistance: u8| {
+        let mut actor = party();
+        actor.weapon_element = weapon_element;
+        let mut target = monster();
+        if weapon_element != 0 {
+            target.resistances[usize::from(weapon_element) - 1] = resistance;
+        }
+        resolve_action(
+            &mut Random::new(1),
+            &actor,
+            &action,
+            std::slice::from_ref(&target),
+            0,
+        )
+        .unwrap()
+        .targets[0]
+            .amount
+    };
+    assert_eq!(amount(0, 0), 41, "no element, no multiplication");
+    assert_eq!(amount(1, 100), 41, "the whole element");
+    assert_eq!(amount(1, 50), 20, "41 × 0.5 = 20.5 truncates once");
+    assert_eq!(amount(2, 125), 51, "41 × 1.25 = 51.25");
+    // An immune target takes nothing, and the coin's weapon test skips its draw too.
+    assert_eq!(amount(1, 0), 0);
+    // A monster attacker never reaches the weapon record.
+    let mut beast = monster();
+    beast.weapon_element = 1;
+    let mut target = monster();
+    target.resistances[0] = 50;
+    assert_eq!(
+        resolve_action(&mut Random::new(1), &beast, &action, &[target], 0)
+            .unwrap()
+            .targets[0]
+            .amount,
+        41
+    );
+}
+
 #[test]
 fn a_party_range_without_a_scaling_number_draws_twice() {
     // The medicinal herb: 35 to 35 then the spread's 5.
@@ -955,16 +1002,14 @@ fn unsupported_rules_are_refused_before_any_draw() {
     resolve_action(&mut Random::new(1), &party(), &rider, &[monster()], 0).unwrap();
     rider.rider = 21;
     assert_eq!(refuse(&party(), &rider, &monster()), Unsupported::Rider(21));
+    // An action that carries the bit is resolved with a weapon element or without one (the
+    // element multiplies by the target's resistance, `0x021e6f30`).
     let mut weapon = blow();
     weapon.weapon_element = true;
+    resolve_action(&mut Random::new(1), &party(), &weapon, &[monster()], 0).unwrap();
     let mut fire_sword = party();
     fire_sword.weapon_element = 1;
-    assert_eq!(
-        refuse(&fire_sword, &weapon, &monster()),
-        Unsupported::WeaponElement
-    );
-    // An action that carries the bit but a weapon with no element is resolved.
-    resolve_action(&mut Random::new(1), &party(), &weapon, &[monster()], 0).unwrap();
+    resolve_action(&mut Random::new(1), &fire_sword, &weapon, &[monster()], 0).unwrap();
     // An action with the falloff bit resolves against several targets (`docs/re/battle.md`,
     // "The several-target falloff"; the ranks are pinned by the dedicated tests below).
     let mut falloff = blow();
@@ -1843,6 +1888,55 @@ fn a_metal_body_takes_the_multiplier_twice_and_no_flat_bonus() {
         .targets[0]
         .amount;
     assert_eq!(tense, plain * 6);
+}
+
+/// A metal body with tension and a weapon's element: the coin's second resistance is the worn
+/// weapon's (`0x021e78a8`), so an element the body is whole against leaves the old 0-or-1 coin
+/// for the maximum's multiplier (0 or 6), while an element it is immune to skips the coin and
+/// leaves 0 even at the maximum. Without tension the old 0-or-1 path is unchanged, for every
+/// element.
+#[test]
+fn a_metal_body_takes_the_weapon_element_with_tension() {
+    let mut action = metal_blow();
+    action.weapon_element = true;
+    action.tension_applies = true;
+    let whole = metal_monster();
+    let mut immune = metal_monster();
+    immune.resistances[0] = 0;
+    let resolve = |weapon_element: u8, tension: u8, target: &Fighter, seed: u64| {
+        let mut actor = party();
+        actor.weapon_element = weapon_element;
+        actor.tension_level = tension;
+        actor.level = 25;
+        resolve_action(
+            &mut Random::new(seed),
+            &actor,
+            &action,
+            std::slice::from_ref(target),
+            0,
+        )
+        .unwrap()
+        .targets[0]
+            .amount
+    };
+    for element in 0..=7u8 {
+        let mut seen = [false; 2];
+        for seed in 0..32u64 {
+            let plain = resolve(element, 0, &whole, seed);
+            assert!((0..=1).contains(&plain), "element {element}: {plain}");
+            seen[plain as usize] = true;
+            let tense = resolve(element, 4, &whole, seed);
+            assert!(
+                matches!(tense, 0 | 6),
+                "element {element}: the maximum multiplies the coin: {tense}"
+            );
+        }
+        assert_eq!(seen, [true; 2], "element {element}: the old coin");
+    }
+    // Element 1 at 0: the product is 0 and the coin's weapon test refuses its draw, so no
+    // tension reaches a nonzero amount.
+    assert_eq!(resolve(1, 4, &immune, 11), 0);
+    assert_eq!(resolve(1, 0, &immune, 11), 0);
 }
 
 /// A **critical** blow that works on a metal body has the head's tension undone
