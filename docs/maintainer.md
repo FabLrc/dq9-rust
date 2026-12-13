@@ -113,8 +113,8 @@ filter to `pull_request`: a required check that is skipped stays pending and blo
 
 ### Seed the backlog
 
-Create the first issues with the Task template, each with an area, a milestone, and
-`good first issue` only when the acceptance check is genuinely small. Starting points:
+The first eight issues are seeded (#1–#8). Use this table as a pattern for the next ones; the
+template supplies the fields.
 
 | Title | Area | ROM | Entry point |
 |---|---|---|---|
