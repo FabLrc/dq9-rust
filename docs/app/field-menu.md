@@ -54,8 +54,10 @@ sets `session_over`). Without `--save`
 there is no container: the entry says so in its own words and nothing is written. The lines, their
 initial rows and their order are in [`re/facility.md`](../re/facility.md), § "The Confession".
 
-Known limits: the window geometry, colours and title/footer are **[hypothesis]** (the field
-message window's rectangle grown to the DS screen, on the screen the field does not use);
+Known limits: every facility screen is drawn in one window 248×184 at (4, 4) of the upper screen
+(`WINDOW`, `MARGIN` [12, 10], seven 18 px rows) — the DS keeps the field's own message window on
+the lower screen and the list beside it (§ "The Confession's screen" measures both, and issue #64
+lists what the port draws instead); the colours and the title/footer are **[hypothesis]**;
 vocation restrictions on equipment are not modelled; a field item used at full HP still spends
 the copy; the church's coffin line, Benediction's unequipping and the inn's guest lines are not
 modelled; buying or selling is one copy per command and a partial purchase is not offered; a
@@ -74,11 +76,66 @@ resurrection `revival-done.png` (`39dc17c14e4d`, 0 → 30 HP for 60 gold), Divin
 `dead-actor-refusal.png` (`f9f2c74e00c2`). The same transitions are covered without a window in
 `app/services/tests.rs`, including the bounded hero replacement (alternating outfits keep the
 model, instance and texture counts and the texel storage stable, and a failed resource leaves
-the old rig drawn). The Confession has no window capture: its flow log
+the old rig drawn). The Confession's flow log
 `build/evidence/v3-save-menu/confession.log` (`dc81ea6db300`) prints the line sequence the run
-walked and names the file written with `--save` untouched, its byte-level shape is
-`confession-diff.txt` (`ddfd2b93169a`), and the drawing itself is the compiled
-`Screen::Confession` window, not captured.
+walked and names the file written with `--save` untouched, and its byte-level shape is
+`confession-diff.txt` (`ddfd2b93169a`); the drawing itself is captured on both sides in
+§ "The Confession's screen".
+
+## The Confession's screen
+
+Issue #36, captured on the European ROM (`build/evidence/j5-confession-capture/`): the demo save
+loads into C01M09 at night with the priest straight ahead, so Continue, one A on his line, one on
+the church's list and one on its first row reach it (`drive.py` and `run-ds.sh` drive the melonDS
+DS core frame by frame; `drive-port.ps1` and `run-port2.ps1` post the same keys to the port's
+window). The frames are 256×384, both screens, the upper one first; the church is drawn on the
+lower one.
+
+What the DS draws, measured from the pixels (`measure.py`, `geometry.txt`):
+
+| window | rectangle, lower screen | notes |
+|---|---|---|
+| the line | x 3–252, y 117–188 (250×72) | three text rows 20 px apart, the first at y 129, the text's left edge x 16; the field's message window, `talk.rs` `WINDOW` [2, 116, 252, 74] |
+| the answer | x 215–252, y 73–114 (38×42) | "Yes" over "No", an orange arrow on the selected row, over the right end of the list |
+| the service list | x 153–246, y 15–110 | its six rows, the chosen one highlighted orange; up for the whole Confession |
+| the status window | x 9–118, y 17–94 | HP/MP bars, level |
+| the purse | x 162–246, y 1–14 | 38754G |
+
+The sequence: `ds-greeting-1.png` (`7c6643780bbf`) is 1010's first page typing and
+`ds-greeting-2.png` (`5815b0da0a63`) its page complete; `ds-greeting-question.png`
+(`d1f45271bbdf`) is 1010's second page with the answer window, arrow on Yes; `ds-saving.png`
+(`3b75147a57ea`) is 100 with a quill at the lower right; `ds-recorded.png` (`b472e290f3c8`) is
+1011 and the "▼" marker the window shows while it waits; `ds-continue-question.png`
+(`7eeeafb95405`) is 1013 with the same window on Yes and `ds-continue-no.png` (`bd35cdb73fda`) it
+moved to No; `ds-farewell.png` (`d137eaed92d4`) is 1090, with the list and the status window
+**closed**; the rest's `ds-resting.png` (`5c6e7a5ff00b`) is 1014 on a black screen and
+`ds-power-off.png` (`a24cc1379689`) is 110. `ds-menu.png` (`4747e6662224`) is the list before it.
+
+**The order of the write.** The DS shows 100 *before* it writes: with no key the cartridge does
+not change over 3000 emulated frames (50 s), the key that ends 100 starts the writer — the
+cartridge's first changed byte arrives within 10 frames of that key — and 1011 is up 700 frames
+later without another key. The port writes on the Yes and then waits for the key on 100: the same
+lines in the same order, the write one step earlier.
+
+**The write itself**, against the DS's own cartridge: `demo-in.sav` (`cf0f43b43e52`) →
+`ds-cartridge.bin` (`cfcc3c0933e4`) changes 506 bytes of slot 0; the port's `--save-out` image of
+the same visit, `port-out.sav` (`6bc818730032`), changes 126 and every one of them is one the DS
+changes too (the DS's 380 others are its live session's own field state).
+
+**What the port draws instead** (`port-*.png`, the same save and priest): one window at `WINDOW`
+[4, 4, 248, 184], on the upper screen in a two-screen layout (`draw.rs`,
+`screens.overlay_for(…).unwrap_or(screens.top)`), seven rows 18 px apart, text at x 16 — so the
+three-row window, the list, the status window and the purse are all gone. Both answers are rows of
+that window at x 16/28, y 134/152, and **no cursor is visible**: the marker is a `>` glyph
+(`confession_quads`) and the game font draws `>` blank (`font-arrow.png`, `244470c07509`:
+`dq9re font --text ">Yes"` measures 21 px and inks only "Yes"), so `port-continue-no.png`
+(`cbc9906f04e5`) and `port-continue-question.png` (`b41da60f559c`) differ only in the animated field
+behind the window: the rows are the same pixels. `port-greeting.png` (`5f7bf51eab36`) also shows
+1010's two pages at once, `port-saving.png` (`d44e19412d75`) 100, `port-recorded.png`
+(`9c48a6eb45a5`) 1011, `port-farewell.png` (`2fbc14670095`) 1090 and `port-resting.png`
+(`169e61c730d4`) 1014 in the same window, where the DS closes the list and then goes black;
+`port-power-off.png` (`f3ecabca43e7`) is 110. The cursor, the paged 1010 and the window are
+issue #64.
 
 Controls here absorb the field's: `T` is "take a held item back" while a screen is open and the
 next time of day otherwise.
