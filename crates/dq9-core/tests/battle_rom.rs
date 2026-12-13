@@ -1791,3 +1791,117 @@ fn no_chapter_two_action_reaches_a_gone_target() {
     }
     assert!(passes > 0, "no action resolved");
 }
+
+/// The companions' tactics on the ROM's own want tables and actions (`j5-tactics`): the tables'
+/// rows are the ones the encyclopedia and the decompilation give, and a seeded battle — Heal and
+/// Crack in the kit, an ally at 30 %, 20 %, 50 % or whole, a slime of 8 HP or four of 90 — makes
+/// the five tactics choose differently, the choices printed with `--nocapture`.
+#[test]
+fn the_tactics_choose_differently_on_the_roms_tables_and_actions() {
+    use dq9_core::battle::ai::{TacticKit, WantTables};
+    use dq9_core::party::Tactic;
+
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let data = Data::load(&rom);
+    let tables = data.tables();
+    let overlays = rom.overlays().unwrap();
+    let overlay = overlays.iter().find(|o| o.id == 24).expect("overlay 24");
+    let wants = WantTables::from_overlay(&rom.overlay_data(overlay).unwrap(), overlay.ram_addr)
+        .expect("the want tables");
+    // The rows the decompilation and the encyclopedia agree on.
+    let row = |tactic: Tactic, want: usize| wants.table(tactic).unwrap()[want];
+    assert_eq!(row(Tactic::ShowNoMercy, 4), [100, 10, 60, 80]);
+    assert_eq!(row(Tactic::FightWisely, 1), [35, 5, 50, 99]);
+    assert_eq!(row(Tactic::DontUseMp, 1), row(Tactic::FightWisely, 1));
+    assert_eq!(row(Tactic::MixItUp, 1), [90, 5, 100, 199]);
+    assert_eq!(row(Tactic::FocusOnHealing, 1), [70, 5, 50, 99]);
+    assert_eq!(row(Tactic::MixItUp, 18), [100, 0, 150, 200]);
+    assert!(wants.table(Tactic::FollowOrders).is_none());
+
+    let acting = || {
+        let mut member = hero();
+        member.fighter.hp = 100;
+        member.fighter.max_hp = 100;
+        member.fighter.mp = 30;
+        member.fighter.attack = 40;
+        member.fighter.magical_might = 120;
+        member.fighter.magical_mending = 120;
+        member
+    };
+    let ally = |share: i32| {
+        let mut member = hero();
+        member.fighter.max_hp = 100;
+        member.fighter.hp = share;
+        member
+    };
+    let kit = |tactic: Tactic| TacticKit {
+        tactic: Some(tactic),
+        wants: *wants.table(tactic).unwrap(),
+        attack: tables.actions.skill(1).unwrap(),
+        spells: vec![
+            tables.actions.skill(12).unwrap(),
+            tables.actions.skill(30).unwrap(),
+        ],
+    };
+    println!(
+        "tactic choices (action, target) over [ally 30 % / 90 HP], [ally 100 % / 8 HP], [ally 20 % / 90 HP], [ally 50 % / 90 HP]:"
+    );
+    let mut rows = Vec::new();
+    for tactic in [
+        Tactic::ShowNoMercy,
+        Tactic::FightWisely,
+        Tactic::MixItUp,
+        Tactic::FocusOnHealing,
+        Tactic::DontUseMp,
+    ] {
+        let mut choices = Vec::new();
+        for (share, groups) in [
+            (30, vec![(1u16, 4u8)]),
+            (100, vec![(1, 1)]),
+            (20, vec![(1, 4)]),
+            (50, vec![(1, 4)]),
+        ] {
+            let mut world = Random::new(0x77);
+            let mut setup = BattleSetup::encounter(&tables, &groups, &mut world).unwrap();
+            let hp = if groups[0].1 == 1 { 8 } else { 90 };
+            for monster in &mut setup.monsters {
+                monster.fighter.hp = hp;
+                monster.fighter.max_hp = hp;
+                monster.fighter.defence = 0;
+            }
+            let mut battle =
+                Battle::new(setup, vec![acting(), ally(share)], Surprise::None, 0x4242).unwrap();
+            let report = battle
+                .round(
+                    &[Command::Tactic(Box::new(kit(tactic))), Command::Defend],
+                    &mut world,
+                )
+                .unwrap();
+            let chose = report.events.iter().find_map(|e| match e {
+                Event::Chose {
+                    who: Who::Party(0),
+                    action,
+                    targets,
+                } => Some((
+                    *action,
+                    targets.iter().map(|t| name(*t)).collect::<Vec<_>>(),
+                )),
+                _ => None,
+            });
+            choices.push(chose.expect("the tactic chose"));
+        }
+        println!("  {tactic:?}: {choices:?}");
+        rows.push(choices.iter().map(|c| c.0).collect::<Vec<_>>());
+    }
+    for i in 0..rows.len() {
+        for j in i + 1..rows.len() {
+            assert_ne!(rows[i], rows[j], "tactics {i} and {j} choose alike");
+        }
+    }
+    // Heal is action 30, Crack 12, the Attack 1: Don't Use MP never casts, Focus On Healing
+    // heals up to 60 %, Show No Mercy never heals an ally above 8 %.
+    assert!(rows[4].iter().all(|&a| a == 1));
+    assert_eq!(rows[3], vec![30, 1, 30, 30]);
+    assert!(rows[0].iter().all(|&a| a != 30));
+}

@@ -188,6 +188,13 @@ impl Services {
                 cursor = Some(view.cursor);
                 footer = view.footer;
             }
+            Screen::Tactics => {
+                let view = self.tactics_view(party);
+                title = view.title;
+                rows = view.rows;
+                cursor = Some(view.cursor);
+                footer = view.footer;
+            }
             Screen::Items => {
                 title.extend_from_slice(
                     format!("Items  bag {}  gold {}", self.bag_rows(party), party.gold).as_bytes(),

@@ -27,8 +27,9 @@ in the cited function (`external-resources.md`).
 Audited 2026-11-17 in [`encyclopedia-audit.md`](encyclopedia-audit.md), function by function. The
 verdicts that touch this note: the multiplication order **agrees** except the cap's place in the
 page's list — `ov_024::021e6a90` truncates once and clamps `+0x1C` bits 0–13 last, as this note
-already read. The coup-de-grâce thresholds, the enrage triggers (`ov_024::021eb08c`) and the
-companion tactics are **not implemented** (refused or absent), so nothing diverges silently; the
+already read. The coup-de-grâce thresholds and the enrage triggers (`ov_024::021eb08c`) are
+**not implemented** (refused or absent), so nothing diverges silently; the companion tactics are
+modelled in part by `j5-tactics` (below, "The companions' tactics"); the
 metal rules **agree** and are modelled (`v4-metal-rules`, below, "The metal body"), and so does
 the family bonus, modelled by `v4-family-bonus` (below, "The weapon's killer bonus"); the
 several-target falloff **agrees** on the rank rule and the twelve records, but the page's order
@@ -770,8 +771,9 @@ Draws on the battle generator unless said, in this order:
    `[0, coin, 1, 2, b, …][class]` extra actions (table bytes `0, 0, 1, 2` at `0x02182a6c`; `b` is the
    flag the function sets on its first call), each extra one a new way choice. A monster of AI mode 2
    chooses at its turn instead, and spends MP: refused (`Unsupported::AiMode`), as is mode 3.
-   A party member's command is the player's: **[hypothesis]** the hero's tactic is Follow Orders, so
-   `func_ov024_021f8f20` (the tactics AI, which draws) does nothing for them.
+   A party member's command is the player's under Follow Orders (tactic 5: the demo's value for every
+   member, and the hero's after every load); under any other tactic the engine chooses at the member's
+   turn with the draws of `func_ov024_021f8f20` (below, "The companions' tactics", `Command::Tactic`).
 4. **Turn classes** (`func_ov000_0215f1ac`, read; classes from `0x02182aac` = 10, 5, 1 and `0x02182a5c`
    = 32): a party action with `+0x10` bit 19 and a weapon with bit 6 first; then classes 10, 5, 1
    each stably moved to the front (so 1 leads), then class 32 stably to the back. Plain Attack and
@@ -978,6 +980,88 @@ battle can move. **[unknown]**: action 329's name (the `actname` string is empty
   whole journal (`build/evidence/j4-grudge-enrage/before-2750-checkpoints.jsonl` and
   `after-2750-checkpoints.jsonl`, `8ce4af30e497`; `before-2750.out` and `after-2750.out`,
   `b97be937ab35`; the baseline binary was built from `b11a38f` in a throwaway checkout).
+
+### The companions' tactics (`ov_024::021f8f20`; batch `j5-tactics`)
+
+**The value.** A member's tactic is `+0x13F >> 3` in the save record and `+0x94C` in the live member
+object (`func_02082d6c` loads `byte >> 3`, `func_020830cc` stores `(+0x94C & 0x1F) << 3` and keeps the
+face bits in the low three; `func_02086404` initialises a record to `0x28`, i.e. 5; `func_020a95a4`
+sets `+0x94C` to 5 for the member that gets id 0 after every load — the hero). The tactics list
+(`str_tm`, title 4250 "Set Tactics", 4251 a separator, **4252–4257**) has **six** labels, in the order
+of the value:
+
+| value | label (`str_tm`) | table | heals an ally below |
+|---|---|---|---|
+| 0 | Show No Mercy (4252) | A, `0x021ff084` | 0.08 (`0x3da3d70a`, pool `0x021f81d8`) |
+| 1 | Fight Wisely (4253) | B, `0x021ff0d8` | 0.4 (`0x021f82fc`) |
+| 2 | Mix It Up (4254) | C, `0x021ff12c` | 0.25 (literal `0x3e800000`) |
+| 3 | Focus On Healing (4255) | D, `0x021ff180` | 0.6 (`0x021f84ec`) |
+| 4 | Don't Use MP (4256) | B | 0.4 (`0x021f83f4`) |
+| 5 | Follow Orders (4257) | none | — (the player's command; 5 is the demo's value for every member) |
+
+The batch's brief says seven; the code has **six** values plus a **fallback**: `func_ov024_021f8f20`
+returns at once for 5, takes 0–4 through `func_ov024_021f7478` and the handler of the table at
+`0x021ff054` (six `(function, adjust)` pairs: `021f8144`, `021f81dc`, `021f84f0`, `021f83f8`,
+`021f8300`, and null for 5), and sends any value of 6 or more to `func_ov024_021f8628` without
+rolling anything — the plain Attack on the standing monster with the lowest HP share (below `1.1`,
+`uRam021f8758`; the first of the lowest wins). The list never writes such a value. `func_ov024_021f7478`
+selects the table by the tactic (`[ai + 6]`: 1 and 4 → B, 2 → C, 3 → D, else A). The decompiled
+functions are kept in `build/evidence/j5-tactics/decomp_*.c` (local, with the manifest).
+
+**The wants.** Each table is 21 rows of `[chance, minimum length × 10, weight low, weight high]`
+(84 bytes; the four tables are contiguous at `0x021ff084`, read from overlay 24 at run time, never
+copied into the repository). The encyclopedia's table of wants (DQ9 Encyclopedia, *Companion
+tactics*) matches the ROM row for row on the rows compared (want 1 of A–D: never, `[35,5,50,99]`, `[90,5,100,199]`, `[70,5,50,99]`; want 4 of A `[100,10,60,80]`; want 0 `[100,0,100,100]` in all).
+`func_ov024_021f7478` rolls them **only when `[ai + 7] == 0`**, which `func_ov024_021f73b8` clears and
+`func_ov024_021f9030` sets before it calls: so the command-phase pass draws nothing, and the pass at
+the member's turn (`func_ov000_0215767c`, before the status roll `func_ov000_0215833c`) draws, in this
+order on the battle's generator: `NextRandomFloat01` (value dropped), 21 × `NextRandomMax(100)` (a
+want is set when below its chance), 21 × `NextRandomBetween(low, high)` (the weight, a byte kept at
+`[ai + 0x54 + k]`), one `NextRandomFloatBetween(0, 0.9)` (kept at `[ai + 0x30]`) — **44 draws**, none
+after them in the handlers. A want is cleared when the battle length (`[ai + 0x0c]`) is below
+`minimum × (standing party members) / 10`.
+
+**The handlers** try slots of candidates in this order, the first whose best score is above zero
+winning (`func_ov024_021f691c`), and fall back to `func_ov024_021f8628`; `n` is `[ai + 0x0c]`, the
+estimated number of attacks the party needs for every monster (an integer):
+
+| tactic | slots, in order |
+|---|---|
+| 0 Show No Mercy | `+0x4c8` heal, `+0x408` damage |
+| 1 Fight Wisely | `+0x4c8` heal, `+0x498` revive, [`n > 3`: `+0x528`], then `n < 4` → `+0x438` attack, else `+0x3a8` best, `+0x408` damage |
+| 2 Mix It Up | heal, revive, [`n > 3`: `+0x528`], then `n < 2` → `+0x3d8` buffs/protections, `+0x438`, else `+0x3a8`, `+0x408` |
+| 3 Focus On Healing | heal, revive, [`n > 1`: `+0x528`, `+0x3d8`], `+0x438` |
+| 4 Don't Use MP | heal, revive, [`n > 3`: `+0x528`], `+0x3a8`, `+0x438` |
+
+The slots are filled by `func_ov024_021f9660`, which sends each learned action to the handler of its
+kind (79 pairs at `0x021ffeac`, kind = action `+0x18` bits 5–11; kind 1 is `func_ov024_021fb490`),
+each scoring per target with `func_ov024_021fa7ec` (a damage estimate: tension, element, family,
+metal, status) and filling the slots in `func_ov024_021f9874` (`+0x4c8` the heal slot, weighted ×2 on
+the lowest-share ally; `+0x498` revive; `+0x408`/`+0x438` damage, the latter only for
+an action costing no MP; the others buffs, ailments, death). The encyclopedia's table of what each
+tactic does with the slots agrees with these orders. Before the wants, `func_ov024_021f9030` (command
+phase, tactic 0–4, action 1) tries four special moves — Knight Watch (`0x201`), Mercurial Thrust
+(`0x45`), Defend (3, or `0x87` Defending Champion) and the protectors (`0x92`, `0xb6`, `0xb9`) —
+without a draw.
+
+**What the port models** (`battle/ai.rs`, `Command::Tactic`; draws and decisions at the member's turn,
+before the status roll). Faithful, read: the value and its labels, the want tables, the 44 draws and
+their order, the want gate by battle length, the handler orders for the slots below, the heal
+thresholds, the ≥ 6 fallback, the first-of-the-lowest tie rule of `func_ov024_021f8628`. **Modelled
+as a hypothesis** (the original's scoring was not followed to the end): the battle length is the sum
+over standing monsters of the blows the party's strongest attack needs (`(A − D/2)/2`, held at one),
+not the original's float estimator; a damage action's score is 60 % of the least and 40 % of the most
+it deals (the least alone for Show No Mercy) as the encyclopedia states, with the blow's `(A − D/2)/2`
+± a sixteenth and one, or the range record along the user's number, times the target's resistance
+(no tension, family, metal, status); the heal chosen is the single-target heal the member can pay for
+that restores the most of what the lowest-share ally is missing (cheaper on a tie); the damage target
+is a monster the least estimate finishes, else the highest score, the more wounded winning a tie.
+**Not modelled** (the candidates are absent, never approximated): revive (`+0x498`), buffs,
+protections, ailments, instant death and the Fources (wants 1–7, 10–16 and 18 gate only those), group
+heals and spells costing all MP, the special moves of `func_ov024_021f9030`, the `+0x528` slot, the
+items (companions never use any), and the hero's own tactic (always 5). A kit holds the Attack and
+every spell and ability `validate` accepts; a member whose tactic is not 5 and whose fight was given
+no want tables stays the player's.
 
 ### Enrage (`ov_024::021eb08c`, read; not modelled)
 

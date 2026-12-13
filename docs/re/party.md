@@ -273,6 +273,18 @@ are in [`battle-data.md`](battle-data.md) § "Spending skill points"; the code i
 the totals and the panel bits together. The pool, the totals and the bits of a member survive a
 slot round trip (`state::tests::a_spend_round_trips_through_the_slot`).
 
+## Tactics
+
+A member's tactic is `+0x13F` bits 3-7 in the record (`+0x94C` in the member object: `func_02082d6c`
+loads `byte >> 3`, `func_020830cc` stores `(+0x94C & 0x1F) << 3`), typed as `Character::tactic` /
+`CharacterMut::set_tactic` and carried live as `dq9_core::party::Character::tactic`. The values are
+0 Show No Mercy, 1 Fight Wisely, 2 Mix It Up, 3 Focus On Healing, 4 Don't Use MP and 5 Follow
+Orders (`dq9_core::party::Tactic`); a new record holds `0x28` (5, `func_02086404`) and
+`func_020a95a4` sets the hero's (member id 0) to 5 after every load, whatever the record holds
+(`Party::from_slot`). The Misc. → Tactics screen writes it for the companions; `GameState::write_into`
+writes it back (`state::tests::a_companions_tactic_round_trips_and_the_hero_is_follow_orders`). The AI
+that obeys it is in [`battle.md`](battle.md), "The companions' tactics".
+
 ## The bag (`Main+0x1d5c`, 0x1D4 bytes)
 
 Not typed by `save.rs`; decoded by `Party`/`Bag`:

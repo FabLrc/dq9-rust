@@ -32,6 +32,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
+use super::ai::TacticKit;
 use super::end::{BattleResult, Kind};
 use super::model::{Fighter, Side, Unsupported, WeaponReach};
 use super::random::Random;
@@ -123,6 +124,10 @@ pub enum Command {
     /// Defend: the guard level goes to 1 for the round (`func_ov024_021e57c0`), cleared at the
     /// round's end (`func_ov000_0215e6e8`).
     Defend,
+    /// The member acts under a tactic (0 to 4, or 6 and above): the engine chooses the action
+    /// and its target at the member's turn, with the draws of `func_ov024_021f8f20`
+    /// ([`ai`](super::ai)). Follow Orders members take [`Command::Act`] and the like.
+    Tactic(Box<TacticKit>),
     /// Flee.
     Flee,
     /// For a member who is down.
@@ -236,6 +241,8 @@ enum Plan {
         targets: Vec<Who>,
     },
     Idle,
+    /// A tactic's turn: the action is chosen when the record executes.
+    Tactic(Box<TacticKit>),
 }
 
 /// What a combatant's battle status holds of the chapter 2 actions (`[combatant + 0x138]` in the
@@ -602,6 +609,7 @@ impl Battle {
                     return Err(BattleError::Invalid("a fallen member can only be skipped"));
                 }
                 Command::Defend => {}
+                Command::Tactic(_) => {}
                 Command::Act { skill, .. } | Command::Item { skill, .. } => {
                     let cost = skill.action.as_ref().map_or(0, |a| i32::from(a.mp_cost));
                     if cost < 255 && self.party[i].fighter.mp < cost {
@@ -684,6 +692,7 @@ impl Battle {
                             target: *target,
                             item: true,
                         },
+                        Command::Tactic(kit) => Plan::Tactic(kit.clone()),
                         Command::Defend => {
                             // `func_ov024_021e57c0`: Defend is a stance taken up as the round
                             // begins; its guard level lasts until the round's end. No turn
@@ -741,8 +750,9 @@ impl Battle {
             }
             // `func_ov000_0215833c`: the actor's status die, `NextRandomMax(100)`, comes before
             // the targets are settled (which is `ResolveAction`'s head).
-            // [hypothesis]: a party member under the original's tactics AI (`func_ov024_021f8f20`)
-            // draws more here; the hero's tactic is taken to be Follow Orders (no draw).
+            // A party member under a tactic (`Plan::Tactic`) draws its wants first, in its own
+            // arm below (`func_ov000_0215767c` runs `func_ov024_021f8f20` before this roll); a
+            // Follow Orders member (the hero always) draws nothing more.
             let (skill, targets, item) = match &record.plan {
                 Plan::Idle => continue,
                 Plan::Party {
@@ -755,6 +765,36 @@ impl Battle {
                         skill.clone(),
                         self.party_targets(record.who, skill, *target)?,
                         *item,
+                    )
+                }
+                Plan::Tactic(kit) => {
+                    let Who::Party(member) = record.who else {
+                        unreachable!()
+                    };
+                    // `func_ov000_0215767c`: the tactics AI runs first, then the status roll.
+                    let choice = self.tactic_turn(member, kit)?;
+                    let skill = if choice.action == kit.attack.number {
+                        kit.attack.clone()
+                    } else {
+                        kit.spells
+                            .iter()
+                            .find(|s| s.number == choice.action)
+                            .cloned()
+                            .ok_or(BattleError::Invalid("the tactic chose an action it lacks"))?
+                    };
+                    report.events.push(Event::Chose {
+                        who: record.who,
+                        action: choice.action,
+                        targets: vec![match choice.target {
+                            Target::Party(a) => Who::Party(a),
+                            Target::Monster(j) => Who::Monster(j),
+                        }],
+                    });
+                    self.rng.next_max(100);
+                    (
+                        skill.clone(),
+                        self.party_targets(record.who, &skill, choice.target)?,
+                        false,
                     )
                 }
                 Plan::Monster { action, targets } => {
@@ -898,6 +938,7 @@ impl Battle {
             Plan::Party { skill, .. } => skill.turn_class,
             Plan::Monster { action, .. } => self.skills.get(action).map_or(0, |s| s.turn_class),
             Plan::Idle => 0,
+            Plan::Tactic(_) => 0,
         };
         let first = |r: &Record| match (&r.plan, r.who) {
             (Plan::Party { skill, .. }, Who::Party(i)) => {

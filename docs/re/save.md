@@ -472,7 +472,7 @@ list of record indices: it is the member object id for each position.
 | `+0x111` (9) | `+0x910` | masteries [hypothesis]; not typed |
 | `+0x11a` (0x24) | `+0x8ec` | learned skill panels, one bit per panel; typed by `proficiency_flags`. The walk from `+0xf6` reproduces every bit but a few extras granted elsewhere (demo: 8, 1, 1 and 1) |
 | `+0x13e` bits 0-2 | `+0x18` bits 0-2 (set, never cleared) | [unknown] |
-| `+0x13f` bits 3-7 | `+0x94c` | [unknown] (5 in the demo) |
+| `+0x13f` bits 3-7 | `+0x94c` | **the tactic**, 0 to 5 (`Character::tactic` / `set_tactic`): 0 Show No Mercy, 1 Fight Wisely, 2 Mix It Up, 3 Focus On Healing, 4 Don't Use MP, 5 Follow Orders — 5 in the demo and for the hero after every load (`func_020a95a4`); `func_02082d6c` loads `byte >> 3`, `func_020830cc` stores `(+0x94C & 0x1F) << 3`, `func_02086404` initialises the byte to `0x28`. `docs/re/battle.md`, "The companions' tactics" |
 | `+0x140` (name) | `+0x3c`, text (glyph indices converted by `func_02042774`) | name |
 | `+0x154` (u32) | `+0x1c` = bits 10..19, `+0x1e` = bits 20..29 | **current HP and MP** (stat-block fields 7 and 8); the maxima `+0x6c`/`+0x6e` are not read from the record — `func_02082fc4` recomputes them (§ "Fields typed by `dq9_formats::save`") |
 | `+0x160` (0x1c) | `+0x488` | equipment and appearance |

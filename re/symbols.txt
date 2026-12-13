@@ -975,6 +975,7 @@ ov_000::02156b38 GetResistance
 ov_000::02156cc4 RollCritical
 ov_000::02156e30 RollBlock
 ov_000::02156f98 RollEvasion
+ov_000::0215767c PreparePartyAction       # status, charm, then CompanionTactics when the action is not 0x1f6
 ov_000::02157d3c CheckBattleEnd            # [battle+0x8e14]: 2 party down, 1 monsters down
 ov_000::0215833c RollActorStatusWake       # NextRandomMax(100) per action before ResolveAction
 ov_000::0215858c TickActorStatus           # NextRandomMax(100) per action after it, battle going on
@@ -990,6 +991,23 @@ ov_024::021eb08c TryEnrage                 # +0x24 kind/chance pairs, +0x28/+0x2
 ov_024::021eb5d0 ResolveAction
 ov_024::021f418c TargetHandlerFlee         # targeting handler 112
 ov_024::021f66cc DispatchTargetHandler     # action +0x0c (AI mode 1) / +0x0e (mode 2)
+ov_024::021f691c TryTacticSlot            # a slot's best entry (score > 0) becomes the member's action
+ov_024::021f7478 RollTacticWants          # 21 wants: Float01, 21 x Max(100), 21 x Between(lo, hi), FloatBetween(0, 0.9); only when +7 == 0
+ov_024::021f8144 TacticShowNoMercy        # tactic 0: heal (+0x4c8), then damage (+0x408); threshold 0.08
+ov_024::021f81dc TacticFightWisely        # tactic 1: heal, revive, [length > 3: +0x528], length < 4 ? +0x438 : +0x3a8, +0x408; 0.4
+ov_024::021f8300 TacticDontUseMp          # tactic 4: heal, revive, [length > 3: +0x528], +0x3a8, +0x438; 0.4
+ov_024::021f83f8 TacticFocusOnHealing     # tactic 3: heal, revive, [length > 1: +0x528, +0x3d8], +0x438; 0.6
+ov_024::021f84f0 TacticMixItUp            # tactic 2: heal, revive, [length > 3: +0x528], length < 2 ? +0x3d8, +0x438 : +0x3a8, +0x408; 0.25
+ov_024::021f8628 TacticAttackWeakest      # action 1 on the standing monster with the lowest HpShare (below 1.1); value >= 6 goes here
+ov_024::021f8874 CanUseActionNow          # MP, the sealed/"cannot" bits of the action against the actor
+ov_024::021f8f20 CompanionTactics         # +0x94c: 5 returns, 0-4 RollTacticWants + handler (table 0x021ff054), >= 6 TacticAttackWeakest
+ov_024::021f9030 CompanionSpecialMoves    # command phase, tactic 0-4 and action 1: Knight Watch, Mercurial Thrust, Defend, protectors; no draw
+ov_024::021f9660 CollectTacticCandidates  # every learned action through the kind handlers (table 0x021ffeac, 79 pairs)
+ov_024::021f9874 ScoreTacticSlots         # fills the slots +0x3a8, +0x3d8, +0x408, +0x438, +0x498, +0x4c8, +0x528 ...
+ov_024::021fa7ec EstimateActionDamage     # least/most an action deals to one target: tension, element, family, status
+ov_024::021fb490 TacticKindDamage         # kind 1: per-target estimates, then ScoreTacticSlots
+ov_024::021ff054 g_TacticHandlerTable     # data: 6 pairs (function, adjust), tactic 0..5; 5 is null
+ov_024::021ff084 g_TacticWantTables       # data: 4 tables x 21 rows x [chance, min length x10, weight lo, hi]
 
 # --- Roaming monsters and encounters (docs/re/encounter.md); behaviour [hypothesis] without an original state ---
 0x02028470 Graph_Nearest               # nearest node of the map's path graph

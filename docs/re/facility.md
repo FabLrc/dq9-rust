@@ -584,8 +584,20 @@ the stylus, the Yes/No questions of messages 1000 and 1001 (Enter commits, X dis
 original's layout (the window is the port's own), the `<tc>` colour tags and the learned-panel
 announcement's other lines. **Enter with nothing added** stages the points the tree's next panel
 needs (a port convenience). The change is to the live party: no save is written; the Quick Save and
-the Confession write it as before. The Misc. list's two enabled rows are **Allocate Skill Points**
-and **Quick Save** (`Services::misc_rows`); the other seven draw greyed.
+the Confession write it as before. The Misc. list's three enabled rows are **Tactics**, **Allocate
+Skill Points** and **Quick Save** (`Services::misc_rows`); the other six draw greyed.
+
+**Misc. → Tactics** (entry code 1, label 4002, description 4021; `ov_002::02166168` case 1 sets state
+`0x18`, a list of three rows **[hypothesis]**: tactics, formation, colours; state `0x19` is the list of
+six tactics). Implementation: `crates/dq9-app/src/app/services/tactics.rs`, tests in `tactics/tests.rs`.
+`Screen::Tactics` is the second list reached directly: the party's members, one row each with the
+member's current tactic (the hero's row greyed **[hypothesis]**: `func_020a95a4` resets it to 5 at every
+load), then the six tactics with the ROM's labels (`str_tm` 4252–4257, title 4250 "Set Tactics").
+Up/Down move, **Enter** on a companion opens the six, **Enter** on one writes `Character::tactic` (live,
+and the next save through `GameState::write_into`) and returns to the members, **X** goes back a list
+and then to the Misc. list. The formation and colour screens are not modelled. In a fight the
+companions whose tactic is not Follow Orders are not asked at the command entry: the engine chooses
+at their turn (`docs/re/battle.md`, "The companions' tactics").
 
 **Containers.** Implementation: `crates/dq9-app/src/app/services/containers.rs`; the rules
 are `dq9_core::facility::treasure`. A map load reads `<map>.bin` of `treasure.nsarc` and the

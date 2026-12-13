@@ -93,7 +93,7 @@ fn the_misc_list_asks_before_the_quick_save_writes() {
     assert_eq!(services.screen, Screen::Misc);
     assert_eq!(services.cursor, 0);
 
-    // The seven entries this build does not model change nothing.
+    // The six entries this build does not model change nothing.
     assert_eq!(
         services.press(Button::Confirm, &mut party, &mut rng, &mut clock),
         Effect::None
@@ -161,9 +161,14 @@ fn the_misc_list_reads_the_roms_own_rows() {
             .map(|(_, enabled, _)| *enabled)
             .collect::<Vec<_>>(),
         (0..MISC_ROWS)
-            .map(|code| matches!(code, misc_line::ALLOCATE_ROW | misc_line::QUICK_SAVE_ROW))
+            .map(|code| {
+                matches!(
+                    code,
+                    misc_line::TACTICS_ROW | misc_line::ALLOCATE_ROW | misc_line::QUICK_SAVE_ROW
+                )
+            })
             .collect::<Vec<_>>(),
-        "Allocate Skill Points opens a screen, Quick Save writes; the other seven stay disabled"
+        "Tactics and Allocate Skill Points open a screen, Quick Save writes; the other six stay disabled"
     );
     assert!(
         String::from_utf8_lossy(&rows[misc_line::QUICK_SAVE_ROW].2).contains("suspends"),

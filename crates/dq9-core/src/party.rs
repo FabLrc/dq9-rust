@@ -59,6 +59,44 @@ pub const GOLD_MAX: u32 = 9_999_999;
 pub const SKILL_POINTS_MAX: u16 = 2600;
 /// Items in one bag slot (`func_0207c378` clamps a stack to `0x63`).
 pub const BAG_STACK: u8 = 99;
+
+/// A member's tactic (`+0x13F >> 3` in the save record, `+0x94C` in the live member object;
+/// `func_02082d6c` / `func_020830cc`). The values are the labels of the tactics list in order
+/// (`str_tm` 4252-4257: Show No Mercy, Fight Wisely, Mix It Up, Focus On Healing, Don't Use MP,
+/// Follow Orders); `func_ov024_021f8f20` hands 0 to 4 to the companion AI, leaves 5 to the
+/// player's command, and sends a value of 6 or more to `func_ov024_021f8628`
+/// (`docs/re/battle.md`, "The companions' tactics").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tactic {
+    ShowNoMercy = 0,
+    FightWisely = 1,
+    MixItUp = 2,
+    FocusOnHealing = 3,
+    DontUseMp = 4,
+    FollowOrders = 5,
+}
+
+impl Tactic {
+    /// The six tactics in the order of the list.
+    pub const ALL: [Tactic; 6] = [
+        Tactic::ShowNoMercy,
+        Tactic::FightWisely,
+        Tactic::MixItUp,
+        Tactic::FocusOnHealing,
+        Tactic::DontUseMp,
+        Tactic::FollowOrders,
+    ];
+
+    /// The tactic a stored value names; `None` past 5 (the list never writes one).
+    pub fn from_byte(value: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(value)).copied()
+    }
+}
+
+/// What a new record and the loaded hero carry: Follow Orders (`func_02086404` writes `0x28` to
+/// the record's `+0x13F`, i.e. 5 in bits 3-7, and `func_020a95a4` sets `+0x94C` to 5 for member
+/// id 0 after the load).
+pub const DEFAULT_TACTIC: u8 = Tactic::FollowOrders as u8;
 /// The `k` bands of `expadj.nat`, as `func_ov023_021f5578` reads them: the most experience a
 /// band holds and its `k`. The file is not in the batch's ownership; these three bands are
 /// the ones recorded in `docs/re/party.md`.
@@ -307,6 +345,9 @@ pub struct Character {
     /// ownership walk (`0x02083acc`, `docs/re/battle-data.md`); a new game starts with none
     /// **(the creation initialiser's bits are not read)**.
     pub skill_panels: [u8; SKILL_PANELS_BYTES],
+    /// The tactic (`+0x13F` bits 3-7, the live `+0x94C`): see [`Tactic`]. The hero's is 5
+    /// whatever the record holds (`func_020a95a4` sets it after the load).
+    pub tactic: u8,
     /// The skill points invested in each tree (`+0xF6`, the member's `+0x464`), indexed by tree
     /// number: entry `t` is tree `t` of `skilltable.bin`, 1 to 26 (entry 0 is read by nothing).
     /// The ownership walk derives the learned panels from it ([`crate::skillup::owned`]).
@@ -355,6 +396,7 @@ impl Character {
             max_mp,
             stats: BaseStats::default(),
             equipment,
+            tactic: record.tactic(),
             skill_points: record.unallocated_skill_points(),
             skill_panels,
             skill_trees: core::array::from_fn(|t| record.skill_tree_point(t).unwrap_or(0)),
@@ -392,6 +434,7 @@ impl Character {
             stats: BaseStats::default(),
             equipment,
             skill_points: 0,
+            tactic: DEFAULT_TACTIC,
             skill_panels: [0; SKILL_PANELS_BYTES],
             skill_trees: [0; SKILL_TREE_COUNT],
             held_items: [None; HELD_ITEMS],
@@ -711,7 +754,13 @@ impl Party {
             let index = standby.checked_add(i).ok_or(PartyError::MissingCharacter)?;
             let record = slot.character(index).ok_or(PartyError::MissingCharacter)?;
             let held = slot.held_items(i).ok_or(PartyError::MissingCharacter)?;
-            members.push(Character::from_record(&record, held));
+            let mut member = Character::from_record(&record, held);
+            // `func_020a95a4`: the member object that gets id 0 (the hero) is given tactic 5
+            // after the record's load, whatever `+0x13F` holds.
+            if slot.party_order().get(i) == Some(&0) {
+                member.tactic = DEFAULT_TACTIC;
+            }
+            members.push(member);
         }
         Ok(Self {
             members,

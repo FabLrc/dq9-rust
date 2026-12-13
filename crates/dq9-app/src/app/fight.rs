@@ -150,7 +150,15 @@ impl App {
             status(&format!("battle motion: hero weapon: {e:#}"));
         }
         match Fight::new(data, &self.party, &setup, &mut self.combat.world) {
-            Ok(fight) => Some(Box::new(fight)),
+            Ok(mut fight) => {
+                // The companions' tactics (`func_ov024_021f7478`'s want tables, overlay 24): a
+                // member whose tactic is not Follow Orders is commanded by the engine.
+                match tactic_wants(rom) {
+                    Some(wants) => fight.set_tactic_wants(wants),
+                    None => status("battle: the tactics' want tables are not in overlay 24"),
+                }
+                Some(Box::new(fight))
+            }
             Err(e) => {
                 status(&format!("battle: {e:#}"));
                 None
@@ -431,6 +439,16 @@ fn summary(number: Option<u16>, outcome: &Outcome, log: &[String]) -> FightSumma
         drops: outcome.drops.clone(),
         log: log.to_vec(),
     }
+}
+
+/// The four want tables of the companions' tactics, read from overlay 24 of the ROM
+/// (`WantTables::from_overlay`).
+pub(super) fn tactic_wants(rom: &[u8]) -> Option<dq9_core::battle::ai::WantTables> {
+    let image = nds_rom::Rom::parse(rom).ok()?;
+    let overlays = image.overlays().ok()?;
+    let overlay = overlays.iter().find(|overlay| overlay.id == 24)?;
+    let bytes = image.overlay_data(overlay).ok()?;
+    dq9_core::battle::ai::WantTables::from_overlay(&bytes, overlay.ram_addr)
 }
 
 /// The key presses of the window while a fight is on, as the fight's pad.

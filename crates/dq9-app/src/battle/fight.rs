@@ -10,13 +10,14 @@
 use std::collections::VecDeque;
 
 use anyhow::{Context as _, Result};
+use dq9_core::battle::ai::{TacticKit, WantTables};
 use dq9_core::battle::{
     Battle, BattleError, BattleResult, BattleSetup, CRand, Command, Event, PartyMember, Random,
     Skill, Surprise, Target, Who,
     item::{clears_held_slot, effect_applied},
     validate,
 };
-use dq9_core::party::{LevelUp, Party, Share};
+use dq9_core::party::{DEFAULT_TACTIC, LevelUp, Party, Share, Tactic};
 use dq9_formats::save::EquipSlot;
 
 use super::Fighter;
@@ -230,6 +231,12 @@ pub struct Fight {
     menu: Menu,
     member: usize,
     chosen: Vec<Option<Command>>,
+    /// The members the engine commands this round (a tactic other than Follow Orders): not asked
+    /// at the command entry, not reachable by Back.
+    locked: Vec<bool>,
+    /// The want tables of the companions' tactics, read from overlay 24 by the application
+    /// ([`Fight::set_tactic_wants`]); without them every member is the player's.
+    wants: Option<WantTables>,
     /// The item each member's item command was built from (its held slot, or a worn item),
     /// released when the command is changed and spent only by the engine's
     /// [`Event::ItemUsed`].
@@ -389,6 +396,8 @@ impl Fight {
             menu: Menu::Top(0),
             member: 0,
             chosen: vec![None; count],
+            locked: vec![false; count],
+            wants: None,
             reserved: vec![None; count],
             shown,
             maxima,
@@ -401,6 +410,13 @@ impl Fight {
             #[cfg(test)]
             last_events: Vec::new(),
         })
+    }
+
+    /// Gives the fight the tactics' want tables (`dq9_core::battle::ai::WantTables`, from
+    /// overlay 24): from the next command entry on, a member whose tactic is not Follow Orders is
+    /// commanded by the engine.
+    pub fn set_tactic_wants(&mut self, wants: WantTables) {
+        self.wants = Some(wants);
     }
 
     /// The battle the engine runs.
@@ -555,6 +571,8 @@ impl Fight {
         self.chosen = (0..self.battle.party().len())
             .map(|i| (!self.battle.alive(Who::Party(i))).then_some(Command::Skip))
             .collect();
+        self.locked = vec![false; self.chosen.len()];
+        self.give_tactic_commands();
         self.reserved = vec![None; self.chosen.len()];
         self.member = self.chosen.iter().position(Option::is_none).unwrap_or(0);
         self.menu = Menu::Top(0);
@@ -563,6 +581,48 @@ impl Fight {
         // The status window shows what the engine holds, whatever the cues said.
         for (i, member) in self.battle.party().iter().enumerate() {
             self.shown[i] = (member.fighter.hp.max(0), member.fighter.mp.max(0));
+        }
+    }
+
+    /// The tactics' share of the command entry: a standing member whose tactic is 0 to 4 or 6
+    /// and above is not asked; the engine chooses at their turn (`Command::Tactic`,
+    /// `func_ov024_021f8f20`). The kit holds the Attack and every spell and ability the engine
+    /// models for them. Follow Orders (5) keeps the menu, as does a fight whose want tables were
+    /// not given ([`Fight::set_tactic_wants`]).
+    fn give_tactic_commands(&mut self) {
+        let Some(wants) = self.wants.clone() else {
+            return;
+        };
+        for i in 0..self.chosen.len() {
+            if self.chosen[i].is_some() {
+                continue;
+            }
+            let value = self
+                .party
+                .members
+                .get(i)
+                .map_or(DEFAULT_TACTIC, |m| m.tactic);
+            let tactic = Tactic::from_byte(value);
+            if tactic == Some(Tactic::FollowOrders) {
+                continue;
+            }
+            let spells: Vec<Skill> = self.spells[i]
+                .iter()
+                .chain(&self.abilities[i])
+                .map(|spell| spell.skill.clone())
+                .filter(|skill| self.modelled(i, skill))
+                .collect();
+            let table = tactic
+                .and_then(|t| wants.table(t))
+                .copied()
+                .unwrap_or_default();
+            self.chosen[i] = Some(Command::Tactic(Box::new(TacticKit {
+                tactic,
+                wants: table,
+                attack: self.attack.clone(),
+                spells,
+            })));
+            self.locked[i] = true;
         }
     }
 
@@ -589,6 +649,10 @@ impl Fight {
     }
 
     fn command(&mut self, pad: Pad, world: &mut World) {
+        if self.chosen.iter().all(Option::is_some) {
+            self.run_round(world);
+            return;
+        }
         if self.auto {
             let target = self.standing_monsters().first().copied().unwrap_or(0);
             for i in 0..self.chosen.len() {
@@ -737,7 +801,7 @@ impl Fight {
     fn previous_member(&mut self) {
         let before = (0..self.member)
             .rev()
-            .find(|&i| self.battle.alive(Who::Party(i)));
+            .find(|&i| self.battle.alive(Who::Party(i)) && !self.locked[i]);
         if let Some(i) = before {
             self.chosen[i] = None;
             self.reserved[i] = None;

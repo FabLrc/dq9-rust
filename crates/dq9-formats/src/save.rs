@@ -95,6 +95,10 @@ const SEEDS: usize = 88;
 /// Three words of three 10-bit seeds per vocation.
 const SEED_STRIDE: usize = 12;
 const SKILL_POINTS: usize = 244;
+/// The tactic (`+0x13F` bits 3-7; bits 0-2 belong to the face, `+0x56b` of the member object):
+/// `func_02082d6c` loads it into the member's `+0x94C` (`byte >> 3`) and `func_020830cc` writes
+/// it back (`(+0x94C & 0x1F) << 3`). A fresh record is initialised to `0x28` (tactic 5).
+const TACTIC: usize = 0x13F;
 /// The per-tree skill points (`+0xF6`, 27 bytes), indexed by the skill tree number.
 const SKILL_TREES: usize = 246;
 const PROFICIENCY_FLAGS: usize = 282;
@@ -852,6 +856,13 @@ impl<'a> Character<'a> {
         u16_at(self.0, SKILL_POINTS)
     }
 
+    /// The member's tactic, the five bits `+0x13F >> 3` (`func_02082d6c`): 0 Show No Mercy, 1
+    /// Fight Wisely, 2 Mix It Up, 3 Focus On Healing, 4 Don't Use MP, 5 Follow Orders. The
+    /// field holds up to 31; the game acts on 0 to 5 only (`docs/re/battle.md`, "Tactics").
+    pub fn tactic(&self) -> u8 {
+        self.0[TACTIC] >> 3
+    }
+
     /// The skill points invested in each tree (`+0xF6`, [`SKILL_TREE_COUNT`] bytes): entry `t`
     /// is tree `t` of `skilltable.bin`, 1 to 26, and entry 0 is never read by the game's
     /// ownership walk. A point on a tree owns every panel of that tree whose cost is at most the
@@ -1355,6 +1366,14 @@ impl CharacterMut<'_> {
         let word = u32_at(self.bytes, at) & !(0x3ff << shift) | (u32::from(value & 0x3ff) << shift);
         put_u32(self.bytes, at, word);
         Some(self.range(at, 4))
+    }
+
+    /// Writes the tactic (`+0x13F` bits 3-7, [`Character::tactic`]) and keeps the low three bits
+    /// (the member's `+0x56b` high half). Only the low five bits of `tactic` are stored, like
+    /// `func_020830cc`'s `(+0x94C & 0x1F) << 3`.
+    pub fn set_tactic(&mut self, tactic: u8) -> Range<usize> {
+        self.bytes[TACTIC] = self.bytes[TACTIC] & 0x07 | (tactic & 0x1F) << 3;
+        self.range(TACTIC, 1)
     }
 
     pub fn set_unallocated_skill_points(&mut self, points: u16) -> Range<usize> {
@@ -2033,6 +2052,33 @@ mod tests {
         );
         assert_eq!(c.seed(2, 9), None);
         assert_eq!(c.seed(13, 0), None);
+    }
+
+    /// The tactic is the top five bits of `+0x13F`: it reads and writes beside the three face
+    /// bits in the low half, and a value past five bits keeps only its low five.
+    #[test]
+    fn the_tactic_shares_its_byte_with_the_face_bits() {
+        let mut save = Save::parse(&blank()).unwrap();
+        let range = {
+            let mut slot = save.slot_mut(0).unwrap();
+            let mut c = slot.character_mut(2).unwrap();
+            c.bytes[0x13F] = 0b0000_0101;
+            let range = c.set_tactic(3);
+            assert_eq!(
+                c.bytes[0x13F], 0b0001_1101,
+                "tactic 3 above the untouched 0b101"
+            );
+            c.set_tactic(0x25);
+            assert_eq!(
+                c.bytes[0x13F], 0b0010_1101,
+                "only the low five bits are stored"
+            );
+            range
+        };
+        let base = CHARACTER_OFFSET + 2 * CHARACTER_SIZE;
+        assert_eq!(range, base + 0x13F..base + 0x140);
+        let c = save.slot(0).unwrap().character(2).unwrap();
+        assert_eq!(c.tactic(), 5);
     }
 
     /// The 27 per-tree bytes at `+0xF6` read and write at their own offsets, leave the free-point

@@ -742,3 +742,210 @@ fn a_party_of_two_plays_against_a_remembering_monster() {
     );
     assert_eq!(b.target_weights(0, &[0, 1]), [3, 4]);
 }
+
+// ---- Tactics (`func_ov024_021f8f20`) -------------------------------------------------------------
+
+mod tactics {
+    use super::*;
+    use crate::battle::ai::{TacticKit, TacticSlot, WANTS, WantRow};
+    use crate::battle::model::ActionRange;
+    use crate::party::Tactic;
+
+    const SEED: u64 = 0x1234_5678_9abc_def0;
+    const CRACK: u16 = 12;
+    const HEAL: u16 = 30;
+
+    fn spell(number: u16, kind: u8, mp: u8, least: u16, most: u16) -> Skill {
+        let mut action = Action::new(
+            number,
+            kind,
+            Amount::Range(ActionRange {
+                spread: 0,
+                monster_amount: 0,
+                party_min: least,
+                party_max: most,
+                lo: 0,
+                hi: 0,
+                scaling: None,
+            }),
+        );
+        action.mp_cost = mp;
+        action.element = 0;
+        Skill::from_action(action)
+    }
+
+    /// Rows like the ROM's: a chance, a least length in tenths, and a weight's bounds.
+    fn rows() -> [WantRow; WANTS] {
+        core::array::from_fn(|k| [(k as u8 * 4) % 101, (k as u8 % 3) * 10, 50, 50 + k as u8])
+    }
+
+    fn kit(tactic: Option<Tactic>, spells: Vec<Skill>) -> TacticKit {
+        TacticKit {
+            tactic,
+            wants: rows(),
+            attack: Skill::from_action(plain_attack(1)),
+            spells,
+        }
+    }
+
+    /// A hero who acts (attack 100, 20 MP), an ally at `ally_share` percent of 100 HP, and slimes
+    /// of `slime_hp` HP: one blow of the hero's takes about 50.
+    fn scene(ally_share: i32, slime_hp: &[i32]) -> Battle {
+        let ally = {
+            let mut member = hero(100, 5);
+            member.fighter.hp = ally_share;
+            member
+        };
+        battle(
+            slime_hp.iter().map(|&hp| slime(0, hp, 1)).collect(),
+            vec![hero(100, 10), ally],
+            Surprise::None,
+        )
+    }
+
+    fn choose(b: &mut Battle, tactic: Tactic) -> (u16, Target, TacticSlot) {
+        let spells = vec![spell(CRACK, 1, 4, 90, 90), spell(HEAL, 2, 2, 30, 30)];
+        let choice = b.tactic_turn(0, &kit(Some(tactic), spells)).unwrap();
+        (choice.action, choice.target, choice.slot)
+    }
+
+    /// The five tactics choose differently on the same four turns: a heal below the tactic's
+    /// threshold (8, 40, 25, 60, and no heal for Don't Use MP), then the damage slot when the
+    /// battle is long enough for the tactic (4 and 2 attacks), else the plain Attack.
+    #[test]
+    fn the_five_tactics_choose_differently_by_threshold_and_battle_length() {
+        use Tactic::*;
+        // (the ally's HP of 100, the slimes' HP): the battle takes 6 blows when a slime has
+        // 300 HP, 2 when it has 100.
+        let turns = [(30, 300), (100, 100), (20, 300), (50, 300)];
+        let mut table = Vec::new();
+        for tactic in [ShowNoMercy, FightWisely, MixItUp, FocusOnHealing, DontUseMp] {
+            let mut row = Vec::new();
+            for (ally, hp) in turns {
+                row.push(choose(&mut scene(ally, &[hp]), tactic).0);
+            }
+            table.push(row);
+        }
+        println!("tactic choices over {turns:?}:");
+        for (tactic, row) in ["No Mercy", "Wisely", "Mix", "Healing", "No MP"]
+            .iter()
+            .zip(&table)
+        {
+            println!("  {tactic:<9} {row:?}");
+        }
+        assert_eq!(
+            table,
+            vec![
+                vec![CRACK, CRACK, CRACK, CRACK],
+                vec![HEAL, 1, HEAL, CRACK],
+                vec![CRACK, CRACK, HEAL, CRACK],
+                vec![HEAL, 1, HEAL, HEAL],
+                vec![1, 1, 1, 1],
+            ]
+        );
+    }
+
+    /// A heal aims at the most wounded standing ally; an attack at the monster it finishes, else
+    /// the one it hurts most, the more wounded winning a tie.
+    #[test]
+    fn heals_go_to_the_most_wounded_ally_and_blows_to_the_monster_they_finish() {
+        let mut b = scene(30, &[300]);
+        assert_eq!(
+            choose(&mut b, Tactic::FocusOnHealing),
+            (HEAL, Target::Party(1), TacticSlot::Heal)
+        );
+        // Two slimes: the second has 40 HP, which one blow of the Attack finishes.
+        let mut b = scene(100, &[300, 40]);
+        assert_eq!(
+            choose(&mut b, Tactic::DontUseMp),
+            (1, Target::Monster(1), TacticSlot::Attack)
+        );
+    }
+
+    /// The draws are `func_ov024_021f7478`'s, in its order: a float dropped, 21 rolls against the
+    /// chances, 21 weights between the bounds, one float; and the handler draws nothing more.
+    #[test]
+    fn a_tactic_turn_draws_the_wants_in_the_originals_order() {
+        let mut b = scene(100, &[300]);
+        let k = kit(Some(Tactic::MixItUp), Vec::new());
+        let choice = b.tactic_turn(0, &k).unwrap();
+        let mut replay = Random::new(SEED);
+        replay.next_float01();
+        let rolls: Vec<i32> = (0..WANTS).map(|_| replay.next_max(100)).collect();
+        let weights: Vec<u8> = k
+            .wants
+            .iter()
+            .map(|row| replay.next_between(i32::from(row[2]), i32::from(row[3])) as u8)
+            .collect();
+        replay.next_float_between(0.0, 0.9);
+        assert_eq!(b.generator_state(), replay.state());
+        assert_eq!(choice.weights.to_vec(), weights);
+        for (k, row) in k.wants.iter().enumerate() {
+            // The gate is the battle's length (6) against the row's tenths and the two members.
+            let gated = choice.length < i32::from(row[1]) * 2 / 10;
+            assert_eq!(
+                choice.wants[k],
+                rolls[k] < i32::from(row[0]) && !gated,
+                "want {k}"
+            );
+        }
+    }
+
+    /// A stored value of 6 or more skips the wants and every draw (`func_ov024_021f8628`) and
+    /// attacks the monster with the lowest share of its HP; Follow Orders is not the engine's.
+    #[test]
+    fn a_high_value_attacks_the_weakest_monster_without_a_draw_and_follow_orders_refuses() {
+        let mut b = scene(100, &[100, 100, 100]);
+        b.monsters[0].fighter.hp = 90;
+        b.monsters[1].fighter.hp = 30;
+        b.monsters[2].fighter.hp = 30;
+        let before = b.generator_state();
+        let choice = b.tactic_turn(0, &kit(None, Vec::new())).unwrap();
+        assert_eq!(choice.target, Target::Monster(1), "the first of the lowest");
+        assert_eq!(choice.slot, TacticSlot::Weakest);
+        assert_eq!(b.generator_state(), before);
+        assert!(matches!(
+            b.tactic_turn(0, &kit(Some(Tactic::FollowOrders), Vec::new())),
+            Err(BattleError::Invalid(_))
+        ));
+    }
+
+    /// In a round the tactic member's choice is reported at its turn and resolved like a player's
+    /// command; the other members still take theirs.
+    #[test]
+    fn a_round_resolves_what_the_tactic_chose() {
+        let mut b = scene(100, &[300]);
+        let spells = vec![spell(CRACK, 1, 4, 90, 90)];
+        let report = b
+            .round(
+                &[
+                    Command::Tactic(Box::new(kit(Some(Tactic::ShowNoMercy), spells))),
+                    Command::Defend,
+                ],
+                &mut Random::new(1),
+            )
+            .unwrap();
+        let chose = report.events.iter().find_map(|e| match e {
+            Event::Chose {
+                who: Who::Party(0),
+                action,
+                targets,
+            } => Some((*action, targets.clone())),
+            _ => None,
+        });
+        assert_eq!(chose, Some((CRACK, vec![Who::Monster(0)])));
+        assert!(report.events.iter().any(|e| matches!(
+            e,
+            Event::Acted {
+                who: Who::Party(0),
+                action: CRACK,
+                ..
+            }
+        )));
+        assert_eq!(
+            b.party()[0].fighter.mp,
+            6,
+            "the spell's 4 MP are paid by the resolution"
+        );
+    }
+}

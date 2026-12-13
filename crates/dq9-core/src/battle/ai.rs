@@ -12,6 +12,7 @@
 use super::model::Unsupported;
 use super::round::{Battle, Who};
 use super::setup::Skill;
+use crate::party::Tactic;
 
 /// The four weight tables of `monsterActionWeights` (EU `0x020e8cba`, USA `0x020e8caa`; the
 /// bytes were read on the European ROM).
@@ -474,5 +475,426 @@ impl Battle {
             .get(&number)
             .cloned()
             .ok_or(Unsupported::ActionNumber(number))
+    }
+}
+
+// ---- The companions' tactics (`func_ov024_021f8f20`) -------------------------------------------
+
+/// Wants a tactic rolls each turn (`func_ov024_021f7478`: the 21 bytes at `+0x10` and `+0x54`).
+pub const WANTS: usize = 21;
+
+/// Where the four want tables start in overlay 24 (EU `0x021ff084`, USA the same: overlays are
+/// identical): 21 rows of four bytes each, one table per row of [`WantTables::TABLE_OF`].
+pub const WANT_TABLES_ADDRESS: u32 = 0x021f_f084;
+
+/// A row of a want table: the chance in a hundred that the want is rolled, the least battle
+/// length in tenths it needs, and the bounds of the weight it is given in hundredths.
+pub type WantRow = [u8; 4];
+
+/// The four want tables of overlay 24, read by the application from the ROM (the repository
+/// holds no copy of them). `func_ov024_021f7478` picks one from the tactic: 1 and 4 share the
+/// second, 2 and 3 take the third and fourth, everything else the first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WantTables([[WantRow; WANTS]; 4]);
+
+impl WantTables {
+    /// The table each tactic reads, by its value (`func_ov024_021f7478`, `0x021f7498`–`0x021f7500`).
+    pub const TABLE_OF: [usize; 5] = [0, 1, 2, 3, 1];
+
+    /// Reads the four tables from the bytes of overlay 24, loaded at `load_address`.
+    pub fn from_overlay(overlay: &[u8], load_address: u32) -> Option<Self> {
+        let start = WANT_TABLES_ADDRESS.checked_sub(load_address)? as usize;
+        let bytes = overlay.get(start..start + 4 * WANTS * 4)?;
+        let mut tables = [[[0; 4]; WANTS]; 4];
+        for (t, table) in tables.iter_mut().enumerate() {
+            for (k, row) in table.iter_mut().enumerate() {
+                row.copy_from_slice(&bytes[(t * WANTS + k) * 4..][..4]);
+            }
+        }
+        Some(Self(tables))
+    }
+
+    /// Tables built by hand (a test).
+    pub fn new(tables: [[WantRow; WANTS]; 4]) -> Self {
+        Self(tables)
+    }
+
+    /// The table `tactic` reads; `None` for Follow Orders.
+    pub fn table(&self, tactic: Tactic) -> Option<&[WantRow; WANTS]> {
+        Some(&self.0[*Self::TABLE_OF.get(tactic as usize)?])
+    }
+}
+
+/// What a party member under a tactic may do: the plain Attack and the spells the battle can
+/// model. The original reads the member's learned actions, the weapon's skills and the MP
+/// (`func_ov024_021f7478`, `func_ov024_021f9660`); actions of kinds this battle does not model
+/// are absent here, which `docs/re/battle.md` lists as the divergence.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TacticKit {
+    /// The tactic: `None` stands for a stored value of 6 or more, which the original sends
+    /// straight to `func_ov024_021f8628` (no want rolled, the weakest monster attacked).
+    pub tactic: Option<Tactic>,
+    /// The tactic's want table ([`WantTables::table`]); unused when `tactic` is `None`.
+    pub wants: [WantRow; WANTS],
+    /// The plain Attack (action 1).
+    pub attack: Skill,
+    /// The spells the member knows and the battle models.
+    pub spells: Vec<Skill>,
+}
+
+/// What a tactic decided: the action and its mark, with the wants it rolled.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TacticChoice {
+    /// The action's number.
+    pub action: u16,
+    /// Whom it aims at.
+    pub target: super::round::Target,
+    /// Which wants came out this turn (`+0x10 + k`).
+    pub wants: [bool; WANTS],
+    /// The weight each want drew, in hundredths (`+0x54 + k`).
+    pub weights: [u8; WANTS],
+    /// The battle length the estimate gave.
+    pub length: i32,
+    /// Which slot of the original's handler the choice came from.
+    pub slot: TacticSlot,
+}
+
+/// The slots `func_ov024_021f8144`..`021f8300` try, as far as this model fills them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TacticSlot {
+    /// `+0x4c8`: heal the most wounded ally.
+    Heal,
+    /// `+0x3a8`/`+0x408`: the best damaging action, spells included.
+    Damage,
+    /// `+0x438`: the plain attack.
+    Attack,
+    /// `func_ov024_021f8628`: the plain attack on the monster with the lowest share of its HP.
+    Weakest,
+}
+
+/// The heal threshold each tactic sets at `[ai + 0x124]` (`func_ov024_021f8144` 0.08 = `0x3da3d70a`,
+/// `021f81dc` 0.4, `021f84f0` 0.25 = `0x3e800000`, `021f83f8` 0.6, `021f8300` 0.4; the pool words
+/// at `0x021f81d8`, `0x021f82fc`, `0x021f84ec`, `0x021f83f4`).
+const HEAL_BELOW: [f32; 5] = [0.08, 0.4, 0.25, 0.6, 0.4];
+
+/// `func_ov024_021db358`'s fraction as the model holds it: current over maximum HP.
+fn hp_share(fighter: &super::model::Fighter) -> f32 {
+    if fighter.max_hp <= 0 {
+        return 1.0;
+    }
+    fighter.hp.max(0) as f32 / fighter.max_hp as f32
+}
+
+impl Battle {
+    /// The estimate of how many attacks the party needs to beat every monster standing
+    /// (`[ai + 0x0c]`, `func_ov024_021f7478`'s second pass). **[hypothesis]**: the original adds
+    /// up a per-monster HP over a divisor built from the party's levels and agility through
+    /// double-precision helpers that were not followed; this model counts, per monster, the
+    /// blows of the party's strongest attack it takes to empty it (a blow is `(A - D/2)/2`, held
+    /// at one).
+    fn battle_length(&self) -> i32 {
+        let attack = self
+            .party_standing()
+            .into_iter()
+            .map(|i| self.party[i].fighter.attack)
+            .max()
+            .unwrap_or(0);
+        self.monsters_standing()
+            .into_iter()
+            .map(|j| {
+                let fighter = &self.monsters[j].fighter;
+                let blow = ((attack - fighter.defence / 2) / 2).max(1);
+                (fighter.hp + blow - 1) / blow
+            })
+            .sum()
+    }
+
+    /// The least and the most `skill` deals to monster `j` for party member `i`: the blow's
+    /// `(A - D/2)/2` with its sixteenth and one either way, or the range record's amount along
+    /// the user's number, times the target's resistance. **[hypothesis]** as an estimate of the
+    /// original's `func_ov024_021fa7ec` (which also weighs tension, families, metal, status):
+    /// the encyclopedia's rule of 60 % of the least and 40 % of the most is applied by the
+    /// caller.
+    fn estimate(&self, i: usize, skill: &Skill, j: usize) -> Option<(f32, f32)> {
+        use super::model::{Amount, ScaleStat};
+        let action = skill.action.as_ref().ok()?;
+        let user = &self.party[i].fighter;
+        let target = &self.monsters[j].fighter;
+        let (mut least, mut most) = match action.amount {
+            Amount::Blow { multiplier } => {
+                let attack = user.attack as f32 * multiplier;
+                let base = (attack - target.defence as f32 / 2.0) / 2.0;
+                if base <= 0.0 {
+                    (0.0, 0.0)
+                } else if base <= attack / 16.0 {
+                    (0.0, attack / 16.0)
+                } else {
+                    (base - base / 16.0 - 1.0, base + base / 16.0 + 1.0)
+                }
+            }
+            Amount::Range(range) => match range.scaling {
+                Some(stat) => {
+                    let number = match stat {
+                        ScaleStat::Might => user.magical_might,
+                        ScaleStat::Mending => user.magical_mending,
+                    } as f32;
+                    let span = (f32::from(range.hi) - f32::from(range.lo)).max(1.0);
+                    let along = ((number - f32::from(range.lo)) / span).clamp(0.0, 1.0);
+                    let least = f32::from(range.party_min);
+                    let amount = least + along * (f32::from(range.party_max) - least);
+                    (amount, amount)
+                }
+                None => (f32::from(range.party_min), f32::from(range.party_max)),
+            },
+        };
+        if (1..=21).contains(&action.element) && action.element != 8 {
+            let resistance = f32::from(target.resistances[usize::from(action.element) - 1]) / 100.0;
+            least *= resistance;
+            most *= resistance;
+        }
+        if action.max_damage > 0 {
+            let cap = f32::from(action.max_damage);
+            least = least.min(cap);
+            most = most.min(cap);
+        }
+        Some((least, most))
+    }
+
+    /// What `skill` is worth against `target`, summed over the monsters it reaches: 60 % of the
+    /// least and 40 % of the most, the least alone for Show No Mercy.
+    fn damage_score(&self, i: usize, skill: &Skill, target: usize, least_only: bool) -> f32 {
+        let reached: Vec<usize> = match skill.reach {
+            3 => self.monsters_standing(),
+            4 => self
+                .monsters_standing()
+                .into_iter()
+                .filter(|&j| self.monsters[j].group == self.monsters[target].group)
+                .collect(),
+            _ => vec![target],
+        };
+        reached
+            .into_iter()
+            .filter_map(|j| self.estimate(i, skill, j))
+            .map(|(least, most)| {
+                if least_only {
+                    least
+                } else {
+                    0.6 * least + 0.4 * most
+                }
+            })
+            .sum()
+    }
+
+    /// The monster `skill` should aim at: one it is sure to finish first, otherwise where it
+    /// does the most, the more wounded winning a tie. **[hypothesis]** (the original keeps the
+    /// per-target scores of `func_ov024_021fb490`; the encyclopedia says only that a monster it
+    /// can kill comes first).
+    fn best_target(&self, i: usize, skill: &Skill, least_only: bool) -> Option<(usize, f32)> {
+        let mut best: Option<(usize, f32, bool)> = None;
+        for j in self.monsters_standing() {
+            let (least, _) = self.estimate(i, skill, j)?;
+            let kills = least >= self.monsters[j].fighter.hp as f32;
+            let score = self.damage_score(i, skill, j, least_only);
+            let better =
+                match best {
+                    None => true,
+                    Some((k, s, killed)) => {
+                        (kills, score, std::cmp::Reverse(self.monsters[j].fighter.hp)).partial_cmp(
+                            &(killed, s, std::cmp::Reverse(self.monsters[k].fighter.hp)),
+                        ) == Some(std::cmp::Ordering::Greater)
+                    }
+                };
+            if better {
+                best = Some((j, score, kills));
+            }
+        }
+        best.map(|(j, score, _)| (j, score))
+    }
+
+    /// `func_ov024_021f8628`: the plain Attack on the standing monster with the lowest share of
+    /// its HP, one that is above `1.1` never being picked (`uRam021f8758` = `0x3f8ccccd`); the
+    /// first of the lowest wins.
+    fn weakest_monster(&self) -> Option<usize> {
+        let mut best: Option<(usize, f32)> = None;
+        for j in self.monsters_standing() {
+            let share = hp_share(&self.monsters[j].fighter);
+            if share < best.map_or(1.1, |(_, s)| s) {
+                best = Some((j, share));
+            }
+        }
+        best.map(|(j, _)| j)
+    }
+
+    /// The heal: the standing ally with the lowest HP share, if that is under the tactic's
+    /// threshold, and the single-target heal the member can pay for that restores the most of
+    /// what is missing (the cheaper one on a tie). **[hypothesis]** for the choice among several
+    /// heals: the original scores each against the allies below the threshold
+    /// (`func_ov024_021f9874`, the `local_d0` slot) with a cost term that was not decoded. A
+    /// heal that reaches several allies is not modelled.
+    fn heal_choice(&self, i: usize, kit: &TacticKit, below: f32) -> Option<(Skill, usize)> {
+        let mut wounded: Option<(usize, f32)> = None;
+        for a in self.party_standing() {
+            let share = hp_share(&self.party[a].fighter);
+            if wounded.is_none_or(|(_, s)| share < s) {
+                wounded = Some((a, share));
+            }
+        }
+        let (ally, share) = wounded?;
+        if share >= below {
+            return None;
+        }
+        let fighter = &self.party[ally].fighter;
+        let missing = (fighter.max_hp - fighter.hp).max(0) as f32;
+        let mut best: Option<(&Skill, f32, u8)> = None;
+        for skill in &kit.spells {
+            let Ok(action) = &skill.action else { continue };
+            if action.kind != 2 || skill.aims != 2 || skill.reach != 2 {
+                continue;
+            }
+            if i32::from(action.mp_cost) > self.party[i].fighter.mp {
+                continue;
+            }
+            let amount = match action.amount {
+                super::model::Amount::Range(range) => match range.scaling {
+                    Some(_) => {
+                        let user = &self.party[i].fighter;
+                        let span = (f32::from(range.hi) - f32::from(range.lo)).max(1.0);
+                        let along = ((user.magical_mending as f32 - f32::from(range.lo)) / span)
+                            .clamp(0.0, 1.0);
+                        f32::from(range.party_min)
+                            + along * (f32::from(range.party_max) - f32::from(range.party_min))
+                    }
+                    None => (f32::from(range.party_min) + f32::from(range.party_max)) / 2.0,
+                },
+                super::model::Amount::Blow { .. } => continue,
+            };
+            let worth = amount.min(missing);
+            if best.is_none_or(|(_, w, c)| worth > w || (worth == w && action.mp_cost < c)) {
+                best = Some((skill, worth, action.mp_cost));
+            }
+        }
+        best.map(|(skill, _, _)| (skill.clone(), ally))
+    }
+
+    /// What a party member under a tactic does at its turn (`func_ov000_0215767c` calls
+    /// `func_ov024_021f8f20` before the status roll; EU = USA for overlays).
+    ///
+    /// The draws, in the original's order: `func_ov024_021f7478` rolls the wants once
+    /// (`NextRandomFloat01`, whose value is dropped; 21 × `NextRandomMax(100)`, a want coming
+    /// out below its chance; 21 × `NextRandomBetween(low, high)`, the weight; one
+    /// `NextRandomFloatBetween(0, 0.9)`, kept at `[ai + 0x30]`), then the handler of the tactic
+    /// chooses without drawing. Every want past the zeroth gates an action the battle does not
+    /// model (status, death, buffs, protections, the Fources), so the flags are drawn and
+    /// reported but decide nothing here.
+    ///
+    /// # Errors
+    /// [`BattleError::Invalid`] for a Follow Orders kit (that member is the player's).
+    pub(super) fn tactic_turn(
+        &mut self,
+        i: usize,
+        kit: &TacticKit,
+    ) -> Result<TacticChoice, super::round::BattleError> {
+        use super::round::{BattleError, Target};
+        let Some(tactic) = kit.tactic else {
+            // `func_ov024_021f8f20`: a value of 6 or more goes to `func_ov024_021f8628` at once.
+            let weakest = self
+                .weakest_monster()
+                .ok_or(BattleError::Invalid("no monster left to attack"))?;
+            return Ok(TacticChoice {
+                action: kit.attack.number,
+                target: Target::Monster(weakest),
+                wants: [false; WANTS],
+                weights: [0; WANTS],
+                length: 0,
+                slot: TacticSlot::Weakest,
+            });
+        };
+        if tactic == Tactic::FollowOrders {
+            return Err(BattleError::Invalid(
+                "Follow Orders takes the player's command",
+            ));
+        }
+        let length = self.battle_length();
+        let living = self.party_standing().len() as i32;
+        self.rng.next_float01();
+        let mut wants = [false; WANTS];
+        for (k, row) in kit.wants.iter().enumerate() {
+            wants[k] = self.rng.next_max(100) < i32::from(row[0]);
+            if length < i32::from(row[1]) * living / 10 {
+                wants[k] = false;
+            }
+        }
+        let mut weights = [0u8; WANTS];
+        for (k, row) in kit.wants.iter().enumerate() {
+            weights[k] = self.rng.next_between(i32::from(row[2]), i32::from(row[3])) as u8;
+        }
+        self.rng.next_float_between(0.0, 0.9);
+
+        let choice = |action: u16, target: Target, slot: TacticSlot| TacticChoice {
+            action,
+            target,
+            wants,
+            weights,
+            length,
+            slot,
+        };
+        // The handlers' order: the heal first (`Don't Use MP` has none: a heal costs MP), then
+        // what the tactic and the battle's length allow.
+        if tactic != Tactic::DontUseMp
+            && let Some((skill, ally)) = self.heal_choice(i, kit, HEAL_BELOW[tactic as usize])
+        {
+            return Ok(choice(skill.number, Target::Party(ally), TacticSlot::Heal));
+        }
+        let least_only = tactic == Tactic::ShowNoMercy;
+        let wants_damage_slot = match tactic {
+            Tactic::ShowNoMercy => true,
+            Tactic::FightWisely => length >= 4,
+            Tactic::MixItUp => length >= 2,
+            // Focus On Healing goes to the protections and then the plain attack; Don't Use MP
+            // takes the best action that costs nothing, which is the plain attack.
+            Tactic::FocusOnHealing | Tactic::DontUseMp | Tactic::FollowOrders => false,
+        };
+        if wants_damage_slot {
+            let mut best: Option<(&Skill, usize, f32)> = None;
+            let attackers = std::iter::once(&kit.attack).chain(kit.spells.iter());
+            for skill in attackers {
+                let Ok(action) = &skill.action else { continue };
+                if action.kind != 1
+                    || skill.aims != 1
+                    || i32::from(action.mp_cost) > self.party[i].fighter.mp
+                {
+                    continue;
+                }
+                let Some((target, score)) = self.best_target(i, skill, least_only) else {
+                    continue;
+                };
+                if score > 0.0 && best.is_none_or(|(_, _, s)| score > s) {
+                    best = Some((skill, target, score));
+                }
+            }
+            if let Some((skill, target, _)) = best {
+                return Ok(choice(
+                    skill.number,
+                    Target::Monster(target),
+                    TacticSlot::Damage,
+                ));
+            }
+        } else if let Some((target, score)) = self.best_target(i, &kit.attack, least_only)
+            && score > 0.0
+        {
+            return Ok(choice(
+                kit.attack.number,
+                Target::Monster(target),
+                TacticSlot::Attack,
+            ));
+        }
+        let weakest = self
+            .weakest_monster()
+            .ok_or(BattleError::Invalid("no monster left to attack"))?;
+        Ok(choice(
+            kit.attack.number,
+            Target::Monster(weakest),
+            TacticSlot::Weakest,
+        ))
     }
 }

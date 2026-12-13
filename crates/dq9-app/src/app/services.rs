@@ -35,6 +35,7 @@ mod draw;
 mod open;
 mod skillup;
 mod tables;
+mod tactics;
 mod transfer;
 use self::actions::{heal_targets, step_living};
 use self::open::inn_labels;
@@ -95,11 +96,14 @@ enum Screen {
     Stats,
     Spells,
     /// The field menu's Misc. list (`ov_002::02166168`): the nine entries of the original,
-    /// of which only Allocate Skill Points and Quick Save are modelled.
+    /// of which only Tactics, Allocate Skill Points and Quick Save are modelled.
     Misc,
     /// Misc. → Allocate Skill Points (`ov_013`): the leader's pool spent on the five trees of
     /// the vocation ([`skillup`]).
     SkillUp,
+    /// Misc. → Tactics (`ov_002::02166168`, entry code 1): the members, then the six tactics of
+    /// one ([`tactics`]).
+    Tactics,
     Targets,
     Shop,
     Inn,
@@ -349,6 +353,8 @@ pub struct Services {
     /// The words and vocation table of the skill-point screen, and its state while it is open.
     skillup_words: Option<Box<skillup::Words>>,
     skillup: Option<skillup::State>,
+    /// The Tactics screen's list and cursor while it is open.
+    tactics: Option<tactics::State>,
     screen: Screen,
     cursor: usize,
     /// The bag item waiting for its held slot.
@@ -387,6 +393,7 @@ impl Services {
         self.confession = None;
         self.bank = None;
         self.skillup = None;
+        self.tactics = None;
         self.pending = None;
         self.held_item = None;
         self.cursor = 0;
@@ -622,7 +629,12 @@ impl Services {
                 Effect::None
             }
             Screen::SkillUp => self.press_skillup(button, party),
+            Screen::Tactics => self.press_tactics(button, party),
             Screen::Misc => {
+                if self.cursor == misc_line::TACTICS_ROW && matches!(button, Button::Confirm) {
+                    self.open_tactics(party);
+                    return Effect::None;
+                }
                 if self.cursor == misc_line::ALLOCATE_ROW && matches!(button, Button::Confirm) {
                     self.open_skillup(party);
                     return Effect::None;
@@ -650,7 +662,7 @@ impl Services {
                             .unwrap_or(0);
                         self.screen = Screen::Menu;
                     }
-                    // The other eight entries have no handler in this build: they draw greyed
+                    // The other six entries have no handler in this build: they draw greyed
                     // and a key on them changes nothing.
                     Button::Confirm => {}
                 }
@@ -1380,7 +1392,8 @@ impl Services {
                 (
                     self.misc_message(misc_line::LABEL_BASE + code),
                     code as usize == misc_line::QUICK_SAVE_ROW
-                        || code as usize == misc_line::ALLOCATE_ROW,
+                        || code as usize == misc_line::ALLOCATE_ROW
+                        || code as usize == misc_line::TACTICS_ROW,
                     self.misc_message(misc_line::DESCRIPTION_BASE + code),
                 )
             })
@@ -1541,9 +1554,9 @@ const MENU: [(&[u8], Screen); 6] = [
 
 /// The Misc. screen's entries, in the original's order: `ov_002::02166168` switches on the
 /// chosen entry code, 0 to 8, and the labels are messages 4001..=4009 of
-/// `data/bin/menu/str_tm.gp2` (4000 is the list's title). Only code 7, **Quick Save**, has a
-/// write handler in this build, and code 2, **Allocate Skill Points**, opens the screen of
-/// [`skillup`]; the others draw greyed.
+/// `data/bin/menu/str_tm.gp2` (4000 is the list's title). Code 7, **Quick Save**, has a write
+/// handler in this build, code 2, **Allocate Skill Points**, opens the screen of [`skillup`] and
+/// code 1, **Tactics**, the one of [`tactics`]; the others draw greyed.
 const MISC_ROWS: usize = 9;
 
 /// The Misc. file's message numbers (`data/bin/menu/str_tm.gp2`, `str_tm_en.nat`).
@@ -1557,6 +1570,8 @@ pub(crate) mod misc_line {
     pub const DESCRIPTION_BASE: u16 = 4020;
     /// Entry code of Allocate Skill Points: 2, label 4003, description 4022.
     pub const ALLOCATE_ROW: usize = 2;
+    /// Entry code of Tactics: 1, label 4002, description 4021.
+    pub const TACTICS_ROW: usize = 1;
     /// Entry code of Quick Save: 7, label 4008, description 4027.
     pub const QUICK_SAVE_ROW: usize = 7;
     /// The question the entry asks (`ov_002::02169efc`, sub-state 0).

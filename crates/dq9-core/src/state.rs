@@ -590,6 +590,7 @@ impl GameState {
                 // The per-tree points the ownership walk derives the panels from (`+0xF6`,
                 // `func_020830cc`'s 27-byte copy of the member's `+0x464`).
                 ranges.push(saved.set_skill_tree_points(&member.skill_trees));
+                ranges.push(saved.set_tactic(member.tactic));
                 // The record carries the member's current HP and MP (fields 7/8 of
                 // `+0x14c`) and its maxima (fields 9/10): `func_020830cc` writes
                 // `+0x1c`/`+0x1e` and `+0x6c`/`+0x6e` there, and `PartyMember_LoadRecord`
@@ -888,6 +889,9 @@ mod tests {
             hero.set_unallocated_skill_points(12);
             hero.set_proficiency_flags(&[0b1, 0, 0b10]);
             hero.set_skill_tree_points(&[0, 12, 0, 7]);
+            // The record of a played hero carries tactic 5 (`func_020830cc` writes the live
+            // `+0x94C`, which `func_020a95a4` sets to 5 for member id 0).
+            hero.set_tactic(5);
             slot.set_held_items(0, &[1, 2, 3, NO_ITEM, 5, 6, NO_ITEM, 8])
                 .unwrap();
             slot.set_bag(&[(Some(1), 3), (Some(2), 1), (None, 0), (None, 0)])
@@ -956,6 +960,59 @@ mod tests {
             (points, trees, panels)
         );
         assert!(hero.has_skill_panel(285) && hero.has_skill_panel(0) && hero.has_skill_panel(17));
+    }
+
+    /// A companion's tactic survives the slot: `+0x13F` bits 3-7 take it (`func_020830cc`), the
+    /// face bits below keep their value, a reload reads it back (`func_02082d6c`), and the hero
+    /// is Follow Orders whatever the record holds (`func_020a95a4`, member id 0).
+    #[test]
+    fn a_companions_tactic_round_trips_and_the_hero_is_follow_orders() {
+        let mut bytes = played_save();
+        {
+            let mut save = Save::parse(&bytes).unwrap();
+            {
+                let mut slot = save.slot_mut(0).unwrap();
+                slot.set_party_count(2);
+                slot.set_party_order(&[0, 1]);
+                slot.set_held_items(1, &[NO_ITEM; 8]).unwrap();
+                let mut hero = slot.character_mut(0).unwrap();
+                hero.set_tactic(1);
+                let mut friend = slot.character_mut(1).unwrap();
+                friend.set_tactic(3);
+                slot.seal();
+            }
+            bytes = save.as_bytes().to_vec();
+        }
+        let mut state = GameState::from_save(&Save::parse(&bytes).unwrap()).unwrap();
+        assert_eq!(
+            state
+                .party
+                .members
+                .iter()
+                .map(|m| m.tactic)
+                .collect::<Vec<_>>(),
+            [5, 3],
+            "the hero takes 5, the companion the record's"
+        );
+        state.party.members[1].tactic = 0;
+        let mut save = Save::parse(&bytes).unwrap();
+        {
+            let mut slot = save.slot_mut(0).unwrap();
+            state.write_into(&mut slot).unwrap();
+            slot.seal();
+        }
+        assert_eq!(save.slot(0).unwrap().character(1).unwrap().tactic(), 0);
+        assert_eq!(save.slot(0).unwrap().character(0).unwrap().tactic(), 5);
+        let reloaded = GameState::from_save(&save).unwrap();
+        assert_eq!(
+            reloaded
+                .party
+                .members
+                .iter()
+                .map(|m| m.tactic)
+                .collect::<Vec<_>>(),
+            [5, 0]
+        );
     }
 
     /// The live member's look is what the record keeps: `func_020830cc` writes the 28 bytes
