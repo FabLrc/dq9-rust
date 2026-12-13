@@ -31,9 +31,7 @@ The base SHA is not in the spec: the prompt carries `git rev-parse --short main`
 
 | Model | Id | Use |
 |---|---|---|
-| DeepSeek V4.1 Flash | `opencode-go/deepseek-v4.1-flash` | default: docs, mechanical scripts, data collection, tests against a contract |
-| Sonnet 5.5 | `anthropic/claude-sonnet-5-5` | RE, challenger, design, non-trivial debugging, scripts touching user files |
-| Opus 5.5 | `anthropic/claude-opus-5-5` | last resort after a documented Sonnet failure, justified in `docs/status.md` |
+| DeepSeek V4.1 Flash | `opencode-go/deepseek-v4.1-flash` | every batch (user decision 2026-12-13: DeepSeek only; no Anthropic models) |
 
 Reason for the choice: `<one sentence>`.
 

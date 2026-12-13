@@ -15,15 +15,12 @@ tool. The model is chosen when the worker is launched and recorded in the batch 
 
 | Model | Id | Provider | Use |
 |---|---|---|---|
-| DeepSeek V4.1 Flash | `opencode-go/deepseek-v4.1-flash` | OpenCode Go | **default**: docs, mechanical scripts, data collection/import, tests against a given contract |
-| Sonnet 5.5 | `anthropic/claude-sonnet-5-5` | Anthropic | **only when the task needs stronger reasoning**, chosen from the start (no Flash attempt first): RE that must establish a cause, design and structural refactors, non-trivial debugging, scripts that merge, rebase or delete |
-| Opus 5.5 | `anthropic/claude-opus-5-5` | Anthropic | last resort after a documented Sonnet failure; justification in `docs/status.md` |
+| DeepSeek V4.1 Flash | `opencode-go/deepseek-v4.1-flash` | OpenCode Go | **every batch** |
 
-Escalation: Flash fails twice or exceeds its cap → Sonnet; Sonnet fails → Opus,
-only with justification. No other model.
-
-**Standing instruction (user): Sonnet 5.5 may be used again (lifted 2026-11-18 after a short
-no-Sonnet period).** Opus stays the last resort.
+**Standing instruction (user, 2026-12-13): DeepSeek only; Anthropic models (Sonnet/Opus) are not
+used.** A batch that fails twice or exceeds its cap is split, narrowed, or escalated to the user;
+there is no model escalation. If an Anthropic worker is already running when the policy changes, it
+may finish, but no new Anthropic worker is started.
 
 OMP agents: `scout` has neither shell nor git (file reading only); any branch comparison,
 `git cherry`/`range-diff` or build command goes to a `task` agent.

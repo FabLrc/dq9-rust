@@ -98,13 +98,9 @@ Kit: `docs/orchestration/README.md` (coordinator), `worker-rules.md` (workers),
 `batch-template.md` (spec, local instance `build/batches/<batch>.md`).
 
 - **Always the OMP harness** (Orca workers launched with OMP, subagents through OMP's `task`).
-  Models: `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash via OpenCode Go, **default**:
-  mechanical work, docs, scripts, tests against a contract, data import); `anthropic/claude-sonnet-5-5`
-  (Sonnet 5.5 via Anthropic, **only when the task needs stronger reasoning**: RE with a cause to
-  establish, design or structural refactors, non-trivial debugging, scripts that merge or delete;
-  chosen from the start for such a task, no Flash attempt first); `anthropic/claude-opus-5-5`
-  (Opus 5.5 via Anthropic, last resort). Escalation: Flash fails twice or exceeds its cap →
-  Sonnet; Sonnet fails → Opus, justified in `docs/status.md`. No other model. The spec's
+  Model: `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash via OpenCode Go) for **every**
+  batch (user decision 2026-12-13: DeepSeek only, no Anthropic models). If a batch fails twice or
+  exceeds its cap, split the task, narrow it, or ask the user; there is no model escalation. The spec's
   `Model:` line is read by `scripts/dispatch.ps1`; `build/batches/runs.json` records attempts.
 - **State in `docs/status.md` only**, rewritten by the coordinator alone; workers
   write neither status, nor roadmap, nor README (except the progress block).
