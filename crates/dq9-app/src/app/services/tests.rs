@@ -1171,3 +1171,147 @@ fn the_confession_lines_are_the_church_files_own() {
         assert!(church.message(line).is_some(), "str_ch0 holds no {line}");
     }
 }
+
+/// Stornway's weapon shop, shop 0 of `shopdata1.bin`: its 18 weapons in stock order, rate 100,
+/// kind 0 (`crates/dq9-core/tests/facility_rom.rs`). The prices are the item records' two
+/// words: 150 asks / 15 gives for the copper sword, the first row.
+fn weapon_shop() -> Services {
+    use dq9_formats::facility::shop::ShopTable;
+    use dq9_formats::table::{Record, Value};
+    const STOCK: [(u16, u16, u16); 18] = [
+        (20004, 15, 0xFFFC),
+        (20005, 120, 0xFFFF),
+        (20003, 240, 0xFFFF),
+        (20500, 8, 85),
+        (20503, 225, 0xFFFF),
+        (19050, 7, 0xFFFC),
+        (19051, 100, 0xFFFF),
+        (19052, 320, 0xFFFF),
+        (20403, 12, 0xFFFC),
+        (20494, 420, 0xFFFF),
+        (20300, 48, 0xFFFD),
+        (20301, 175, 0xFFFF),
+        (20600, 4, 0xFFFC),
+        (20601, 265, 0xFFFF),
+        (20800, 50, 0xFFFF),
+        (20801, 310, 0xFFFF),
+        (20100, 11, 0xFFFC),
+        (20101, 150, 0xFFFF),
+    ];
+    let mut values = vec![Value::Int(0), Value::Int(3)];
+    values.extend(
+        STOCK
+            .iter()
+            .map(|&(item, _, _)| Value::Int(u32::from(item))),
+    );
+    values.push(Value::Int(100));
+    values.push(Value::Int(0));
+    let table = encode_table(&[
+        Record {
+            kind: 0x66,
+            values: vec![Value::Int(1)],
+        },
+        Record { kind: 0x67, values },
+    ]);
+    let member = item_member(&STOCK.map(|(item, given, asked)| (item, given, asked)));
+    let prices = dq9_formats::facility::shop::ItemPrices::from_members(&[&member]).unwrap();
+    let shops = ShopTable::parse(&table).unwrap();
+    Services {
+        shops: Some(shops),
+        prices: Some(prices),
+        shop_number: 0,
+        shop_mode: ShopMode::Buy,
+        screen: Screen::Shop,
+        ..Services::default()
+    }
+}
+
+/// The real `<SHOP=0>` line's shop: the copper sword bought for 150 then sold back for 15,
+/// the first row of either mode.
+#[test]
+fn stornoways_weapon_shop_buys_and_sells_the_copper_sword() {
+    let mut state = party();
+    state.gold = 1_000;
+    let mut services = weapon_shop();
+    let mut rng = Random::new(1);
+    let mut clock = DayClock::new(0.0, true);
+    assert_eq!(services.shop_rows(&state).len(), 18);
+    services.press(Button::Confirm, &mut state, &mut rng, &mut clock);
+    assert_eq!(state.gold, 850);
+    assert_eq!(state.bag.count(20004), 1);
+    assert_eq!(
+        services
+            .notice
+            .as_ref()
+            .map(|notice| notice.text.as_slice()),
+        Some(b"Bought for 150 gold.".as_slice())
+    );
+    services.press(Button::Confirm, &mut state, &mut rng, &mut clock);
+    assert_eq!(services.screen, Screen::Shop);
+
+    services.side(true);
+    assert_eq!(services.shop_mode, ShopMode::Sell);
+    assert_eq!(services.shop_rows(&state).len(), 1);
+    services.press(Button::Confirm, &mut state, &mut rng, &mut clock);
+    assert_eq!(state.gold, 865, "the record gives 15");
+    assert_eq!(state.bag.count(20004), 0);
+    assert_eq!(
+        services
+            .notice
+            .as_ref()
+            .map(|notice| notice.text.as_slice()),
+        Some(b"Sold for 15 gold.".as_slice())
+    );
+}
+
+/// A stack of 99, 149 gold and a full bag each refuse the copper sword and change nothing.
+#[test]
+fn stornoways_weapon_shop_refuses_a_full_stack_poor_gold_and_a_full_bag() {
+    let mut rng = Random::new(1);
+    let mut clock = DayClock::new(0.0, true);
+    let mut state = party();
+    state.gold = 1_000;
+    assert!(state.bag.add_copies(20004, 99));
+    let mut services = weapon_shop();
+    services.press(Button::Confirm, &mut state, &mut rng, &mut clock);
+    assert_eq!(state.gold, 1_000);
+    assert_eq!(state.bag.count(20004), 99);
+    assert_eq!(
+        services
+            .notice
+            .as_ref()
+            .map(|notice| notice.text.as_slice()),
+        Some(b"TooMany { held: 99 }".as_slice())
+    );
+
+    let mut poor = self::party();
+    poor.gold = 149;
+    let mut services = weapon_shop();
+    services.press(Button::Confirm, &mut poor, &mut rng, &mut clock);
+    assert_eq!(poor.gold, 149);
+    assert_eq!(poor.bag.count(20004), 0);
+    assert_eq!(
+        services
+            .notice
+            .as_ref()
+            .map(|notice| notice.text.as_slice()),
+        Some(b"NotEnoughGold { price: 150 }".as_slice())
+    );
+
+    let mut full = self::party();
+    full.gold = 1_000;
+    for slot in 0..BAG_CAPACITY {
+        assert!(full.bag.add(23000 + slot as u16), "slot {slot}");
+    }
+    let mut services = weapon_shop();
+    services.press(Button::Confirm, &mut full, &mut rng, &mut clock);
+    assert_eq!(full.gold, 1_000);
+    assert_eq!(full.bag.count(20004), 0);
+    assert_eq!(
+        services
+            .notice
+            .as_ref()
+            .map(|notice| notice.text.as_slice()),
+        Some(b"BagFull".as_slice())
+    );
+}

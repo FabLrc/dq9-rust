@@ -352,3 +352,75 @@ fn the_chapter_two_chest_contents_name_their_items() {
     assert_eq!(Language::English.code(), 1);
     assert_eq!(BAG_CAPACITY, 152);
 }
+
+/// Stornway's weapon shop is the first beyond Angel Falls: shop 0, the 18 weapons of
+/// `shopdata1.bin` in stock order, rate 100, kind 0. Its talk line is `<SHOP=0>` of
+/// `C01Q0`/`024_en.bin` record 3 (NPC 24, C01M04, map 104). The asks are the record's ask
+/// words, checked against `itemdt_w_en.nat`; the four codes (0xFFFC, 0xFFFD, 0xFFFF) are the
+/// ones the village's items pin (`the_shops_are_thirty_seven_and_the_village_sells_at_known_prices`).
+#[test]
+fn stornoways_weapon_shop_sells_its_weapons_at_the_records_prices() {
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let shops = ShopTable::parse(file(&rom, "data/bin/menu/shopdata1.bin")).unwrap();
+    let prices = item_prices(&rom);
+    let shop = shops.shop(0).expect("the Stornway weapon shop");
+    assert_eq!(shop.number, 0);
+    assert_eq!(shop.class, 3);
+    assert_eq!(shop.rate, 100);
+    assert_eq!(shop.kind, 0);
+    let stock: Vec<u16> = shop.items().collect();
+    assert_eq!(
+        stock,
+        vec![
+            20004, 20005, 20003, 20500, 20503, 19050, 19051, 19052, 20403, 20494, 20300, 20301,
+            20600, 20601, 20800, 20801, 20100, 20101
+        ],
+        "the stock in the order the window prints"
+    );
+
+    // What it asks (the ask word at the shop's rate) and gives (the given word).
+    let table = [
+        (20004, 150, 15),
+        (20005, 240, 120),
+        (20003, 480, 240),
+        (20500, 85, 8),
+        (20503, 450, 225),
+        (19050, 70, 7),
+        (19051, 200, 100),
+        (19052, 640, 320),
+        (20403, 120, 12),
+        (20494, 840, 420),
+        (20300, 95, 48),
+        (20301, 350, 175),
+        (20600, 40, 4),
+        (20601, 530, 265),
+        (20800, 100, 50),
+        (20801, 620, 310),
+        (20100, 110, 11),
+        (20101, 300, 150),
+    ];
+    for (item, asks, gives) in table {
+        assert_eq!(
+            shop::buy_price(shop, &prices, item),
+            Some(asks),
+            "ask of {item}"
+        );
+        assert_eq!(
+            shop::sell_price(&prices, item),
+            Some(gives),
+            "given of {item}"
+        );
+    }
+
+    // A purchase and a sale on the cartridge's shop: the copper sword costs 150, the shop
+    // gives 15 for it back.
+    let mut party = party();
+    party.gold = 1_000;
+    assert_eq!(shop::buy(&mut party, shop, &prices, 20004, 1), Ok(150));
+    assert_eq!(party.gold, 850);
+    assert_eq!(party.bag.count(20004), 1);
+    assert_eq!(shop::sell(&mut party, &prices, 20004, 1), Ok(15));
+    assert_eq!(party.gold, 865);
+    assert_eq!(party.bag.count(20004), 0);
+}

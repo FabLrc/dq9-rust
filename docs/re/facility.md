@@ -142,6 +142,68 @@ partial purchase instead. A sale gives what a shop gives for each copy (the give
 takes the copies from the bag (`Bag_Remove`, `0x020a0a18`, behind `Bag::remove`), the gold held
 to 9,999,999.
 
+### Stornway's weapon shop (shop 0)
+
+The first shop beyond Angel Falls is Stornway's weapon shop, **shop 0**, in map `C01M04`
+(id **104**, `docs/re/maplist.md`). The demo save (`build/sav/demo.sav`, C01M09, chapter 19
+step 2 substep 1, 38,754 gold) stands in the town's church; its area word set to 104 puts the
+party at `C01M04`'s start record, and the room and its counters are the cartridge's
+(melonDS, `build/evidence/j5-next-shop/stornoway-weapon-shop.png`).
+
+The line is `C01Q0` (chapter letter Q) `024_en.bin` record 3, "Welcome to the weapon shop.
+How can I help you?" `<ADD><SHOP=0>`, of **NPC 24** (`n003a`, zone 80, day position
+`(−4.33; 0.18; −0.51)`). NPC 51's `051_en.bin` record 2 carries the same tag at night, and
+NPC 136's `136_en.bin` record 1 opens **shop 37** instead, the son's counter: shop 37 is
+another record (12 end-game weapons), not this one. The talk zone of the day placement is
+`x −3.94..−2.84, z −0.20..1.00` (record 6 of `C01place.bin`); from there
+`cargo dq9re talk data/scenario/C01Q0.gp2 024_en.bin --step 2 --substep 1 --zone 80` chooses
+record 3. At night the same NPC stands at `(−1.36; 0.13; −8.62)` and says the horse story
+instead (captured: `stornoway-keeper-line.png`), so a visit that opens the shop is a day one.
+
+The record, read from `shopdata1.bin`: class 3, **rate 100**, **kind 0**, the 18 weapons in
+stock order — the order the window prints and the order of `shop_rows` in the application.
+Asks are the records' ask words (`0xFFFC` ten times, `0xFFFF` twice, `0xFFFD` twice less one,
+a literal on the bamboo lance), gives the given words:
+
+The rows, in stock order:
+
+| # | item | id | gives | asks |
+|---:|---|---|---:|---:|
+| 0 | copper sword | 20004 | 15 | 150 (`0xFFFC`) |
+| 1 | soldier's sword | 20005 | 120 | 240 (`0xFFFF`) |
+| 2 | warrior's sword | 20003 | 240 | 480 (`0xFFFF`) |
+| 3 | bamboo lance | 20500 | 8 | 85 (literal) |
+| 4 | iron lance | 20503 | 225 | 450 (`0xFFFF`) |
+| 5 | paring knife | 19050 | 7 | 70 (`0xFFFC`) |
+| 6 | bronze knife | 19051 | 100 | 200 (`0xFFFF`) |
+| 7 | divine dagger | 19052 | 320 | 640 (`0xFFFF`) |
+| 8 | oak staff | 20403 | 12 | 120 (`0xFFFC`) |
+| 9 | wizard's staff | 20494 | 420 | 840 (`0xFFFF`) |
+| 10 | leather whip | 20300 | 48 | 95 (`0xFFFD`) |
+| 11 | thorn whip | 20301 | 175 | 350 (`0xFFFF`) |
+| 12 | laundry pole | 20600 | 4 | 40 (`0xFFFC`) |
+| 13 | carrying pole | 20601 | 265 | 530 (`0xFFFF`) |
+| 14 | stone claws | 20800 | 50 | 100 (`0xFFFF`) |
+| 15 | iron claws | 20801 | 310 | 620 (`0xFFFF`) |
+| 16 | feather fan | 20100 | 11 | 110 (`0xFFFC`) |
+| 17 | iron fan | 20101 | 150 | 300 (`0xFFFF`) |
+
+The names are the English item table's (`itemdt_w_en.nat`, `docs/re/item.md`); the amount
+window prints the ask word at the shop's rate, i.e. the asks above. **The four codes** are the
+same ones the Angel Falls items pin, and the leather whip (95) and copper sword (150) are two
+of the four prices checked against the wiki's let's play. The window `shop_rows` draws in this
+order is the stock order; buying the copper sword takes 150 and selling it back adds 15 (the
+app test `stornoways_weapon_shop_buys_and_sells_the_copper_sword`). A full stack (99), 149
+gold and a full bag each refuse it and change nothing
+(`stornoways_weapon_shop_refuses_a_full_stack_poor_gold_and_a_full_bag`), and the real-ROM
+test pins the record (`stornoways_weapon_shop_sells_its_weapons_at_the_records_prices`).
+
+**[unknown]** the day line could not be made to open the shop in melonDS: the same NPC and
+room answer at night (the horse line), and the day zone was stood in
+(`build/evidence/j5-next-shop/day-zone.png`), but no talk event started — whether the counter
+needs another story flag or the talk is gated elsewhere stays open. The prices above are the
+cartridge's records and the application's, not a purchase capture.
+
 ## Inns — `str_in<k>.gp2`
 
 A `.nat` file in the system-strings layout (wiki *System Strings*; the reader is
