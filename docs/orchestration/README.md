@@ -4,6 +4,10 @@ Documents: this file (coordinator), `worker-rules.md` (rules shared by all worke
 `batch-template.md` (batch spec, copied to `build/batches/<batch>.md`), `prompt-dispatch.md`
 (worker launch prompt). Current state: `docs/status.md` only.
 
+This is the maintainer's internal toolchain (Orca workers through OMP). It is not needed to
+build, test or verify the port: external contributors follow [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
+and the pull-request flow described in [`../maintainer.md`](../maintainer.md).
+
 ## Harness and models
 
 Always the **OMP** harness: Orca workers launched with OMP, subagents through OMP's `task`

@@ -195,6 +195,7 @@ target included). On Windows, host `x86_64-pc-windows-gnu` with MinGW-w64 (WinLi
 does so on Linux). The reverse-engineering tool installer is Windows-only.
 
 ```powershell
+powershell -ExecutionPolicy Bypass -File scripts/doctor.ps1   # toolchain, wasm target, ROM, optional tools
 cargo dq9re info                 # check the ROM
 cargo dq9re extract --unpack     # code + data in build/rom, .gp2 archives unpacked
 

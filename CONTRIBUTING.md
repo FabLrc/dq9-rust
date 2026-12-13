@@ -61,11 +61,12 @@ Where to read before changing something:
 ## Set up
 
 You need Rust (via [rustup](https://rustup.rs); `rust-toolchain.toml` pins the version) and
-your own European ROM. On Windows the Rust host is `x86_64-pc-windows-gnu` with MinGW-w64 in
-`PATH`. On macOS and Linux the scripts run with
+your own European ROM. On Windows the Rust host is `x86_64-pc-windows-gnu` with
+[MinGW-w64 (WinLibs)](https://winlibs.com/) in `PATH`. On macOS and Linux the scripts run with
 [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell)
-(`pwsh`); CI does the same on Linux. Ghidra and melonDS are optional, and the reverse-engineering
-tool installer is Windows-only.
+(`pwsh`); CI does the same on Linux. On Debian/Ubuntu install the ALSA headers the audio crate
+needs (`sudo apt-get install -y libasound2-dev`, as CI does). Ghidra and melonDS are optional,
+and the reverse-engineering tool installer is Windows-only.
 
 ```sh
 git clone https://github.com/FabLrc/dq9-rust.git
@@ -77,6 +78,20 @@ rustup target add wasm32-unknown-unknown
 cargo dq9re info                      # checks the ROM
 cargo run -p dq9-app --release -- --new-game
 ```
+
+Once cloned, check the environment before the first build; the check changes nothing and installs nothing:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/doctor.ps1
+```
+
+```sh
+pwsh ./scripts/doctor.ps1
+```
+
+It checks the pinned toolchain, the wasm target, rustfmt/clippy, the ROM (`YDQP` game code,
+optional unless `-RequireRom`) and the optional RE tools, and prints the next command. Add
+`-RequireRom` to make a missing or wrong ROM fatal, as the integration gate does.
 
 Without a ROM you can still contribute: format parsers, the CLI, documentation, tooling and
 the Web page have tests and checks that need no game data.
