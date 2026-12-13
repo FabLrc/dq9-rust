@@ -77,12 +77,12 @@ grows.
 - **ROM**: single select, Yes / No.
 - **Size**: single select, Small / Medium / Large.
 
-Views to add:
+Views:
 
-- **Board**: group by Status.
-- **Who is on what**: group by Assignee, filter `is:open`.
-- **By area**: group by Area, filter `is:open`.
-- **Done**: filter `is:closed`, sort by updated.
+- **Board** (exists): group by Status.
+- **Who is on what** (add): group by Assignee, filter `is:open`.
+- **By area** (add): group by Area, filter `is:open`.
+- **Done** (add): filter `is:closed`, sort by updated.
 
 Built-in workflows: auto-add issues and pull requests, item closed → Done, pull request merged
 → Done. No custom action is needed.
