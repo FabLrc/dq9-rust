@@ -119,6 +119,12 @@ pub struct BattleMonster<'a> {
     pub enrage: u32,
     /// `+0x28`: the least and most passes Knight Watch holds it (`func_ov024_021e1de8`).
     pub knight_watch: [u8; 2],
+    /// `+0x40`: 22 bytes copied into the battle status `+0x3E` (`func_02089630` →
+    /// `func_02082d38`), the added-effect resistances besides the elements, in hundredths (0
+    /// immune, 100 whole). Byte 10 (`+0x4A`) is the instant-death resistance the rider 20
+    /// (`func_ov024_021e4604`) and the weapon accessor `func_0208569c` read; the other bytes
+    /// are not established and are 0 on every record of this ROM.
+    pub added_effect_resistances: [u8; 22],
     /// `+0x5C`: maximum HP (a battle's HP is drawn from 0.8 to 1.0 of it).
     pub hp: u16,
     /// `+0x5E`: maximum MP.
@@ -161,6 +167,12 @@ impl BattleMonster<'_> {
         ((self.word_10 >> 16) & 7) as u8
     }
 
+    /// `+0x4A`: the instant-death resistance, byte 10 of the added-effect block at `+0x40`
+    /// (`func_ov024_021e4604` reads it at `[status + 0x48]`). 0 on every record of this ROM.
+    pub fn instant_death_resistance(&self) -> u8 {
+        self.added_effect_resistances[10]
+    }
+
     /// `+0x10` bits 20–25: which of the six ways may be used once a battle (`0x0208a0a0`).
     pub fn once_mask(&self) -> u8 {
         ((self.word_10 >> 20) & 0x3f) as u8
@@ -197,6 +209,8 @@ impl<'a> BattleData<'a> {
             let number = u16_at(r, 0)?;
             let mut resistances = [0; 22];
             resistances.copy_from_slice(slice(r, 0x6c, 22)?);
+            let mut added_effect_resistances = [0; 22];
+            added_effect_resistances.copy_from_slice(slice(r, 0x40, 22)?);
             monsters.push(BattleMonster {
                 number: number & 0x7fff,
                 number_flag: number & 0x8000 != 0,
@@ -216,6 +230,7 @@ impl<'a> BattleData<'a> {
                 ],
                 enrage: u32_at(r, 0x24)?,
                 knight_watch: [r[0x28], r[0x29]],
+                added_effect_resistances,
                 hp: u16_at(r, 0x5c)?,
                 mp: u16_at(r, 0x5e)?,
                 attack: u16_at(r, 0x60)?,
@@ -365,8 +380,11 @@ mod tests {
 
     #[test]
     fn battle_record_decodes() {
+        let mut record = battle_record(300, 93, 30, 22);
+        record[0x40] = 7; // an added-effect byte not established
+        record[0x4a] = 25; // the instant-death one
         let mut records = Vec::new();
-        records.extend_from_slice(&battle_record(300, 93, 30, 22));
+        records.extend_from_slice(&record);
         let data = nat(1, BATTLE_RECORD_SIZE, &records, &[]);
         let table = BattleData::parse(&data).unwrap();
         let m = table.find(300).unwrap();
@@ -382,6 +400,8 @@ mod tests {
         assert_eq!(m.resistance(1), Some(50));
         assert_eq!(m.resistance(8), Some(100));
         assert_eq!(m.resistance(23), None);
+        assert_eq!(m.added_effect_resistances[0], 7);
+        assert_eq!(m.instant_death_resistance(), 25);
         assert_eq!((m.evasion_grade(), m.block_grade()), (2, 1));
         assert_eq!(m.once_mask(), 5);
         assert!(m.boss());

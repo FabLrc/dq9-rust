@@ -27,7 +27,9 @@
 //! port: 0x02074774, 0x02074748
 
 use super::damage::{base_amount, critical_rate, critical_threshold};
-use super::model::{Action, Fighter, Side, Unsupported, WeaponReach, validate};
+use super::model::{
+    Action, Fighter, RIDER_INSTANT_DEATH, Side, Unsupported, WeaponReach, validate,
+};
 use super::random::{FloatDraw, Random};
 
 /// Metal Slash `0x40` and Metalicker `0x7E`: `1 + random(2)` against a metal body when the blow
@@ -54,6 +56,12 @@ const GUARD_MULTIPLIERS: [f32; 4] = [1.0, 0.5, 0.1, 0.0];
 
 /// The accuracy a non-scaling action stands at: it lands on every draw.
 const STANDING_ACCURACY: i32 = 100;
+
+/// The instant-death rider's base chance in a hundred (`func_ov024_021e4604`, the literal
+/// `0x41480000` at `0x021e47d0`): 12.5%, scaled by the target's added-effect resistance over
+/// 100 (`0x021e4698`–`0x021e46b0`), or the literal `0x42c80000` (100.0) on a critical
+/// (`0x021e46c4`). A metal body keeps the flat 12.5 (`0x021e4688`).
+const INSTANT_DEATH_CHANCE: f32 = 12.5;
 
 /// The several-target falloff (`0x020e88e0`, read from the ROM's ARM9): the multiplier of the
 /// action's targets by rank, the rank being the target's index in the resolution loop. The index
@@ -219,6 +227,24 @@ fn roll_accuracy(
     die < accuracy
 }
 
+/// The instant-death rider (`func_ov024_021e4604`, slot 20): no draw at all when the target is
+/// not metal and its added-effect resistance (`[status + 0x48]`, `mon_btldata +0x4A`) is 0
+/// (`0x021e4640`–`0x021e465c`); otherwise one `NextRandomMax(100)`, a kill when the draw is
+/// **below** the chance (the `_fgeq` at `0x0200bf68` followed by `movhs`, `0x021e46d4`–`0x021e46e0`).
+fn roll_instant_death(rng: &mut Counted<'_>, target: &Fighter, critical: bool) -> bool {
+    if !target.metal_body && target.instant_death_resistance == 0 {
+        return false;
+    }
+    let chance = if critical {
+        100.0
+    } else if target.metal_body {
+        INSTANT_DEATH_CHANCE
+    } else {
+        INSTANT_DEATH_CHANCE * (f32::from(target.instant_death_resistance) / 100.0)
+    };
+    (rng.next_max(100) as f32) < chance
+}
+
 /// `func_02074738` (`0x02074748`, the table `0x020e8908`): the tension multiplier of `level`
 /// for `side`, 1.0 past the four levels (`_fls`'s carry test).
 fn tension_multiplier(side: Side, level: u8) -> f32 {
@@ -347,6 +373,13 @@ fn final_amount(
     // before the coin, whoever struck.
     if action.halved_by_defending && target.guard_level > 0 {
         damage *= GUARD_MULTIPLIERS[usize::from(target.guard_level.min(3))];
+    }
+    // Needle Shot `0x82` (`0x021e7688`–`0x021e769c`): after the guard factor and before the
+    // poison needle, a target whose guard level is **not** 3 has its damage set to exactly 1.0.
+    // An assignment, not a multiplier: levels 1 and 2 are overwritten, while a full guard
+    // (level 3, ×0.0) keeps its 0 and leaves the coin below.
+    if action.number == 0x82 && target.guard_level != 3 {
+        damage = 1.0;
     }
     // The poison needle (`func_020851d8`, the worn weapon's `+0x2F4` bits 10–11): a party blow
     // carrying `+0x10` bit 18 deals exactly 1; the dodge and the block were cleared before the
@@ -501,6 +534,7 @@ pub(crate) fn resolve_action_with_attack(
         }
         let landed = roll_accuracy(&mut rng, actor, action, target);
         let mut amount = 0;
+        let mut instant_death = false;
         if landed {
             let strike = Strike {
                 actor,
@@ -526,6 +560,15 @@ pub(crate) fn resolve_action_with_attack(
                 base
             };
             amount = final_amount(&mut rng, &strike, base, critical, dodged || blocked, needle);
+            // The instant-death rider (`func_ov024_021e4604`), dispatched by the kind-1 handler
+            // only on a clean hit and before the wake roll. It draws nothing on a non-metal
+            // target whose added-effect resistance is 0 (all 438 records): the metal gate
+            // (`0x021e4640`) is what lets it fire in practice.
+            instant_death = !dodged
+                && !blocked
+                && action.kind == 1
+                && action.rider == RIDER_INSTANT_DEATH
+                && roll_instant_death(&mut rng, target, critical);
             if action.wakes_target && action.kind == 1 && amount > 0 {
                 // The wake roll (`func_ov000_02157288`, `0x02157340`): drawn even when nothing
                 // is asleep.
@@ -540,7 +583,21 @@ pub(crate) fn resolve_action_with_attack(
         tension_rises.push(tension_after);
         let fell = landed && action.number == 0xE1;
         let (hp_after, mp_damage) = match action.kind {
-            1 => ((target.hp - amount).max(0), 0),
+            1 => {
+                // The rider's ApplyDamage runs before the handler's own (`0x021e4700`–`0x021e4760`):
+                // a kill leaves 0; a target holding `+0x14` bit 22 is left at 1 HP first
+                // (`func_02088b34`), then the ordinary damage applies.
+                let hp_after = if instant_death {
+                    if target.instant_death_guard {
+                        (1 - amount).max(0)
+                    } else {
+                        0
+                    }
+                } else {
+                    (target.hp - amount).max(0)
+                };
+                (hp_after, 0)
+            }
             2 => {
                 // The heal handler (`ov_024::021db3a4`) replaces the incoming amount for
                 // Fullheal and Omniheal after the normal base/final calculations and draws.

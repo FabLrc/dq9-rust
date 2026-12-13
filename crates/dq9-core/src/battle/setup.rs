@@ -397,6 +397,7 @@ fn monster(
     fighter.evasion_rate = rate(record.evasion_grade())?;
     fighter.block_rate = rate(record.block_grade())?;
     fighter.resistances = record.resistances;
+    fighter.instant_death_resistance = record.instant_death_resistance();
     fighter.metal_body = metal;
     fighter.family = family;
     fighter.level = level;

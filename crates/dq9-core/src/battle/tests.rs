@@ -421,6 +421,19 @@ fn metal_blow() -> Action {
     a
 }
 
+/// Needle Shot's record as `dq9re action 130` reads it: number `0x82`, rider 20, `+0x10` bit 4
+/// and the amount's cap of 1. A flat amount keeps the guard test exact.
+fn needle_shot() -> Action {
+    let mut a = flat(1);
+    a.number = 0x82;
+    a.rider = 20;
+    a.halved_by_defending = true;
+    a.max_damage = 1;
+    a.works_on_metal = true;
+    a.aims_at_opponents = true;
+    a
+}
+
 /// `RollAccuracy`'s metal miss (`ov_000::02156648`): an action without `+0x10` bit 24 lands
 /// nothing and spends no accuracy die.
 #[test]
@@ -505,25 +518,37 @@ fn a_critical_is_not_zeroed_against_a_metal_body() {
 }
 
 /// The two actions the zeroing spares — Quadraslash `0x205` and Needle Shot `0x82` — and the two
-/// that deal `1 + random(2)`, Metal Slash `0x40` and Metalicker `0x7E`.
+/// that deal `1 + random(2)`, Metal Slash `0x40` and Metalicker `0x7E`. The zeroing leaves Needle
+/// Shot's damage alone, and its own number-keyed `1.0` (`0x021e7688`) then holds it at exactly 1.
 #[test]
-fn quadraslash_and_needle_shot_are_spared_and_metal_slash_deals_one_or_two() {
-    for number in [0x205, 0x82] {
-        let mut action = metal_blow();
-        action.number = number;
+fn quadraslash_is_spared_and_needle_shot_deals_one_and_metal_slash_deals_one_or_two() {
+    let mut quadraslash = metal_blow();
+    quadraslash.number = 0x205;
+    let outcome = resolve_action(
+        &mut Random::new(13),
+        &party(),
+        &quadraslash,
+        &[metal_monster()],
+        0,
+    )
+    .unwrap();
+    assert!(
+        outcome.targets[0].amount >= 30,
+        "Quadraslash: {:?}",
+        outcome.targets[0]
+    );
+    let mut needle = metal_blow();
+    needle.number = 0x82;
+    for seed in 0..40u64 {
         let outcome = resolve_action(
-            &mut Random::new(13),
+            &mut Random::new(seed),
             &party(),
-            &action,
+            &needle,
             &[metal_monster()],
             0,
         )
         .unwrap();
-        assert!(
-            outcome.targets[0].amount >= 30,
-            "{number:#x}: {:?}",
-            outcome.targets[0]
-        );
+        assert_eq!(outcome.targets[0].amount, 1, "Needle Shot seed {seed}");
     }
     for number in [0x40, 0x7E] {
         let mut action = metal_blow();
@@ -547,6 +572,186 @@ fn quadraslash_and_needle_shot_are_spared_and_metal_slash_deals_one_or_two() {
         }
         assert_eq!(seen, [false, true, true], "{number:#x}");
     }
+}
+
+/// Needle Shot `0x82` (`CalculateFinalDamage`, `0x021e7688`–`0x021e769c`): after the guard
+/// factor and before the poison needle, a target whose guard level is **not** 3 has its damage
+/// set to exactly 1.0. Levels 1 and 2 would otherwise truncate a 1 to 0; level 3 keeps the
+/// guard's ×0.0, leaves the 1.0 unset, and the coin then gives 0 or 1. The record carries rider
+/// 20 (the instant-death rider); these targets are not metal and hold no added-effect
+/// resistance, so it draws nothing.
+#[test]
+fn needle_shot_deals_one_below_a_full_guard_and_the_coin_at_it() {
+    let action = needle_shot();
+    // The same action without the number-keyed 1.0: the path below the rule.
+    let mut plain_action = action.clone();
+    plain_action.number = 0x300;
+    for guard in 0..3u8 {
+        let mut target = monster();
+        target.guard_level = guard;
+        let needle =
+            resolve_action(&mut Random::new(5), &party(), &action, &[target.clone()], 0).unwrap();
+        assert_eq!(needle.targets[0].amount, 1, "guard {guard}: the 1.0");
+        let plain =
+            resolve_action(&mut Random::new(5), &party(), &plain_action, &[target], 0).unwrap();
+        if guard == 0 {
+            assert_eq!(plain.targets[0].amount, 1, "the base is already 1");
+        } else {
+            assert_eq!(
+                plain.targets[0].amount, 0,
+                "guard {guard}: below the rule the truncation leaves 0"
+            );
+        }
+        assert_eq!(
+            needle.draws, plain.draws,
+            "guard {guard}: the 1.0 draws nothing"
+        );
+    }
+    let mut target = monster();
+    target.guard_level = 3;
+    let mut seen = [false; 2];
+    for seed in 0..40u64 {
+        let needle = resolve_action(
+            &mut Random::new(seed),
+            &party(),
+            &action,
+            &[target.clone()],
+            0,
+        )
+        .unwrap();
+        let plain = resolve_action(
+            &mut Random::new(seed),
+            &party(),
+            &plain_action,
+            &[target.clone()],
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            needle.targets[0].amount, plain.targets[0].amount,
+            "seed {seed}: guard 3 is the unchanged path"
+        );
+        assert_eq!(needle.draws, plain.draws, "seed {seed}: the coin");
+        seen[needle.targets[0].amount as usize] = true;
+    }
+    assert_eq!(seen, [true, true], "guard 3 leaves the coin's 0 or 1");
+}
+
+/// The instant-death rider (`func_ov024_021e4604`, rider 20): no draw on a body that is not
+/// metal and holds no added-effect resistance (`[status + 0x48]`, `mon_btldata +0x4A`, 0 on all
+/// 438 records); otherwise one `NextRandomMax(100)` against 12.5% (metal), 12.5% ×
+/// resistance/100 (another body) or 100% (a critical). A target at `+0x14` bit 22 is left at
+/// 1 HP instead of 0.
+#[test]
+fn the_instant_death_rider_draws_for_a_metal_body_or_a_resistance() {
+    let action = needle_shot();
+    let control = {
+        let mut a = action.clone();
+        a.rider = 0;
+        a
+    };
+    // Not metal, resistance 0: no draw, no death.
+    let plain = monster();
+    for seed in 0..20u64 {
+        let killed = resolve_action(
+            &mut Random::new(seed),
+            &party(),
+            &action,
+            std::slice::from_ref(&plain),
+            0,
+        )
+        .unwrap();
+        let kept = resolve_action(
+            &mut Random::new(seed),
+            &party(),
+            &control,
+            std::slice::from_ref(&plain),
+            0,
+        )
+        .unwrap();
+        assert_eq!(killed.draws, kept.draws, "seed {seed}: no rider die");
+        assert_eq!(killed.targets[0].hp_after, kept.targets[0].hp_after);
+        assert_eq!(killed.targets[0].hp_after, 99, "the ordinary 1");
+    }
+    // A non-metal body with a resistance draws the die too.
+    let mut resistant = monster();
+    resistant.instant_death_resistance = 50;
+    let outcome = resolve_action(
+        &mut Random::new(1),
+        &party(),
+        &action,
+        &[resistant.clone()],
+        0,
+    )
+    .unwrap();
+    let kept = resolve_action(&mut Random::new(1), &party(), &control, &[resistant], 0).unwrap();
+    assert_eq!(
+        outcome.draws,
+        kept.draws + 1,
+        "the resistance opens the roll"
+    );
+    // A metal body draws whatever its resistance (0 here) and 12.5% of the draws kill.
+    let metal = metal_monster();
+    let mut killed = false;
+    let mut survived = false;
+    for seed in 0..200u64 {
+        let outcome = resolve_action(
+            &mut Random::new(seed),
+            &party(),
+            &action,
+            std::slice::from_ref(&metal),
+            0,
+        )
+        .unwrap();
+        let kept = resolve_action(
+            &mut Random::new(seed),
+            &party(),
+            &control,
+            std::slice::from_ref(&metal),
+            0,
+        )
+        .unwrap();
+        assert_eq!(outcome.draws, kept.draws + 1, "seed {seed}: the rider die");
+        if outcome.targets[0].hp_after == 0 {
+            killed = true;
+        } else {
+            survived = true;
+        }
+    }
+    assert!(killed && survived, "12.5% leaves both outcomes");
+    // A critical reaches 100.
+    let mut critical = action.clone();
+    critical.always_critical = true;
+    for seed in 0..20u64 {
+        let outcome = resolve_action(
+            &mut Random::new(seed),
+            &party(),
+            &critical,
+            std::slice::from_ref(&metal),
+            0,
+        )
+        .unwrap();
+        assert_eq!(outcome.targets[0].hp_after, 0, "seed {seed}: the 100%");
+    }
+    // The `+0x14` bit 22 guard: the rider leaves 1 HP, then the ordinary (here 0) damage.
+    let mut guarded = metal.clone();
+    guarded.instant_death_guard = true;
+    guarded.resistances[0] = 0;
+    let mut no_damage = flat(0);
+    no_damage.rider = 20;
+    no_damage.always_critical = true;
+    no_damage.works_on_metal = true;
+    no_damage.element = 1;
+    let outcome = resolve_action(&mut Random::new(9), &party(), &no_damage, &[guarded], 0).unwrap();
+    assert_eq!(outcome.targets[0].hp_after, 1, "the guard keeps 1 HP");
+    let mut unguarded = metal;
+    unguarded.resistances[0] = 0;
+    let outcome =
+        resolve_action(&mut Random::new(9), &party(), &no_damage, &[unguarded], 0).unwrap();
+    assert_eq!(
+        outcome.targets[0].hp_after, 0,
+        "without the guard the kill stands"
+    );
 }
 
 /// The zeroing is for an action that aims at the opponents (`+0x08` bits 8–9 at 1): an action
@@ -743,6 +948,13 @@ fn unsupported_rules_are_refused_before_any_draw() {
     let mut status = blow();
     status.kind = 6;
     assert_eq!(refuse(&party(), &status, &monster()), Unsupported::Kind(6));
+    // Rider 20 is the instant-death rider (`func_ov024_021e4604`): accepted. Every other rider
+    // stays refused before the draw.
+    let mut rider = blow();
+    rider.rider = 20;
+    resolve_action(&mut Random::new(1), &party(), &rider, &[monster()], 0).unwrap();
+    rider.rider = 21;
+    assert_eq!(refuse(&party(), &rider, &monster()), Unsupported::Rider(21));
     let mut weapon = blow();
     weapon.weapon_element = true;
     let mut fire_sword = party();
@@ -1612,9 +1824,15 @@ fn a_metal_body_takes_the_multiplier_twice_and_no_flat_bonus() {
     let mut action = tensioned_action(100);
     action.works_on_metal = true;
     action.aims_at_opponents = true;
-    let plain = resolve_action(&mut Random::new(11), &party(), &action, &[metal.clone()], 0)
-        .unwrap()
-        .targets[0]
+    let plain = resolve_action(
+        &mut Random::new(11),
+        &party(),
+        &action,
+        std::slice::from_ref(&metal),
+        0,
+    )
+    .unwrap()
+    .targets[0]
         .amount;
     assert!((0..=1).contains(&plain), "the coin: {plain}");
     let mut actor = party();
@@ -1638,9 +1856,15 @@ fn a_critical_metal_blow_undoes_the_head_multiply() {
     action.works_on_metal = true;
     action.aims_at_opponents = true;
     action.always_critical = true;
-    let plain = resolve_action(&mut Random::new(13), &party(), &action, &[metal.clone()], 0)
-        .unwrap()
-        .targets[0]
+    let plain = resolve_action(
+        &mut Random::new(13),
+        &party(),
+        &action,
+        std::slice::from_ref(&metal),
+        0,
+    )
+    .unwrap()
+    .targets[0]
         .amount;
     let mut actor = party();
     actor.tension_level = 4;

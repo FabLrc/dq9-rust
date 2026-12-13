@@ -111,7 +111,7 @@ outside the route.
 
 | # | Claim (our words) | Original (EU) | Ours | Verdict | Tests |
 |---|---|---|---|---|---|
-| S1 | A weapon's added effect is one roll of 100 per target hit, shared by all of the weapon's effects; the monster's resistance only matters for immunity; a skill can force it. | none cited | `battle/model.rs:261` (`rider`) is read and refused above 0 (`battle/model.rs:451`) | **not implemented** (refused). Whether a chapter-2 reachable weapon carries one is **[unknown]** | none |
+| S1 | A weapon's added effect is one roll of 100 per target hit, shared by all of the weapon's effects; the monster's resistance only matters for immunity; a skill can force it. | none cited | `battle/model.rs` (`Action::rider`) is read; slot 20 — the instant-death rider of `func_ov024_021e4604`, with its resistance, draw and both HP arms — is modelled in `battle/resolve.rs`, every other rider is refused in `validate`. A **weapon's** added-effect bit (`func_0208569c`) is still not modelled | **partly implemented** (rider 20); the weapon's own effect is refused. Whether a chapter-2 reachable weapon carries one is **[unknown]** | `the_instant_death_rider_draws_for_a_metal_body_or_a_resistance` |
 | S2 | Whips and boomerangs hit a group or everyone with ×1, ×0.8, ×0.6, ×0.4, ×0.2 by rank. | `func_ov000_021540fc` `0x021540fc` and `func_ov000_02171ffc` `0x02171ffc` (the reach from the weapon's `itembtlprm` `+0x00` bits 0–1); `ResolveAction` `0x021ec6ec` (the rank) | `battle/round.rs::party_targets` (the weapon's reach widens the target list), `battle/resolve.rs` (`falloff_applies` on `Fighter::weapon_reach`), `party.rs::Character::fighter` (the record) | **agrees**, since `v4-party-weapon-strikes`: 42 weapons carry the bits (whips 20300–20317 = a group, Gringham whips 20318–20321 and boomerangs 20700–20719 = everyone); the copper sword 20004 carries neither, so the route cannot move | `battle_rom.rs::the_several_target_weapons_set_the_reach_from_the_rom`, `a_whip_weakens_across_a_group_and_a_sword_does_not`; `battle/tests.rs::a_group_weapon_widens_the_party_attacks_target_list` |
 | S3 | The falcon blade (and two other items) strike the same target twice at full power. | none cited | nothing: the two `itembtlprm` bits the old entry read are the weapon's reach (S2), not a second hit | **not implemented**, and no longer claimed: `v4-party-weapon-strikes` removed `Unsupported::MultiHitWeapon` — bits 0–1 of `+0x00` are the reach 4/3 and nothing in the ROM code read here makes a weapon strike twice | none |
 | S4 | The miracle sword and hero spear give back a quarter of the damage as HP. | none cited | absent | **not implemented** | none |
@@ -204,8 +204,12 @@ Each item names the work, the evidence and its status: done, decided or still op
    ROM counts 341 records with an armed pair, not the page's 287.
 8. **Metal rules** (B14, S5) — **done** (`v4-metal-rules`): the miss, the zeroing and its two
    exemptions, the critical, `1 + random(2)`, the "+1 against metal" weapon and the poison needle
-   are modelled (`docs/re/battle.md`, "The metal body"). Metal Slash, Metalicker, Needle Shot and
-   Quadraslash are now refused by the damage handler or the rider they carry, not by number.
+   are modelled (`docs/re/battle.md`, "The metal body"). Metal Slash, Metalicker and Quadraslash
+   are now refused by the damage handler they carry, not by number; Needle Shot `0x82` is
+   modelled (`battle-needle-guard3`): its number-keyed `1.0` (`0x021e7688`–`0x021e769c`) applies
+   below a full guard, and its rider 20 is the instant-death effect (`func_ov024_021e4604`,
+   12.5% scaled by the added-effect resistance or flat on metal, 100% on a critical, 1 HP left
+   when `+0x14` bit 22 is set).
    `v4-metal-equipment` settles their source: the worn weapon's `itembtlprm` `+0x00` bit 4 (seven
    records) and bit 10 (19057), which `Character::fighter` now reads. No
    chapter-2 monster is metal, so the route cannot exercise them: the unit and real-ROM tests are

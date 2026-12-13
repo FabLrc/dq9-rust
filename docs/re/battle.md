@@ -58,16 +58,18 @@ the target's rank (below, "The several-target falloff"); a plain Attack's reach 
 come from the worn weapon's `itembtlprm` `+0x00` bits 0–1 (`docs/re/item.md`, "The weapon's
 reach"), both in the command's target list and in the kernel. Everything else is **refused
 before any draw** with `Unsupported`: damage handlers 1..66 (inventoried in "The damage handlers
-past slot 0" below), riders, a party member's scaling
+past slot 0" below), riders other than the kind-1 instant-death rider 20, a party
+member's scaling
 accuracy, a tension level above 4, a guard level above 3, a trait `0x11d` critical, an
 elemental weapon, the accuracy die of four, a reach the model does not establish
 (8, which Egg On 168 and 330 carry), and the actions the code
 singles out by number (`0x1B`, `0x48`, `0x70`, `0xAF`, `0x79`, `0x395`, `0x1FF`, `0x200`, `0x20B`,
 `0x20C`). Tension is modelled (below, "Tension") — its multiplier, its flat bonus, the
 maximum's half, the rise (kind 15) and the spend.
-A metal body is not refused any more: its rules are below, and the four actions they
-single out (`0x40`, `0x7E`, `0x82`, `0x205`) are now refused by the handler or the rider they
-carry. The chapter 2 actions and handlers are below.
+A metal body is not refused any more: its rules are below. Metal Slash `0x40`, Metalicker `0x7E`
+and Quadraslash `0x205` are refused by the damage handler they carry; Needle Shot `0x82` is
+modelled, its rider 20 being the instant-death effect modelled in "The metal body". The
+chapter 2 actions and handlers are below.
 
 ## Generators
 
@@ -593,9 +595,30 @@ decompilation and its disassembly (evidence `build/evidence/v4-metal-rules/accur
    5, `func_02085154`, clears bit 2 of the staging byte on an action carrying `+0x10` bit 19).
    On a party blow carrying `+0x10` bit 18 the damage is exactly `1.0`, and the dodge and block
    flags it caused are cleared — S5's "always deals 1 and cannot be dodged or blocked". Needle
-   Shot `0x82` sets `1.0` the same way, before the metal rules, and is exempt from the zeroing.
-   The needle's `1.0` and the zeroing's `0` are both overwritten by nothing that follows, except
-   the combo table.
+   Shot `0x82` sets `1.0` by its **number** instead (the next paragraph), before the metal
+   rules, and is exempt from the zeroing. The needle's `1.0` and the zeroing's `0` are both
+   overwritten by nothing that follows, except the combo table.
+   **Needle Shot's own `1.0`** is at `0x021e7688`–`0x021e769c`, between the guard factor
+   (`0x021e75f0`–`0x021e7618`) and the bit-18 block: the code tests action number `0x82`, reads
+   the target's guard level at `[combatant + 0x138] + 0x21`, and when it is **not 3** writes
+   `0x3f800000` (1.0) into the damage. It is an assignment, not a multiplier: levels 1 and 2
+   (×0.5, ×0.1) are overwritten by the 1.0, while a full guard (level 3, ×0.0) keeps its 0 and
+   leaves the coin below to give 0 or 1; the record's `+0x1C` cap of 1 holds every path to 1.
+   The record carries rider `20` (`0x14`). **Rider 20 is an instant-death effect**, not a
+   marker: the kind-1 handler (`ov_024::021da9e0`) dispatches it only on a clean hit (`rider ==
+   0x14` takes the accuracy answer as its flag), and its table entry (`0x021ff450`, slot 20 →
+   `func_ov024_021e4604`) draws `NextRandomMax(100)` against **12.5%** scaled by the target's
+   added-effect resistance over 100 (`[status + 0x48]`, copied from `mon_btldata +0x4A` by
+   `func_02089630` → `func_02082d38`; 0 on all 438 records), **12.5% flat on a metal body**, or
+   **100% on a critical** (`0x021e4640`–`0x021e46e0`). A draw below the chance defeats the
+   target through `ApplyDamage` (`ov_000::0215a004`, `0xffff`); a target holding `+0x14` bit 22
+   is left at **1 HP** and the bit is cleared (`func_02088b34`, `0x021e4700`–`0x021e4760`).
+   Four kind-1 records carry the rider: Pressure Pointer 71 (still refused on damage handler
+   11), Assassin's Stab 78, Needle Shot 130 and 282. A non-metal target whose resistance byte
+   is 0 spends no draw, so in practice only a metal body opens the roll. The kernel models the
+   draw, both HP arms and the resistance; what sets the bit-22 guard is **[unknown]**, and the
+   resolver does not write the cleared bit back (it reads its fighters, like tension).
+   Every other rider stays refused.
    The same bit 10 also **auto-hits** (`RollAccuracy`, `ov_000::02156648`, `0x02156814`–`0x02156830`):
    after its die of 100 (`NextRandomMax(100)` at `0x021567d4`) and before the scaling accuracy
    (`0x02156868`) and the spoilt action's die of eight (`0x02156a90`), a party attacker whose
@@ -607,26 +630,32 @@ decompilation and its disassembly (evidence `build/evidence/v4-metal-rules/accur
    `bne 0x02156ae4` (the function's return), with the `0x10000` trait gate and the accuracy block
    after it. A dazzled needle user's spoilt (`+0x10` bit 3) action therefore never misses
    (`build/evidence/v4-needle-accuracy/`).
-7. **What stays refused or absent.** The records of Metal Slash (64), Needle Shot (130),
-   Metalicker (126) and Quadraslash (517) carry damage handler 2 / rider 20 / handler 66: they are
-   refused by **those** rules now (`Unsupported::DamageHandler`, `Unsupported::Rider`), not by
-   number. The metal rules themselves are modelled, and the "+x against metal" and needle flags
+7. **What stays refused or absent.** The records of Metal Slash (64), Metalicker (126) and
+   Quadraslash (517) carry damage handler 2 / handler 66: they are refused by **that** rule now
+   (`Unsupported::DamageHandler`), not by number; Needle Shot (130) is modelled with its
+   number-keyed `1.0` and its instant-death rider (point 6). The
+   metal rules themselves are modelled, and the "+x against metal" and needle flags
    are the `Fighter` inputs `metal_bonus` and `poison_needle`, filled from the equipped weapon's
    record by `Character::fighter` (`party.rs`, `func_ov017_021b3780` + `func_02085128` /
    `func_020851d8`). Still absent, named: action `0xDB`'s zeroing
    without the aim gate (its reach 8 is refused anyway); action `0x61`'s second blow, which
    bypasses the whole accuracy roll (`ResolveAction`'s `param_7`, so it would hit a metal body at
-   full damage); Needle Shot's `1.0` when the target's guard level is not 3 (its rider is refused
-   first); the combo gate's second bit (`+0x2C` bit 26 as well as 27); and the metal-only
+   full damage); the combo gate's second bit (`+0x2C` bit 26 as well as 27); and the metal-only
    re-multiply by a weapon's element on a metal body, which tension alone reaches (refused).
 
 Tests: `battle/tests.rs` (the miss, the 0/1 the coin leaves, the critical, the two exemptions,
+Needle Shot's guard-0..3 rule (`needle_shot_deals_one_below_a_full_guard_and_the_coin_at_it`),
+the instant-death rider (`the_instant_death_rider_draws_for_a_metal_body_or_a_resistance`:
+no draw without metal or a resistance, the 12.5% on a metal body, the critical's 100%, the
+1-HP guard arm), `quadraslash_is_spared_and_needle_shot_deals_one_and_metal_slash_deals_one_or_two`,
 `1 + random(2)`, the aim gate, the two weapon flags, and
 `the_poison_needle_auto_hits_after_the_die_of_one_hundred_before_the_die_of_eight` — a dazzled
 needle bearer lands on every seed where a dazzled copper-sword hero misses on the die of eight,
 with the generator walked by hand: five draws, the die of 100 present, the die of eight absent),
 `tests/battle_rom.rs::the_metal_body_rules_read_the_rom_records` (monster 3 the metal slime and
-monster 1 the slime, Frizz's miss, the four refusals by name, action `0x150`'s miss) and
+monster 1 the slime, Frizz's miss, the three refusals by handler, Needle Shot's record and its
+guard-0..3 amounts, the rider's 0 resistance on all 438 records and the metal-only kill, actions
+71/78/282, action `0x150`'s miss) and
 `tests/battle_rom.rs::the_equipped_weapon_sets_the_metal_and_needle_flags` (the seven bit-4 ids
 and 19057 over the 1,423 records, the copper sword's two false flags, the metal weapon's and the
 needle's, and the needle's exactly-1 blow through the party's adapter), and

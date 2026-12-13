@@ -172,6 +172,16 @@ pub struct Fighter {
     /// carrying `+0x10` bit 18, and there it also **auto-hits** before the spoilt die of eight
     /// (`RollAccuracy`, `ov_000::02156648`).
     pub poison_needle: bool,
+    /// The instant-death resistance the rider 20 reads (`[status + 0x48]`, in hundredths: 0
+    /// immune, 100 whole). `func_02089630` copies the monster's `mon_btldata +0x40` block (22
+    /// bytes) to `[status + 0x3E]`, so the byte is `mon_btldata +0x4A`; it is 0 on every record
+    /// of this ROM. A party fighter keeps 0.
+    pub instant_death_resistance: u8,
+    /// `[status + 0x14]` bit 22 (`0x400000`): the instant-death rider leaves the target at 1 HP
+    /// instead of defeating it and clears the bit (`func_02088b14` sets it, `func_02088b34`
+    /// clears it). What sets it is **[unknown]**; the kernel reads it as an input and does not
+    /// write the cleared bit back (the resolver reads its fighters).
+    pub instant_death_guard: bool,
 }
 
 impl Fighter {
@@ -206,6 +216,8 @@ impl Fighter {
             weapon_reach: WeaponReach::One,
             metal_bonus: false,
             poison_needle: false,
+            instant_death_resistance: 0,
+            instant_death_guard: false,
         }
     }
 
@@ -336,7 +348,8 @@ pub struct Action {
     pub chains_combo: bool,
     /// Where the amount comes from.
     pub amount: Amount,
-    /// `+0x18` bits 0–4: what rides on its blow. Refused above 0.
+    /// `+0x18` bits 0–4: what rides on its blow. Slot 20 (`0x14`) is the instant-death rider,
+    /// modelled for kind 1; every other rider is refused.
     pub rider: u8,
     /// `+0x18` bits 18–26: its damage handler. Refused above 0.
     pub damage_handler: u16,
@@ -547,11 +560,17 @@ impl Error for Unsupported {}
 /// `0x20B`, `0x20C`).
 ///
 /// Metal Slash `0x40`, Metalicker `0x7E`, Needle Shot `0x82` and Quadraslash `0x205` left this
-/// list with the metal rules (`docs/re/battle.md`): their records are still refused, by name, on
-/// the damage handler they carry (`2` on 64 and 126, `66` on 517) or their rider (`20` on 130).
+/// list with the metal rules (`docs/re/battle.md`). Metal Slash, Metalicker and Quadraslash are
+/// still refused on the damage handler they carry (`2` on 64 and 126, `66` on 517); Needle Shot
+/// is modelled, its rider `20` being the instant-death rider the kind-1 handler dispatches.
 const SPECIAL_ACTIONS: [u16; 10] = [
     0x1B, 0x48, 0x70, 0xAF, 0x79, 0x395, 0x1FF, 0x200, 0x20B, 0x20C,
 ];
+
+/// The rider slot the kind-1 handler (`ov_024::021da9e0`) dispatches only on a clean hit:
+/// slot 20 (`0x14`) is the instant-death effect (`func_ov024_021e4604`), whose chance the
+/// resolver models in `resolve::roll_instant_death`. Every other rider stays refused.
+pub(crate) const RIDER_INSTANT_DEATH: u8 = 20;
 
 /// The actions whose kind 15 sets the tension level outright rather than adding to it: 0x151 and
 /// 0x152 (`ov_024::021dc93c`, `0x021dcec8`/`0x021dcecc`). Their `+0x30` short is the level to
@@ -577,7 +596,7 @@ pub fn validate(actor: &Fighter, action: &Action, targets: &[Fighter]) -> Result
     if action.damage_handler != 0 {
         return Err(Unsupported::DamageHandler(action.damage_handler));
     }
-    if action.rider != 0 {
+    if action.rider != 0 && action.rider != RIDER_INSTANT_DEATH {
         return Err(Unsupported::Rider(action.rider));
     }
     if action.scales_accuracy && actor.side != Side::Monster {

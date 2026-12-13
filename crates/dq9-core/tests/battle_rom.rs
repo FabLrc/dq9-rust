@@ -1087,8 +1087,9 @@ fn the_grudge_bit_and_the_enrage_triggers_count_on_the_rom() {
 /// The metal body on the ROM's own records (`docs/re/battle.md`, "The metal body"): monster 3
 /// (metal slime, `mon_data` `+0x0A` bit 12) takes 0 or 1 from the plain Attack and its 8 from a
 /// critical, while slime 1 takes the blow; Frizz, which carries no `+0x10` bit 24, misses it;
-/// the exempt actions keep their damage; and the records of Metal Slash, Needle Shot and
-/// Quadraslash are still refused, by the handler or the rider that is not modelled.
+/// the exempt actions keep their damage; Metal Slash, Metalicker and Quadraslash are still
+/// refused by the handler they carry; and Needle Shot is modelled, its rider 20 being the kind-1
+/// handler's no-effect sentinel and its number-keyed `1.0` holding it at 1 below a full guard.
 #[test]
 fn the_metal_body_rules_read_the_rom_records() {
     let Some(bytes) = testrom::load() else { return };
@@ -1192,7 +1193,7 @@ fn the_metal_body_rules_read_the_rom_records() {
     );
 
     // The exemptions: Quadraslash keeps its damage and is refused on its damage handler alone;
-    // Needle Shot on its rider; Metal Slash and Metalicker on theirs.
+    // Metal Slash and Metalicker on theirs. Needle Shot is modelled.
     let quadraslash = tables.actions.skill(0x205).unwrap().action.unwrap();
     assert!(quadraslash.works_on_metal && quadraslash.aims_at_opponents);
     assert_eq!(
@@ -1205,13 +1206,118 @@ fn the_metal_body_rules_read_the_rom_records() {
     );
     let needle_shot = tables.actions.skill(0x82).unwrap().action.unwrap();
     assert_eq!(
+        (
+            needle_shot.rider,
+            needle_shot.max_damage,
+            needle_shot.halved_by_defending,
+        ),
+        (20, 1, true),
+        "the record `dq9re action 130` reads"
+    );
+    assert!(
         validate(
             &hero.fighter,
             &needle_shot,
             std::slice::from_ref(&metal_target)
-        ),
-        Err(Unsupported::Rider(20))
+        )
+        .is_ok(),
+        "rider 20 is the instant-death rider the kind-1 handler dispatches"
     );
+    // `CalculateFinalDamage` (`0x021e7688`–`0x021e769c`): exactly 1 below a full guard, even
+    // though the hero's blow against the metal slime's 256 defence bases at 0.
+    for guard in 0..=2 {
+        let mut target = metal_target.clone();
+        target.guard_level = guard;
+        let outcome = resolve_action(
+            &mut Random::new(3),
+            &hero.fighter,
+            &needle_shot,
+            std::slice::from_ref(&target),
+            0,
+        )
+        .unwrap();
+        assert_eq!(outcome.targets[0].amount, 1, "guard {guard}");
+    }
+    // A full guard keeps the 0 the guard factor leaves. On the slime (whose landing element 11
+    // is not immune, unlike the metal slime's 0) the coin then gives 0 or 1.
+    let mut full_guard = slime_target.clone();
+    full_guard.guard_level = 3;
+    let mut seen = [false; 2];
+    for seed in 0..40u64 {
+        let outcome = resolve_action(
+            &mut Random::new(seed),
+            &hero.fighter,
+            &needle_shot,
+            std::slice::from_ref(&full_guard),
+            0,
+        )
+        .unwrap();
+        seen[outcome.targets[0].amount as usize] = true;
+    }
+    assert_eq!(seen, [true, true], "guard 3 leaves the coin's 0 or 1");
+    // Rider 20 (`func_ov024_021e4604`): the added-effect block at `mon_btldata +0x40` is 0 on
+    // all 438 records, so only the metal gate opens the die of 100 — the metal slime dies on
+    // some seeds while the ordinary 1 alone would leave it at 3, and the slime never dies.
+    assert!(
+        tables
+            .monsters
+            .monsters
+            .iter()
+            .all(|m| m.instant_death_resistance() == 0),
+        "mon_btldata +0x4A is 0 on every record"
+    );
+    let (mut killed, mut survived) = (0, 0);
+    for seed in 0..200u64 {
+        let outcome = resolve_action(
+            &mut Random::new(seed),
+            &hero.fighter,
+            &needle_shot,
+            std::slice::from_ref(&metal_target),
+            0,
+        )
+        .unwrap();
+        if outcome.targets[0].hp_after == 0 {
+            killed += 1;
+        } else {
+            survived += 1;
+        }
+    }
+    assert!(
+        killed > 0 && survived > 0,
+        "the metal gate's 12.5%: {killed} killed, {survived} survived"
+    );
+    for seed in 0..200u64 {
+        let outcome = resolve_action(
+            &mut Random::new(seed),
+            &hero.fighter,
+            &needle_shot,
+            std::slice::from_ref(&slime_target),
+            0,
+        )
+        .unwrap();
+        assert!(
+            outcome.targets[0].hp_after > 0,
+            "seed {seed}: no rider die on a non-metal body"
+        );
+    }
+    // The other rider-20 records: Pressure Pointer 71 still carries damage handler 11, while
+    // Assassin's Stab 78 and 282 validate like Needle Shot.
+    let pressure = tables.actions.skill(71).unwrap().action.unwrap();
+    assert_eq!(
+        validate(
+            &hero.fighter,
+            &pressure,
+            std::slice::from_ref(&metal_target)
+        ),
+        Err(Unsupported::DamageHandler(11))
+    );
+    for number in [78u16, 282] {
+        let action = tables.actions.skill(number).unwrap().action.unwrap();
+        assert!(
+            validate(&hero.fighter, &action, std::slice::from_ref(&metal_target)).is_ok(),
+            "action {number} with rider 20"
+        );
+    }
     for number in [0x40u16, 0x7E] {
         let slasher = tables.actions.skill(number).unwrap().action.unwrap();
         assert_eq!(
