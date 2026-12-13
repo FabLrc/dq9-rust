@@ -468,7 +468,9 @@ list of record indices: it is the member object id for each position.
 | `+0x50` (u32), `+0x54` (u16) | `+0x950`, `+0x954` | current vocation (used to load the vocation file, `0x02082fd4`); [unknown] |
 | `+0x58` (13 × 12) | `+0x850` | seeds |
 | `+0xf4` (u16) | `+0x564` | free points |
-| `+0xf6` (27), `+0x111` (9), `+0x11a` (0x24) | `+0x464`, `+0x910`, `+0x8ec` | skills / masteries [hypothesis] |
+| `+0xf6` (27) | `+0x464` | **points invested per skill tree**, indexed by tree number: entries 1–26 are the trees of `skilltable.bin`, **entry 0 (the 27th byte) belongs to no tree** and is 0 on the four demo members; typed by `Character::skill_tree_points` / `set_skill_tree_points`, ≤ 100 (`docs/re/battle-data.md`, "What a member has learned") |
+| `+0x111` (9) | `+0x910` | masteries [hypothesis]; not typed |
+| `+0x11a` (0x24) | `+0x8ec` | learned skill panels, one bit per panel; typed by `proficiency_flags`. The walk from `+0xf6` reproduces every bit but a few extras granted elsewhere (demo: 8, 1, 1 and 1) |
 | `+0x13e` bits 0-2 | `+0x18` bits 0-2 (set, never cleared) | [unknown] |
 | `+0x13f` bits 3-7 | `+0x94c` | [unknown] (5 in the demo) |
 | `+0x140` (name) | `+0x3c`, text (glyph indices converted by `func_02042774`) | name |
@@ -565,7 +567,7 @@ contract is stated on `seal` and checked by `a_write_without_a_seal_reports_a_ba
 | event block | `event_flags_mut` → `set_current_track`; `track_mut` → chapter / step / substep / chapter flags / step flags; `set_global_flag` (`story` applies the `0x6fa` shift of `Flags_TestExt`) |
 | party | `set_standby_count`, `set_party_count`, `set_party_order`, `set_held_item`, `set_held_items` |
 | money and counters | `set_gold_on_hand`, `set_gold_in_bank`, `set_mini_medals`, `set_visited_locations`, `set_special_guests`, `set_party_tricks`, `set_unlocked_vocations` |
-| character | `character_mut(i)` → `set_name_raw`, `set_vocation`, `set_level`, `set_revocations`, `set_experience`, `set_seed`, `set_unallocated_skill_points`, `set_proficiency_flags`, `set_equipment`, `set_face` / `set_face_item`, `set_hair_style` / `set_hair_item`, `set_gender`, `set_skin_color`, `set_eye_color`, `set_hair_color`, `set_body` |
+| character | `character_mut(i)` → `set_name_raw`, `set_vocation`, `set_level`, `set_revocations`, `set_experience`, `set_seed`, `set_unallocated_skill_points`, `set_proficiency_flags`, `set_skill_tree_points` / `set_skill_tree_point`, `set_equipment`, `set_face` / `set_face_item`, `set_hair_style` / `set_hair_item`, `set_gender`, `set_skin_color`, `set_eye_color`, `set_hair_color`, `set_body` |
 | character health | `set_hp`, `set_mp` (current, fields 7 and 8), `set_max_hp`, `set_max_mp` (fields 9 and 10), `stat_field(f)` to read any of the fourteen |
 
 Not writable: the version string at `slot+24` (a format marker — the game rejects `save011`
@@ -640,7 +642,7 @@ save test runs when `DQ9_SAVE` names one).
 | quest nibbles (`set_quest`, 204) | event block `+0x2cc`, `0x66` | the event block's quest quartets |
 | current track (`set_current_track`) | event block `+0x332` | the event block's selector |
 | party count (`set_party_count`) | 7577 | `party.members.len()` (at most 4) |
-| members (`character_mut`): name glyphs, sex, face, hair, hair colour, skin tone, eye colour and body (`set_face_item`/`set_hair_item`/`set_hair_color`/`set_skin_color`/`set_eye_color`/`set_body`), vocation, 13 levels, 13 experiences, equipment, skill points, skill panel bytes, current HP and MP and their maxima (`set_hp`/`set_mp`/`set_max_hp`/`set_max_mp`, 10-bit fields 7/8 and 9/10 of `+0x14c`) | records `136 + 572 n` | `party.members`, records `standby_count + i` |
+| members (`character_mut`): name glyphs, sex, face, hair, hair colour, skin tone, eye colour and body (`set_face_item`/`set_hair_item`/`set_hair_color`/`set_skin_color`/`set_eye_color`/`set_body`), vocation, 13 levels, 13 experiences, equipment, skill points, the 27 skill-tree bytes (`+0xF6`), skill panel bytes, current HP and MP and their maxima (`set_hp`/`set_mp`/`set_max_hp`/`set_max_mp`, 10-bit fields 7/8 and 9/10 of `+0x14c`) | records `136 + 572 n` | `party.members`, records `standby_count + i` |
 | held items (`set_held_items`) | `7578 + 18 i` | `member.held_items` |
 | bag (`set_bag`: capacity, ids, quantities) | `7652`, `0x1d4` bytes | `party.bag` |
 | gold (`set_gold_on_hand`) | 11448 | `party.gold` |

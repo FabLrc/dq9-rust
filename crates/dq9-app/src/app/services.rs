@@ -34,6 +34,7 @@ mod actions;
 pub(crate) mod containers;
 mod draw;
 mod open;
+mod skillup;
 mod tables;
 mod transfer;
 use self::actions::{heal_targets, step_living};
@@ -95,8 +96,11 @@ enum Screen {
     Stats,
     Spells,
     /// The field menu's Misc. list (`ov_002::02166168`): the nine entries of the original,
-    /// of which only Quick Save is modelled.
+    /// of which only Allocate Skill Points and Quick Save are modelled.
     Misc,
+    /// Misc. → Allocate Skill Points (`ov_013`): the leader's pool spent on the five trees of
+    /// the vocation ([`skillup`]).
+    SkillUp,
     Targets,
     Shop,
     Inn,
@@ -340,6 +344,9 @@ pub struct Services {
     equipment_messages: Option<BTreeMap<u16, Vec<u8>>>,
     /// The field menu's Misc. words (`data/bin/menu/str_tm.gp2`), by message number.
     misc: Option<BTreeMap<u16, Vec<u8>>>,
+    /// The words and vocation table of the skill-point screen, and its state while it is open.
+    skillup_words: Option<Box<skillup::Words>>,
+    skillup: Option<skillup::State>,
     screen: Screen,
     cursor: usize,
     /// The bag item waiting for its held slot.
@@ -374,6 +381,7 @@ impl Services {
         self.notice = None;
         self.priest = None;
         self.confession = None;
+        self.skillup = None;
         self.pending = None;
         self.held_item = None;
         self.cursor = 0;
@@ -604,7 +612,12 @@ impl Services {
                 }
                 Effect::None
             }
+            Screen::SkillUp => self.press_skillup(button, party),
             Screen::Misc => {
+                if self.cursor == misc_line::ALLOCATE_ROW && matches!(button, Button::Confirm) {
+                    self.open_skillup(party);
+                    return Effect::None;
+                }
                 if self.cursor == misc_line::QUICK_SAVE_ROW && matches!(button, Button::Confirm) {
                     let text = self.misc_message(misc_line::ASK);
                     self.notice = Some(Notice {
@@ -1279,11 +1292,15 @@ impl Services {
         Effect::None
     }
 
-    /// Left/right on a screen: switches the shop between buying and selling.
+    /// Left/right on a screen: switches the shop between buying and selling, or takes back and
+    /// adds a skill point.
     pub fn side(&mut self, right: bool) {
         if self.screen == Screen::Shop {
             self.shop_mode = if right { ShopMode::Sell } else { ShopMode::Buy };
             self.cursor = 0;
+        }
+        if self.screen == Screen::SkillUp {
+            self.skillup_side(right);
         }
     }
 
@@ -1342,7 +1359,8 @@ impl Services {
     }
 
     /// The Misc. screen's rows, in the original's order: the ROM's label, whether the entry
-    /// has a handler in this build (only Quick Save does) and its description (4020 + code,
+    /// has a write handler in this build (only Quick Save; Allocate Skill Points opens a screen and
+    /// the window draws it enabled too) and its description (4020 + code,
     /// the file having no 4026).
     pub(super) fn misc_rows(&self) -> Vec<(Vec<u8>, bool, Vec<u8>)> {
         (0..MISC_ROWS)
@@ -1512,7 +1530,8 @@ const MENU: [(&[u8], Screen); 6] = [
 /// The Misc. screen's entries, in the original's order: `ov_002::02166168` switches on the
 /// chosen entry code, 0 to 8, and the labels are messages 4001..=4009 of
 /// `data/bin/menu/str_tm.gp2` (4000 is the list's title). Only code 7, **Quick Save**, has a
-/// handler in this build; the others draw greyed.
+/// handler in this build, and code 2, **Allocate Skill Points**, the screen of [`skillup`]; the
+/// others draw greyed.
 const MISC_ROWS: usize = 9;
 
 /// The Misc. file's message numbers (`data/bin/menu/str_tm.gp2`, `str_tm_en.nat`).
@@ -1524,6 +1543,8 @@ pub(crate) mod misc_line {
     /// The first row's description; entry code `c` reads `DESCRIPTION_BASE + c` (code 6 has
     /// no description: the file skips 4026).
     pub const DESCRIPTION_BASE: u16 = 4020;
+    /// Entry code of Allocate Skill Points: 2, label 4003, description 4022.
+    pub const ALLOCATE_ROW: usize = 2;
     /// Entry code of Quick Save: 7, label 4008, description 4027.
     pub const QUICK_SAVE_ROW: usize = 7;
     /// The question the entry asks (`ov_002::02169efc`, sub-state 0).

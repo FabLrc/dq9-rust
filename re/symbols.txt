@@ -1059,3 +1059,13 @@ ov_017::021c17fc Field_ProfileTask       # DQ9Recompiled dq9_arm9_ov017.toml: Pr
 ov_023::021f44d0 Battle_GoldShare        # DQ9Recompiled dq9_arm9_ov023.toml: won battle's gold share, u32(+0x58c4) x u16(+0x58cc) / u16(+0x58ce)
 ov_023::021f5150 Battle_ApplyRewards     # DQ9Recompiled dq9_arm9_ov023.toml: adds each slot's EXP to its current vocation and the gold share to the party
 ov_023::021f68dc Title_UpdateWidgets     # DQ9Recompiled dq9_arm9_ov023.toml: title scene widget step: the string table and the logo
+
+# --- Skill points (docs/re/battle-data.md, "Spending skill points") ---
+0x02083adc Member_LearnPanel          # sets bit p of the member's learned-panel array (+0x8EC)
+0x02083b10 Member_HasPanel            # tests bit p of +0x8EC
+0x0209a688 SkillPanels_ClaimOwned     # the ownership walk: 26 groups of 11 skilltable records, points per tree at +0x464; sets and lists the newly owned panels
+0x020dd12c Vocation_SkillTree         # table[vocation * 5 + slot] -> tree number (vocation 1..12, five slots)
+ov_013::021847c4 SkillUp_Update       # the allocation screen's per-frame step: state 0 load, 1 add/remove points, 2..4 prompts
+ov_013::02184b4c SkillUp_LoadMember   # pool (+0x564), vocation, per-tree totals (+0x464 by the vocation's trees) into the screen
+ov_013::02184c8c SkillUp_CommitMember # writes the pool and the five tree totals (base + added) back into the member
+ov_013::02186160 SkillUp_AddPoints    # state 1: right adds a point (tree < 100, pool > 0), left/B takes one back

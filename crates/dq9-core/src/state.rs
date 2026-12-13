@@ -587,6 +587,9 @@ impl GameState {
                 }
                 ranges.push(saved.set_unallocated_skill_points(member.skill_points));
                 ranges.push(saved.set_proficiency_flags(&member.skill_panels));
+                // The per-tree points the ownership walk derives the panels from (`+0xF6`,
+                // `func_020830cc`'s 27-byte copy of the member's `+0x464`).
+                ranges.push(saved.set_skill_tree_points(&member.skill_trees));
                 // The record carries the member's current HP and MP (fields 7/8 of
                 // `+0x14c`) and its maxima (fields 9/10): `func_020830cc` writes
                 // `+0x1c`/`+0x1e` and `+0x6c`/`+0x6e` there, and `PartyMember_LoadRecord`
@@ -883,6 +886,7 @@ mod tests {
             hero.set_equipment(EquipSlot::Head, 9_001);
             hero.set_unallocated_skill_points(12);
             hero.set_proficiency_flags(&[0b1, 0, 0b10]);
+            hero.set_skill_tree_points(&[0, 12, 0, 7]);
             slot.set_held_items(0, &[1, 2, 3, NO_ITEM, 5, 6, NO_ITEM, 8])
                 .unwrap();
             slot.set_bag(&[(Some(1), 3), (Some(2), 1), (None, 0), (None, 0)])
@@ -918,6 +922,39 @@ mod tests {
         };
         assert!(!ranges.is_empty(), "the binding wrote nothing");
         assert_eq!(rewritten.as_bytes(), &bytes[..]);
+    }
+
+    /// A spend survives the slot: the pool, the tree totals and the learned bits a member holds
+    /// are written to `+0xF4`, `+0xF6` and `+0x11A`, and a reload reads them back (`j5-skill-points`).
+    #[test]
+    fn a_spend_round_trips_through_the_slot() {
+        let bytes = played_save();
+        let mut state = GameState::from_save(&Save::parse(&bytes).unwrap()).unwrap();
+        let hero = &mut state.party.members[0];
+        assert_eq!(
+            (hero.skill_points, hero.skill_trees[1], hero.skill_trees[3]),
+            (12, 12, 7)
+        );
+        hero.skill_points = 5;
+        hero.skill_trees[26] = 100;
+        hero.learn_skill_panel(285);
+        let (points, trees, panels) = (hero.skill_points, hero.skill_trees, hero.skill_panels);
+        let mut save = Save::parse(&bytes).unwrap();
+        {
+            let mut slot = save.slot_mut(0).unwrap();
+            state.write_into(&mut slot).unwrap();
+            slot.seal();
+        }
+        let record = save.slot(0).unwrap().character(0).unwrap();
+        assert_eq!(record.unallocated_skill_points(), 5);
+        assert_eq!(record.skill_tree_point(26), Some(100));
+        let reloaded = GameState::from_save(&save).unwrap();
+        let hero = &reloaded.party.members[0];
+        assert_eq!(
+            (hero.skill_points, hero.skill_trees, hero.skill_panels),
+            (points, trees, panels)
+        );
+        assert!(hero.has_skill_panel(285) && hero.has_skill_panel(0) && hero.has_skill_panel(17));
     }
 
     /// The live member's look is what the record keeps: `func_020830cc` writes the 28 bytes

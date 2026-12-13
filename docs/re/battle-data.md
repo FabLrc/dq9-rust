@@ -180,26 +180,121 @@ twelve-byte record (wiki *Skill-Panels*, "How it was found").
 | 4 | what it gives | 1 an ability; 0 its message alone, 2 attack, 3 critical rate, 4 may equip the tree's weapon, 5 block, 6–10 the five attributes, 11–12 max HP/MP, 13 MP absorption, 14 evasion, 15–16 magical mending/might, 17 spell critical — **INFERRED** from the `str_gskl` message each value goes with |
 | 5 | how much (the message's `<val_1>`) | — |
 | 6 | a second action | non-zero on ten panels, all field-usable; equals value 3 on eight — **INFERRED** the out-of-battle form |
-| 7 | a second 0–286 index | unique, eleven to a tree, ordering the trees differently; **not established** which consumer reads it |
+| 7 | a second 0–286 index | unique; equals the record's **file position** on all 286 tree records (`skill_rom.rs`); the in-memory record has no field for it (`0x0209a114` stores values 0–6 and 8, see below) |
 | 8 | the `str_gskl` message shown when bought | 1 to 23; 0 on the tree-0 record |
 
 The cost-0 panel is **eleventh** in every tree in file order; the ownership walk
-(`0x0209a678`) stops at the hundred-point panel, so the eleventh and its ability are never
+(`0x0209a688`) stops at the hundred-point panel, so the eleventh and its ability are never
 reached (wiki *Skill-Panels*, "The eleventh panel is unreachable"). The one tree-0 record is
 outside that walk; Patty's event sets its bit (wiki *Party*).
+
+**The file's shape the walk relies on** (`crates/dq9-core/tests/skill_rom.rs`, checked on the
+287 records): 26 groups of eleven records in file order, **each group one tree but the groups
+are not in tree order** (group 4 is not tree 5); costs strictly ascend over a group's first ten
+and the tenth costs 100; the eleventh costs 0; the ids of a group are one block of eleven
+consecutive ids (`11 k ..= 11 k + 10`) **in a permuted order**, and the blocks are not in tree
+order either (tree 4's is 55–65). So the walk sets bits by the record's **id**, never by its
+position, and the cost is a **cumulative threshold**: a panel is owned once the tree's total
+reaches its cost.
+
+The load handler `0x0209a114` (USA `func_0209a104`) packs a record into twelve bytes: `+0` bits
+0–10 the id, bits 11–15 value 4 (what it gives); `+2` value 3 (the action); `+4` bits 0–4 the
+tree, bits 5–11 the cost, bits 12–19 value 5 (how much), bits 20–24 value 8 (the message);
+`+8` value 6; `+10` value 7. The walk reads exactly the id, the tree and the cost.
 
 ### What a member has learned
 
 The learned panels are a **36-byte bit array** in the character record at `+0x11A`
 (`dq9_formats::save::Character::proficiency_flags`); the original keeps the same array per
-character at `live+0x8EC` and the record sync copies it (`0x02083acc`). Bit `p % 8` of byte
-`p / 8` is panel `p`. Checked on the demo save (`build/sav/demo.sav`, four members): the bits
-match the tree-point ownership walk (character 0: 135 of 143 panels; the eight extras are
-granted outside the walk, panel 286 "Egg On" among them), so the array — not the walk — is
-what the battle reads. `dq9_core::party::Character::skill_panels` carries it.
+character at `live+0x8EC` and the record sync copies it (`func_02083acc` sets bit `p % 8` of byte
+`p / 8`, `func_02083b00` tests it; EU `0x02083adc`, `0x02083b10`). Bit `p % 8` of byte `p / 8`
+is panel `p`. `dq9_core::party::Character::skill_panels` carries it.
 
-**Unknown**: whether character creation grants panels (a new game's hero has none in this
-port, its array starts zero); which events set bits besides Patty's; what value 7 orders.
+**The tree points.** The record's `+0xF6` holds **27 bytes**, copied to the member's `+0x464` by
+`func_02082d6c` (`0x1b` iterations) and back by `func_020830cc`
+(`dq9_formats::save::Character::skill_tree_points`, `dq9_core::party::Character::skill_trees`).
+The array is **indexed by tree number**: entry `t` is the points invested in tree `t`
+(`skilltable.bin` value 1, 1 to 26); the walk reads `+0x464 + tree`. **Entry 0 is the 27th byte**:
+the tree-numbered array has 27 entries for 26 trees, entry 0 belongs to the one panel outside
+every tree (Egg On), which the walk never visits, and it is 0 on all four demo members. Values
+run 0 to 100 (the screen's cap); the demo's include 4, 8, 22, 30, 42 and 68.
+
+**The ownership walk `func_0209a678`** (`0x0209a688`; `dq9_core::skillup::owned`,
+`learn_owned`). For each of the 26 groups of eleven records: take the group's first record's
+tree `t` and `p = +0x464[t]`; count the leading records whose cost is below `p`, plus one when the
+next record's cost **equals** `p`; for each of those, if the member's bit for the record's id is
+clear (`func_02083b00`), set it (`func_02083acc`) and append the id to the caller's list (at most
+55 entries, `0x6e` bytes); return the count. It is run by the field menu after the allocation
+screen (`ov_002::02168354`, after `ov_013::02184c8c`) and by the level-up window of
+`ov_023` (`0x021f0a5c` area, `func_0209a678(piVar10 + 0x3a, …)`): the returned list is what is
+announced. A scan that passes every cost of a group keeps reading the next group's records (the
+original does not stop at 11); the screen caps a tree at 100 and the tenth costs 100, so that
+never happens and the port stays inside the group.
+
+**Checked on the demo save** (`build/sav/demo.sav`, four members;
+`skill_rom::the_demo_save_tree_points_reproduce_the_learned_panels`, evidence
+`build/evidence/j5-skill-points/skill_rom-demo-save.log`, sha256 in the evidence manifest):
+every panel the walk owns from `+0xF6` is learned in `+0x11A`, and **every other learned panel is
+an extra granted outside the walk**:
+
+| member | panels owned by the walk | learned | extras (panel ids) |
+|---:|---:|---:|---|
+| 0 | 135 | 143 | 40, 109, 164, 175, 230, 263, 285, 286 |
+| 1 | 142 | 143 | 208 |
+| 2 | 151 | 152 | 153 |
+| 3 | 135 | 136 | 54 |
+
+Running the walk over a member's record again finds nothing new, so the bits are the walk's
+output plus the extras; the array — not the walk — is what the battle reads.
+
+**Unknown**: which events set the extras (Egg On, 286, is Patty's); whether character creation
+grants panels (a new game's hero has none in this port, its array starts zero); the 9 bytes at
+`+0x111` (`live+0x910`, set by `func_02083b60`, tested by `func_02083bc0`) are not typed here.
+
+### Spending skill points
+
+The screen is overlay 13 (`ov_013::021847c4` is its per-frame step; the field menu runs it from
+`ov_002::021682c0`…`02168354`, `ov_023` after a battle). **A spend adds points to a tree; it does
+not buy a panel.** What the code does:
+
+- `ov_013::02184b4c` loads the member: the pool (`+0x564`) into the screen's `+0x668`/`+0x66c`,
+  the vocation, and for each of **five slots** the tree number `func_020dd11c(vocation, slot)`
+  (EU `0x020dd12c`: `table[vocation * 5 + slot]`, vocations 1 to 12; vocation 0 returns 0) with
+  its current total `+0x464[tree]` into `+0x674 + 4 slot`; the cap is 100 (`+0x670`).
+- `ov_013::02186160` (state 1) reads the keys. A **repeat key** (`uRam021864ec`, whose literal is
+  not read here; the port maps Right) or the stylus on rectangle 11 adds a point to the selected
+  slot when the slot's total plus its added points is below 100, the slot is open
+  (`+0x69c + slot == 0`) and the pool minus all added points is above 0; **Left** (`0x20`), B
+  (`2`) or rectangle 10 takes one back, never below zero. The remaining pool is `pool − Σ added`.
+  A confirm key (`uRam021864e4`) leads to state 3, B with nothing added to state 4. The two
+  states ask a question (`ov_013::02185774`: state 4 message 1000, "Cancel skill point
+  allocation?"; state 3 the "End skill point allocation?" line, 1001): "Yes" in state 3 sets
+  `+0x664 = 1`, "Yes" in state 4 sets it to 0.
+- `ov_013::02184c8c` commits, only when `+0x664` is set (an ended allocation, not a cancelled one): pool `+0x564 := remaining`, and for each
+  slot `+0x464[tree] := total + added` (one byte).
+- The walk then runs (`ov_002::02168354`: `func_0209a678`, then `func_02083e28` recomputes the
+  member).
+
+**The five trees of each vocation** (ARM9 `0x020ee758`, five bytes a vocation, read through the
+literal at `0x020dd160`; `dq9_core::skillup::vocation_trees`, test
+`every_vocation_lists_five_trees`): vocation 1 `[1,2,3,13,15]`, 2 `[2,4,6,13,16]`,
+3 `[4,3,5,13,17]`, 4 `[7,6,8,14,18]`, 5 `[3,1,7,14,19]`, 6 `[1,5,8,13,20]`, 7 `[9,10,1,14,21]`,
+8 `[12,1,4,13,22]`, 9 `[10,2,4,13,23]`, 10 `[4,12,11,13,24]`, 11 `[8,5,11,13,25]`,
+12 `[11,9,12,14,26]`. The fifth slot is the vocation's own tree (15 to 26, once each). The tree
+names are `str_su` 101 to 126 ("Sword Skill" … "Ruggedness", `data/bin/menu/str_su.gp2`).
+
+`dq9_core::skillup::invest(member, table, tree, points)` is the screen's commit for one tree:
+refusals `NoPoints`, `InvalidTree` (0, past 26, or no panel in the table), `PoolShort`
+(more than the free pool) and `TreeFull` (past 100); on success the points move from the pool to
+`+0xF6[tree]` and the walk names the panels newly learned, each with its action. A **leap** that
+crosses several costs learns them all at once; the hundred-point panel is the last; the eleventh
+(cost 0) is never learned (`skill_rom::spending_on_the_real_table_learns_ten_panels_a_tree`: 26
+trees × 100 points learn exactly 260 panels). The pool cap `SKILL_POINTS_MAX` (2600) only bounds
+what a level grants; spending never raises the pool.
+
+**Port.** Misc. → Allocate Skill Points (`app/services/skillup.rs`, `docs/re/facility.md`)
+follows this for the leader. The learned panel's action reaches the battle through
+`Data::skills_known` (tests in `skillup/tests.rs`).
 
 ### The battle's Abilities menu
 

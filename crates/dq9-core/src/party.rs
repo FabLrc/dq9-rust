@@ -33,7 +33,8 @@ use dq9_formats::hero::{HeroLook, Sex};
 use dq9_formats::item::ItemStats;
 use dq9_formats::level::{LevelStat, LevelTables};
 use dq9_formats::save::{
-    Block, Character as SaveCharacter, EquipSlot, NAME_LEN, NO_ITEM, Slot, VOCATION_COUNT,
+    Block, Character as SaveCharacter, EquipSlot, NAME_LEN, NO_ITEM, SKILL_TREE_COUNT, Slot,
+    VOCATION_COUNT,
 };
 
 use crate::battle::model::{Fighter, Side, WeaponReach};
@@ -306,6 +307,10 @@ pub struct Character {
     /// ownership walk (`0x02083acc`, `docs/re/battle-data.md`); a new game starts with none
     /// **(the creation initialiser's bits are not read)**.
     pub skill_panels: [u8; SKILL_PANELS_BYTES],
+    /// The skill points invested in each tree (`+0xF6`, the member's `+0x464`), indexed by tree
+    /// number: entry `t` is tree `t` of `skilltable.bin`, 1 to 26 (entry 0 is read by nothing).
+    /// The ownership walk derives the learned panels from it ([`crate::skillup::owned`]).
+    pub skill_trees: [u8; SKILL_TREE_COUNT],
     /// The eight held items of the party slot (`7578 + 18 i`), [`NO_ITEM`] or 0 empty.
     pub held_items: [Option<u16>; HELD_ITEMS],
     /// Face, hair, appearance bits and the worn item bands, as the hero rig builds them
@@ -352,6 +357,7 @@ impl Character {
             equipment,
             skill_points: record.unallocated_skill_points(),
             skill_panels,
+            skill_trees: core::array::from_fn(|t| record.skill_tree_point(t).unwrap_or(0)),
             held_items: held.map(worn),
             look: HeroLook::from_character(record),
         }
@@ -387,6 +393,7 @@ impl Character {
             equipment,
             skill_points: 0,
             skill_panels: [0; SKILL_PANELS_BYTES],
+            skill_trees: [0; SKILL_TREE_COUNT],
             held_items: [None; HELD_ITEMS],
             look: HeroLook::new_game(),
         }
@@ -414,6 +421,22 @@ impl Character {
         self.skill_panels
             .get(place / 8)
             .is_some_and(|byte| byte >> (place % 8) & 1 != 0)
+    }
+
+    /// Sets the bit of skill panel `place` (`func_02083acc`); `false` when it was set already or
+    /// is past the array.
+    pub fn learn_skill_panel(&mut self, place: u16) -> bool {
+        if self.has_skill_panel(place) {
+            return false;
+        }
+        let place = usize::from(place);
+        match self.skill_panels.get_mut(place / 8) {
+            Some(byte) => {
+                *byte |= 1 << (place % 8);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Experience in `vocation`.

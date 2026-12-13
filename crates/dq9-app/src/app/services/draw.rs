@@ -166,8 +166,11 @@ impl Services {
                     &title_line
                 });
                 let misc = self.misc_rows();
-                for (label, enabled, _) in &misc {
-                    rows.push((label.clone(), *enabled));
+                for (code, (label, enabled, _)) in misc.iter().enumerate() {
+                    // Allocate Skill Points opens `skillup`'s screen: enabled, though it is not
+                    // the write `misc_rows` marks.
+                    let opens_screen = code == super::misc_line::ALLOCATE_ROW;
+                    rows.push((label.clone(), *enabled || opens_screen));
                 }
                 cursor = Some(self.cursor);
                 let mut description = misc
@@ -179,6 +182,13 @@ impl Services {
                 replace_tag(&mut description, b"<1>", b"'");
                 replace_tag(&mut description, b"<,>", b",");
                 footer = description;
+            }
+            Screen::SkillUp => {
+                let view = self.skillup_view();
+                title = view.title;
+                rows = view.rows;
+                cursor = Some(view.cursor);
+                footer = view.footer;
             }
             Screen::Items => {
                 title.extend_from_slice(

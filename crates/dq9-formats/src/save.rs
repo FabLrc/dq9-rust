@@ -95,12 +95,26 @@ const SEEDS: usize = 88;
 /// Three words of three 10-bit seeds per vocation.
 const SEED_STRIDE: usize = 12;
 const SKILL_POINTS: usize = 244;
+/// The per-tree skill points (`+0xF6`, 27 bytes), indexed by the skill tree number.
+const SKILL_TREES: usize = 246;
 const PROFICIENCY_FLAGS: usize = 282;
 const FACE: usize = 356;
 const HAIR_STYLE: usize = 358;
 const APPEARANCE: usize = 372;
 const HAIR_COLOR: usize = 373;
 const BODY: usize = 376;
+
+/// Entries of the record's skill-tree array (`+0xF6`): one byte per tree number, 0 to 26. The
+/// 26 trees of `skilltable.bin` are numbered 1 to 26; entry 0 belongs to no tree (the one panel
+/// outside every tree is numbered 0 and the ownership walk never reads it). Copied whole by
+/// `func_02082d6c` / `func_020830cc`, 27 bytes to the member's `+0x464`
+/// (`docs/re/battle-data.md`, "What a member has learned").
+pub const SKILL_TREE_COUNT: usize = 27;
+
+/// The most skill points a tree takes: the hundred-point panel is the last the ownership walk
+/// reaches, and the allocation screen refuses a hundred-and-first (`ov_013::021847c4`'s state 1,
+/// `ov_013::02186160`).
+pub const SKILL_TREE_MAX: u8 = 100;
 
 /// Bytes `Save_WriteStep` state 2 copies from slot 0 to slot 1 on a normal save (`0x6fe4`
 /// at `0x10` / `0x8010`): the used region after the first 16 bytes, up to `0x6ff4`. The
@@ -838,6 +852,19 @@ impl<'a> Character<'a> {
         u16_at(self.0, SKILL_POINTS)
     }
 
+    /// The skill points invested in each tree (`+0xF6`, [`SKILL_TREE_COUNT`] bytes): entry `t`
+    /// is tree `t` of `skilltable.bin`, 1 to 26, and entry 0 is never read by the game's
+    /// ownership walk. A point on a tree owns every panel of that tree whose cost is at most the
+    /// total; the learned-panel bits are derived from it (`func_0209a678`).
+    pub fn skill_tree_points(&self) -> &'a [u8] {
+        &self.0[SKILL_TREES..SKILL_TREES + SKILL_TREE_COUNT]
+    }
+
+    /// Skill points invested in `tree`, `None` past the 27 entries.
+    pub fn skill_tree_point(&self, tree: usize) -> Option<u8> {
+        (tree < SKILL_TREE_COUNT).then(|| self.0[SKILL_TREES + tree])
+    }
+
     /// 36 bytes of proficiency flags (`+282`); also holds the Zoom and Egg On bits
     /// **[hypothesis]** per the editor.
     pub fn proficiency_flags(&self) -> &'a [u8] {
@@ -1333,6 +1360,22 @@ impl CharacterMut<'_> {
     pub fn set_unallocated_skill_points(&mut self, points: u16) -> Range<usize> {
         put_u16(self.bytes, SKILL_POINTS, points);
         self.range(SKILL_POINTS, 2)
+    }
+
+    /// The 27 per-tree skill points ([`Character::skill_tree_points`]), at most 27 copied.
+    pub fn set_skill_tree_points(&mut self, points: &[u8]) -> Range<usize> {
+        let n = points.len().min(SKILL_TREE_COUNT);
+        self.bytes[SKILL_TREES..SKILL_TREES + n].copy_from_slice(&points[..n]);
+        self.range(SKILL_TREES, n)
+    }
+
+    /// Writes the points invested in one tree; `None` for a tree number past the 27 entries.
+    pub fn set_skill_tree_point(&mut self, tree: usize, points: u8) -> Option<Range<usize>> {
+        if tree >= SKILL_TREE_COUNT {
+            return None;
+        }
+        self.bytes[SKILL_TREES + tree] = points;
+        Some(self.range(SKILL_TREES + tree, 1))
     }
 
     /// Current HP: 10-bit field 7 of the stat block at `+0x14c`, the value
@@ -1990,6 +2033,34 @@ mod tests {
         );
         assert_eq!(c.seed(2, 9), None);
         assert_eq!(c.seed(13, 0), None);
+    }
+
+    /// The 27 per-tree bytes at `+0xF6` read and write at their own offsets, leave the free-point
+    /// pool (`+0xF4`) and the learned bits (`+0x11A`) alone, and report their slot ranges.
+    #[test]
+    fn skill_tree_points_round_trip_beside_the_pool_and_the_panels() {
+        let mut save = Save::parse(&blank()).unwrap();
+        let (range, one) = {
+            let mut slot = save.slot_mut(0).unwrap();
+            let mut c = slot.character_mut(1).unwrap();
+            c.set_unallocated_skill_points(0x1234);
+            c.set_proficiency_flags(&[0xA5; 36]);
+            let all = c.set_skill_tree_points(&[7; 40]);
+            let one = c.set_skill_tree_point(26, 100).unwrap();
+            assert!(c.set_skill_tree_point(27, 1).is_none());
+            (all, one)
+        };
+        let base = CHARACTER_OFFSET + CHARACTER_SIZE;
+        assert_eq!(range, base + 0xF6..base + 0xF6 + 27, "27 bytes at most");
+        assert_eq!(one, base + 0xF6 + 26..base + 0xF6 + 27);
+        let c = save.slot(0).unwrap().character(1).unwrap();
+        assert_eq!(c.skill_tree_points().len(), SKILL_TREE_COUNT);
+        assert_eq!(c.skill_tree_point(0), Some(7));
+        assert_eq!(c.skill_tree_point(25), Some(7));
+        assert_eq!(c.skill_tree_point(26), Some(100));
+        assert_eq!(c.skill_tree_point(27), None);
+        assert_eq!(c.unallocated_skill_points(), 0x1234);
+        assert!(c.proficiency_flags().iter().all(|&b| b == 0xA5));
     }
 
     #[test]

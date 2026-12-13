@@ -450,6 +450,27 @@ Items, Equipment, Attributes, Spells, Close. `Enter`/`Space`/`Z` confirm, `Backs
 cancel, the arrows or `WASD` move. Movement and roaming are frozen while any menu or service
 screen is open, and a map change or a replaced session closes the menu and clears its input.
 
+**Misc. → Allocate Skill Points** (entry code 2, label 4003, `ov_002::02166168`; the overlay is
+`ov_013`, `docs/re/battle-data.md` § "Spending skill points"). Implementation:
+`crates/dq9-app/src/app/services/skillup.rs`, tests in `skillup/tests.rs`. The window lists the
+five trees of the **leader's** vocation (`func_020dd11c`) with their `str_su` names (101 to 126),
+the invested points, `+added=total` and the cost of the next panel, and the free pool in the
+title ("Allocate Skill Points", `str_su` 10008). Up/Down pick the tree, **Right** adds a point and
+**Left** takes one back (only points added since the last commit; the tree stops at 100 and the
+pool at 0), **Enter** commits through `dq9_core::skillup::invest` (the totals and the pool change,
+the panels reached are learned) and **X** discards what was added and returns to the Misc. list.
+Committing says the first learned panel's `str_gskl` line (`<ACTOR>`, `<val_1>`, `<str_2>` and
+`<str_3>` resolved, **[hypothesis]** for the last two; any other tag stays visible) and the count
+of the others. The panel bits reach the battle's Abilities list through `Data::skills_known`.
+
+**Not modelled** (a divergence, not the original's behaviour): the member picker (the leader only),
+the stylus, the Yes/No questions of messages 1000 and 1001 (Enter commits, X discards), the
+original's layout (the window is the port's own), the `<tc>` colour tags and the learned-panel
+announcement's other lines. **Enter with nothing added** stages the points the tree's next panel
+needs (a port convenience). The change is to the live party: no save is written; the Quick Save and
+the Confession write it as before. The Misc. list draws the entry enabled although
+`Services::misc_rows` still marks only the write handler (Quick Save) as one.
+
 **Containers.** Implementation: `crates/dq9-app/src/app/services/containers.rs`; the rules
 are `dq9_core::facility::treasure`. A map load reads `<map>.bin` of `treasure.nsarc` and the
 three tables. The action key with no conversation, event or menu tries a container **before**

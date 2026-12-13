@@ -261,6 +261,18 @@ awarded 7/13/`[22087]` reproduces exactly that record; `pro1.ml1` + those three 
 is `bat6.ml1` (`docs/re/party.md` oracle section). The synthetic 1→3 test pins the row
 changes, the skill-point difference, the maxima and the unhealed HP/MP.
 
+## Spending skill points
+
+A level grants points to the pool (`+0xF4`, held at 2,600). The field menu's **Misc. → Allocate
+Skill Points** moves them to one of the vocation's five skill trees (`+0xF6`, 27 bytes indexed
+by tree number, ≤ 100 a tree); a panel is learned once its tree's total reaches the panel's
+cumulative cost, and the learned bits (`+0x11A`) follow from the totals by the original's
+ownership walk, `func_0209a678`. Spending only ever lowers the pool. The rule and its evidence
+are in [`battle-data.md`](battle-data.md) § "Spending skill points"; the code is
+`dq9_core::skillup` (`invest`, `owned`, `learn_owned`) and `GameState::write_into` writes the pool,
+the totals and the panel bits together. The pool, the totals and the bits of a member survive a
+slot round trip (`state::tests::a_spend_round_trips_through_the_slot`).
+
 ## The bag (`Main+0x1d5c`, 0x1D4 bytes)
 
 Not typed by `save.rs`; decoded by `Party`/`Bag`:

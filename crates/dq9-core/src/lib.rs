@@ -13,6 +13,7 @@ pub mod movement;
 pub mod party;
 pub mod scenario;
 pub mod script;
+pub mod skillup;
 pub mod state;
 pub mod talk;
 pub mod trigger;
