@@ -111,14 +111,19 @@ starting. For anything beyond a small fix, open a Task issue first; it avoids a 
 request that cannot be merged.
 
 To claim a task, comment that you are taking it and assign yourself if GitHub lets you (the
-maintainer can assign you otherwise). One task at a time. If nothing moves for 14 days the
-maintainer may unassign it so someone else can pick it up; that is housekeeping, not a
-judgement.
+maintainer can assign you otherwise). **Claim it before the first commit, not when you open the
+pull request**: the claim is what stops two people writing the same change, and for a shared file
+it reserves the file. One task at a time. If nothing moves for 14 days the maintainer may unassign
+it so someone else can pick it up; that is housekeeping, not a judgement.
+
+A one-line typo or a broken link may go straight to a pull request. Anything that changes behaviour,
+touches a shared file (below) or spans more than a few lines is claimed first; if an issue is
+already assigned to someone else, comment there before starting.
 
 ## Workflow
 
-1. Fork the repository and create a branch from `main`:
-   `contrib/<issue-number>-<short-slug>`.
+1. Claim the issue (comment and self-assign, see above), then fork the repository and create a
+   branch from `main`: `contrib/<issue-number>-<short-slug>`.
 2. Commit in small steps, one topic per commit, with a `domain: summary` message
    (`formats: read the map list`, `docs: explain the save slots`). English.
 3. Add or update tests. Unit tests use synthetic data; real-ROM tests live in
@@ -172,8 +177,9 @@ that demonstrates it; otherwise mark it `[hypothesis]` or `[unknown]`.
 
 ### Shared files
 
-These files are serialized: only one change at a time, and the issue must say you are touching
-them. Announce it before opening the pull request.
+These files are serialized: only one change at a time. Say in the issue that you are touching them
+**when you claim it** (not only in the pull request); repeat the list in the pull request so the
+reviewer can check it.
 
 - `crates/dq9-app/src/app.rs` — state struct, constructor and step loop.
 - `crates/dq9-app/src/app/input.rs` — key match.

@@ -142,17 +142,22 @@ For each new issue:
 
 ## Claim and assignment
 
-- A contributor comments and self-assigns; assign them if GitHub does not let them.
+- A contributor comments and self-assigns; assign them if GitHub does not let them. The claim is
+  made **before** the first commit, not when the pull request opens: it is the reservation.
 - One issue per person. A second issue waits until the first is merged or released.
 - 14 days without a commit, comment or question: ask once, then unassign and keep the issue.
 - Shared files (listed in [`CONTRIBUTING.md`](../CONTRIBUTING.md)) are serialized: only one
-  claimed issue at a time may name them.
+  claimed issue at a time may name them, and the issue names them at claim time.
+- A small drive-by (typo, broken link) may arrive as a pull request without a claim; anything
+  larger is sent back to an issue first.
 
 ## Review and merge
 
 Checklist:
 
 - CI green, including `coverage`.
+- The issue was claimed before the work (or the change is a small drive-by); a shared file was
+  named in the issue.
 - Scope matches the issue; no `rom/`, `build/`, `tools/`, `*.nds` or `*.sav`.
 - A test for new behaviour; a bug fix has a test that failed before.
 - Evidence for a behaviour change; a screenshot for a UI change.
