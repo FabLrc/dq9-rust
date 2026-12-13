@@ -465,3 +465,11 @@ browser/CDP tools for the hosted Web build (Playwright 1.66 is installed), artif
 bundles, the reconstruction ledger/coverage tools over that Evidence, and
 `rea guidance`/`guided-workflows`; `define-native-data-types` exists for a provider that admits
 the target.
+
+`capture_browser_scenario` was verified on December 13, 2026 against
+`https://fablrc.github.io/dq9-rust/` with headless Edge (Chromium 159): it retains the screenshot,
+DOM, console/page errors and network (`/`, `pkg/dq9-app.js`, `pkg/dq9_app_bg.wasm` all 200; the
+only console error is the missing `/favicon.ico`, 404). Its actions are goto/click/fill/press/
+select_option/wait and include **no file-input action**, so a ROM cannot be injected: the page
+chrome can be checked this way, but playing in the browser still uses `web/session-driver.mjs`.
+The capture is local Evidence (`build/rea-probe/hosted-page.png` here).
