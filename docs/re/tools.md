@@ -446,3 +446,22 @@ added.
 Limits: `--walk` cannot start from an arbitrary yaw, hence the original preparation above;
 only first player control points have an original reference in the existing evidence;
 orientation is compared after conversion (original raw angle, application yaw).
+
+## REA (MCP) — installed, but no raw ARM on Windows
+
+REA is the OMP agent's reverse-engineering server. It was updated on December 13, 2026 from
+`rea-agents` 6.8.0 to **7.1.0** (skill 63, 285 tools) and registered in `~/.omp/agent/mcp.json`
+with `GHIDRA_INSTALL_DIR=<repo>/tools/ghidra` and `JAVA_HOME=<repo>/tools/jdk` — the Ghidra
+12.2 + JDK 25 installed by `scripts/setup-re-tools.ps1`; `rea doctor --client omp` is healthy.
+**Restart OMP after a registration change**; the running server stays the old version until then.
+
+The **Windows Ghidra provider (P0) admits PE, DOS MZ and explicitly selected raw 6502 targets
+only**: opening `build/rom/arm9.bin` or an overlay as `raw-binary` ARM is refused with
+`target_format_unsupported`, and the existing-project mode (`REA_GHIDRA_PROJECT_PATH`) is
+supported on Linux/macOS only. So REA does **not** replace `scripts/ghidra-query.ps1` or
+`build/decomp` for the ARM9 and the overlays on this host; raw ARM/ELF analysis would need REA on
+a Linux/WSL2 machine with Ghidra 12.2. What does work on this host and can help the project: the
+browser/CDP tools for the hosted Web build (Playwright 1.66 is installed), artifact/evidence
+bundles, the reconstruction ledger/coverage tools over that Evidence, and
+`rea guidance`/`guided-workflows`; `define-native-data-types` exists for a provider that admits
+the target.
