@@ -687,3 +687,128 @@ fn write_png(path: &std::path::Path, image: &map_screen::Image) {
     chunk(&mut out, b"IEND", &[]);
     std::fs::write(path, out).unwrap();
 }
+
+/// The 8×8 block at `src`, as RGBA pixels.
+fn block(sheet: &map_screen::Image, [x, y, w, h]: [u32; 4]) -> Vec<[u8; 4]> {
+    let mut out = Vec::with_capacity((w * h) as usize);
+    for py in y..y + h {
+        for px in x..x + w {
+            let at = ((py * sheet.width + px) * 4) as usize;
+            let mut pixel = [0; 4];
+            pixel.copy_from_slice(&sheet.rgba[at..at + 4]);
+            out.push(pixel);
+        }
+    }
+    out
+}
+
+/// The party dot's rule, read from the mode-0 sprite set (`0x02021578`): `obj_mm.pac`'s cell 5
+/// is one 8×8 part at tile 320, and `0x020236ec` draws it for party slot `i` with the OAM start
+/// `0x58 + i` and the palette bank `4 + i` (`0x02024518` → `0x0202757c`). The pack's banks are
+/// the file's own colours (blue, blue, blue, black at the fill index), not the game's four
+/// (pink, green, blue, cyan, `field-church.png`): the module keeps a stand-in, the loose
+/// `obj_minimap` dot of each slot, which this test pins as the same circle.
+#[test]
+fn the_party_dot_is_cell_5_with_palette_4_plus_slot() {
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let set = dq9_formats::minimap::SpriteSet::parse(read(&rom, "data/ani/obj_mm.pac")).unwrap();
+    // The screen's metatile pool is one record per cell of this 28-cell set.
+    assert_eq!(set.cells.cells.len(), 28);
+    let cell = set.dot_cell().expect("cell 5 is the dot");
+    assert_eq!(cell.parts.len(), 1);
+    let part = cell.parts[0];
+    assert_eq!((part.tile, part.palette), (320, 4));
+    assert_eq!(part.shape.dimensions(part.size), Some((8, 8)));
+    // The four slots: tile 320, OAM start 0x58..0x5b, palette bank 4..7.
+    for slot in 0..4 {
+        let dot = set.dot(slot).unwrap();
+        assert_eq!(dot.tile, 320, "slot {slot}");
+        assert_eq!(dot.oam, 0x58 + slot as u8, "slot {slot}");
+        assert_eq!(dot.palette, 4 + slot as u8, "slot {slot}");
+    }
+    // Its art: a 6-pixel circle, 12 rim pixels (index 2) and 12 fill pixels (index 3).
+    let indices = set.dot_indices().unwrap();
+    assert_eq!(indices.iter().filter(|&&i| i == 2).count(), 12);
+    assert_eq!(indices.iter().filter(|&&i| i == 3).count(), 12);
+    assert_eq!(&indices[8..16], &[0, 0, 0, 2, 2, 0, 0, 0]);
+    assert_eq!(&indices[24..32], &[0, 2, 3, 3, 3, 3, 2, 0]);
+    // The pack's banks are the file's, not the game's colours (`docs/re/minimap.md` § 5.1).
+    let fills: Vec<[u8; 4]> = (0..4).map(|s| set.dot_colours(s).unwrap()[3]).collect();
+    assert_eq!(
+        fills,
+        [
+            [115, 189, 231, 255],
+            [115, 189, 231, 255],
+            [115, 189, 231, 255],
+            [0, 0, 0, 255]
+        ]
+    );
+    // The stand-in the renderer draws is the same circle, one colour per slot.
+    let content = load(&rom, "M01");
+    let mask: Vec<bool> = indices.iter().map(|&i| i != 0).collect();
+    for slot in 0..4 {
+        let drawn = block(&content.sprites, map_screen::dot_src(&content, slot));
+        assert_eq!(
+            drawn.iter().map(|p| p[3] != 0).collect::<Vec<_>>(),
+            mask,
+            "slot {slot}"
+        );
+    }
+    let first = block(&content.sprites, map_screen::dot_src(&content, 0));
+    for slot in 1..4 {
+        assert_ne!(
+            block(&content.sprites, map_screen::dot_src(&content, slot)),
+            first,
+            "slot {slot}"
+        );
+    }
+}
+
+/// Writes the dot capture and the cell/palette dump when `DQ9_EVIDENCE_DIR` is set: the M01 map
+/// screen with a four-member party composed on the CPU from the renderer's own rectangles, and
+/// `obj_mm.pac`'s cell 5 with the palette banks the code names.
+#[test]
+fn capture_of_the_party_dots() {
+    let Some(dir) = std::env::var_os("DQ9_EVIDENCE_DIR") else {
+        return;
+    };
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let content = load(&rom, "M01");
+    let party = [(0.0, 0.0), (2.0, 0.0), (0.0, 2.0), (2.0, 2.0)];
+    let view = map_screen::View::new(map_screen::Mode::Scroll, &content, party[0]);
+    let frame = view.frame(&content, &party);
+    write_png(&dir.join("map-dots.png"), &compose(&content, &frame));
+    // The cell and the banks the record names, as the pack stores them.
+    let set = dq9_formats::minimap::SpriteSet::parse(read(&rom, "data/ani/obj_mm.pac")).unwrap();
+    let part = set.dot_cell().unwrap().parts[0];
+    let indices = set.dot_indices().unwrap();
+    let mut text = format!(
+        "data/ani/obj_mm.pac: {} cells, {} tiles\ncell {} (the dot): one {}x{} part, tile {}, \
+         file palette slot {}\n\nart (indices, row by row; 2 = rim, 3 = fill):\n",
+        set.cells.cells.len(),
+        set.chars.tile_count(),
+        dq9_formats::minimap::set::DOT_CELL,
+        part.shape.dimensions(part.size).unwrap().0,
+        part.shape.dimensions(part.size).unwrap().1,
+        part.tile,
+        part.palette
+    );
+    for row in indices.chunks(8) {
+        text.push_str(&row.iter().map(|i| char::from(b'0' + i)).collect::<String>());
+        text.push('\n');
+    }
+    text.push_str("\nslot: cell, OAM start, palette bank, bank[3] as stored\n");
+    for slot in 0..4 {
+        let dot = set.dot(slot).unwrap();
+        let colours = set.dot_colours(slot).unwrap();
+        text.push_str(&format!(
+            "{slot}: tile {}, OAM {:#04x}, palette {}, bank[3] {:?}\n",
+            dot.tile, dot.oam, dot.palette, colours[3]
+        ));
+    }
+    std::fs::write(dir.join("dot-cells.txt"), text).unwrap();
+}

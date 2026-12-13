@@ -8,10 +8,12 @@
 pub mod layout;
 pub mod obg;
 pub mod pac;
+pub mod set;
 
 pub use layout::{Layout, Mark};
 pub use obg::{Image, Picture};
 pub use pac::{Member, Pac};
+pub use set::{Dot, SpriteSet};
 
 /// The cell of `obj_minimap.NCER` holding the party panel: one 64×64 part.
 pub const PARTY_PANEL_CELL: usize = 2;

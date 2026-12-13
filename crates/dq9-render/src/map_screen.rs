@@ -17,14 +17,24 @@
 //!   panned vertically), which [`View`] models ([`Mode`], [`pan_step`], § 4.3);
 //! - the party strips: cell 2 of `obj_minimap.NCER`, rows 0..15, 64×16 at y 176, one per member
 //!   in party order, palette slot 0..3 (blue, green, pink, orange in the file);
-//! - the party dots: cells 3..7 (8×8, palette slot 4) at the member's projected position
-//!   (`pixel = position × scale − corner × 8`, rounded);
+//! - the party dots: cells 3..7 of `obj_minimap.NCER` (8×8, palette slot 4) at the member's
+//!   projected position (`pixel = position × scale − corner × 8`, rounded);
 //! - the area tab: three sprites of `obj_mm.pac` (cells `0x18`-`0x1a`, palette 8) sized to the
 //!   area's name, `Content::with_area_tab` (`docs/re/minimap.md` § 3.2, [`tab`]), which also stamps
 //!   the name in the small font into the plate.
 //!
-//! The dot and strip colours of a real party are not the file's (`docs/re/minimap.md` § 5,
-//! `tools/wiki/Mini-Map.md`): the file's slots are used, a **[hypothesis]**.
+//! **The dot's original rule** (`docs/re/minimap.md` § 5.1, typed by
+//! `dq9_formats::minimap::SpriteSet`): the mode-0 loader hands `data/ani/obj_mm.pac` to
+//! `OBJSpriteSet::LoadFromPAC`, whose 28-cell pool holds the dot as cell 5 (one 8×8 part, tile
+//! 320); the record `0x020236ec` builds for each party slot draws it with the OAM start
+//! `0x58 + slot` and the palette bank `4 + slot` (`0x02024518` → `0x0202757c`). The pack's
+//! banks 4-7 hold blue, blue, blue and black at the dot's fill index, while the game's four
+//! dots are pink, green, blue and cyan: the original writes each character's colour into its
+//! slot's bank, and where it takes it from is [unknown]. This module therefore draws the loose
+//! `obj_minimap` dot of each slot as the **stand-in** — the same 6-pixel circle, whose colours
+//! are the file's (a **[hypothesis]**, `tools/wiki/Mini-Map.md`); switching it to the pack's
+//! cell 5 is `Content`'s caller's call (`crates/dq9-app/src/app/draw.rs` still passes the loose
+//! files).
 //!
 //! The layout's marks (tag `0x6c`) are decoded and projected ([`Content::marks`]) but not
 //! drawn: the five `marker0`-`4` dots are blue, green, pink, yellow and red in that order

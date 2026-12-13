@@ -190,12 +190,15 @@ order: `0x02024010` (`func_02024000`, the leader's two 8×8 marks, arguments `0x
 `0x0202428c` (`func_0202427c`, the area tab, § 3.2), `0x02026ecc`
 (`func_02026ebc`, OBJ mode flags), `0x02024528` (`func_02024518`: the party dots and the ring,
 then `0x02023b6c`/`0x02023d94` for the containers and rings), and `0x02027110`
-(`func_02027100`, the four name strips). The party dot's fifth argument to `0x0202757c`
-(`func_0202756c`, the one `DrawMetatile` call) is `0x02039884`'s (`func_02039874`) result
-`+ 0x58`; that function is the character byte `+0x1c9`, which `ov_017::02190884` sets to the
-**party slot** through `0x0203987c` (`func_0203986c`). Its palette is
-`object+4 + 4`, overridden to slot/palette 6 when `(*object+0x130 & 1)`. The dot therefore
-follows the party order, not a place on the map, and not a `.bmmp` mark.
+(`func_02027100`, the four name strips). The party dot is a record `0x020236ec`
+(`func_020236dc`) fills per party entry and `0x02024518` draws through the one `DrawMetatile`
+call `0x0202757c` (`func_0202756c`): **cell 5**, **OAM start `0x58 + party slot`**, **palette
+bank `4 + party slot`** — § 5.1 has the disassembly. Its fifth argument, `0x02039884`'s
+(`func_02039874`) result `+ 0x58`, is that OAM start, not a cell: the function is the character
+byte `+0x1c9`, which `ov_017::02190884` sets to the **party slot** through `0x0203987c`
+(`func_0203986c`). The dot therefore follows the party order, not a place on the map, and not a
+`.bmmp` mark. When `(**object+0x130 & 1)` (the bit `ov_017::02190884` splits guests on) the
+record's cell and palette both become 6 (§ 5.1).
 
 ### 3.2 The area tab (`j5-map-tab`)
 
@@ -464,7 +467,14 @@ renderer's own rectangles, test `captures_of_the_modes`, `DQ9_EVIDENCE_DIR`); te
 `the_pan_follows_the_leader_on_the_field_plans`, `mode_1_keeps_the_plan_on_the_screen` and the
 `map_screen::mode` unit tests.
 
-## 5. `obj_minimap` — the party strip and the dots
+## 5. `obj_minimap` and `obj_mm.pac` — the strips and the dots
+
+**The screen loads the pack, not the loose files.** The mode-0 loader `0x02021578` queues
+`data/ani/obj_mm.pac` (`0x020ef5a5`, step 0, `QueueLoadFile`) and step 5 hands it to
+`OBJSpriteSet::LoadFromPAC` (`0x02020afc`); step 2 resets exactly **`0x1c` = 28** metatile
+records at `+0xe8`, one per cell of the pack's `obj_mm.NCER`. Neither the ARM9 nor an overlay
+holds the string `obj_minimap`: the loose `data/ani/obj_minimap.NCER/.NCGR/.NCLR` on the
+cartridge are referenced by no code path, and their role stays [unknown].
 
 `Ncer::parse` of `data/ani/obj_minimap.NCER` (`the_party_strip_and_the_dots`):
 
@@ -479,10 +489,68 @@ renderer's own rectangles, test `captures_of_the_modes`, `DQ9_EVIDENCE_DIR`); te
   would place them 496 pixels to the right, outside every picture. Supporting, not proof.
 - The `.NCGR` holds 209 tiles (the panel's 64 tiles start at 8 and the dots follow at `0x48`),
   the `.NCLR` eight 16-colour palettes in slots 0–7 (`PCMP` count 8, `0xBEEF`, list at 8).
-  `obj_mm.pac` member `obj_mm.NCER` has 28 cells (the panel cut narrower, per the wiki).
+
+The pack's own set (392 tiles, 28 cells, nine palettes) differs: cells 0–4 are 64×64 panels
+(tiles 0, 64, 128, 192, 256, palette 0), **cell 5 is the party dot** (one 8×8 part, tile 320,
+palette slot 4), cell 6 a 16×16 part (tiles 321–324, palette 6), cell 7 a second 8×8 dot
+(tile 325, palette 4), cells 9 and 11 the affine 32×8 parts, cells 13–23 the digits `0`–`9`,
+cells 24–26 the area tab's three cells and cell 27 an 8×8 part in palette 7. Its palettes 0–3
+are identical (a blue plate), which is what makes the dot's bank the only colour carrier
+(§ 5.1).
 
 What a cell's own `u16` attribute means stays [unknown] (5, 23, 3, 9 and 6 occur here); the
 panel's attribute is 23.
+
+### 5.1 The party dot's cell and palette bank (`j5-map-dots`)
+
+Read from the EU ARM9 (`scripts/ghidra-query.ps1 disasm`, evidence
+`build/evidence/j5-map-dots/dot-record.txt` (`b37471a9d9fb`)). `0x020236ec` (`func_020236dc`) builds one 0x18-byte
+record per party entry; its fields at the draw are:
+
+| record byte | value | the `0x0202757c` argument |
+|---|---|---|
+| `+0xc` | **5** (`mov r0,#0x5; strb r0,[r10,#0xc]`) | 4th: the cell / metatile index |
+| `+0xd` | **`(i8)object+4 + 4`** (`ldrsh r2,[r9,#0x4]; add r2,r2,#4; strb r2,[r10,#0xd]`) | 7th: the palette bank |
+| `+0xe` | **`0x58 + party slot`** (`0x02039874`'s byte `+0x1c9`, `+0x58`) | 5th: the OAM start |
+| `+0xf` | `0xff` | 8th: alpha |
+
+`0x02024518` passes them at `0x02024cc0` (`ldrb r3,[r9,#0xc]` into `r3`; `[r9,#0xe]`,
+`[r9,#0xd]` onto the stack) to `0x0202757c`, whose body uses the 4th argument as
+`object+0xe8 + cell*0x28` (a metatile record), the 5th as the record's OAM start (`+0x22`) and
+the 7th as the OAM palette bits 12–15 (`SetMetatilePalette`, only below `0xf`). When
+`(**object+0x130 & 1)` — the bit `ov_017::02190884` splits guests from members on — both the
+cell and the palette are overwritten with **6** (`movne r0,#0x6; strbne r0,[r10,#0xc];
+strbne r0,[r10,#0xd]`).
+
+`object+4` is the object's **slot in GameState's object table**: `0x0200fd38` writes
+`*(u16*)(object+4) = index` as it registers each placed object, and `0x020236dc` looks the
+member's field object up by the party index itself (`0x0200ff1c(object table, slot)`), so the
+palette bank is `4 + party slot`. The dot is therefore **cell 5, tile 320, one 8×8 part, OAM
+start `0x58 + slot`, palette bank `4 + slot`** for slots 0–3, one colour per member, whatever
+their positions.
+
+**The colour is the character's, not the file's.** The pack's banks 4–7 hold, at the dot's fill
+index (3): blue `0x73ad e7`-style `(115, 189, 231)` for slots 0, 1 and 2 and black for slot 3.
+A capture of the game with a full party (`build/evidence/j4-bottom-screen-re/field-church.png`,
+the Stornway church map) shows the four dots as pink `(251, 121, 186)`, green `(16, 170, 89)`,
+blue `(24, 97, 195)` and cyan `(56, 186, 235)` (`build/evidence/j5-map-dots/capture-dots.txt`, `6800f9a2163e`).
+None is a palette entry of the pack or of `obj_minimap`, so the original writes the member's
+colour into the bank before the draw; **where it takes it from is [unknown]** — searched
+`0x020236ec`/`0x02024518` (no palette write), the OBJ palette mappings of the mode-0 loader
+(`0x02021578`, `0x02020aa0`), `Character_PaletteOp` (`ov_017::0218f968`, a TEX0 model tint, not
+the sprite palette), and every `0x0500_0200`-range write of `arm9.bin` and the overlays (none).
+The four name strips take their colour the same way (`0x02027100` draws cell `slot+1` with
+palette `slot`; the pack's banks 0–3 are all blue while the capture's four strips differ).
+
+**What the port has.** `dq9_formats::minimap::SpriteSet` types the rule (cell, part, bank and
+OAM per slot; `the_party_dot_is_cell_5_with_palette_4_plus_slot`, on the ROM). The renderer
+(`map_screen`, § 4.1) still draws the loose `obj_minimap` dot of each slot as the **stand-in**:
+the same 6-pixel circle (12 rim and 12 fill pixels, the test pins the masks equal) in the five
+file colours, because `map_screen::content`'s two call sites are in
+`crates/dq9-app/src/app/draw.rs`, owned by another batch this wave. Switching the dots to the
+pack's cell 5 and the bank `4 + slot` is a one-line change at those call sites (pass the pack
+`content` already loads for the tab); the port then also needs the character-colour source,
+which is the open item above.
 
 ## 6. INFERRED, confirmed, and open
 
@@ -497,6 +565,11 @@ panel's attribute is 23.
   examples; the strip and the dots; **the mode-0 scroll** (leader × scale, rounded; the
   picture at `pixel − scroll + (128, 96)`, dots at `pixel − scroll + (124, 92)`; the 30/10/20
   dead zone, § 4.2) and **the backdrop's fixed BG1 fill** of the screen (§ 4.1).
+- **Confirmed here (`j5-map-dots`)**: the screen's sprite set is **`data/ani/obj_mm.pac`**, not
+  the loose `obj_minimap` files (the mode-0 loader's step 0 and 5; no `obj_minimap` string in
+  the ARM9 or the 35 overlays); the party dot is **cell 5** (tile 320, one 8×8 part) drawn with
+  the OAM start **`0x58 + slot`** and the palette bank **`4 + slot`**, the 0x58 argument being
+  the OAM start and not a cell, and cell/palette 6 when `(**object+0x130 & 1)` (§ 5.1).
 - **INFERRED, unchanged**: a part's position is signed (nine bits of x, eight of y) — our
   positive case justifies it, an independent proof is missing; colour 0 is clear (the count is
   established, the engine's treatment is the DS rule); scale in pixels per unit and corner in
@@ -513,8 +586,10 @@ panel's attribute is 23.
 - **[unknown]**: `0x65`/`0x67`/`0x68`/`0x6d`, `0x6e`/`0x6f` on `D01M01`, `0x66`'s first
   value, `CEBK`'s `unknown_0x10` and a cell's attribute, the `z` sets
   and `pd_ab_*`, which of the five
-  markers a `.bmmp` mark takes (§ 3, § 4.1), `obj_mappoint.pac`'s role and how a character's dot
-  colour is chosen (the wiki could not tie it to these palettes). `.obg`'s `unknown_03` is read
+  markers a `.bmmp` mark takes (§ 3, § 4.1), `obj_mappoint.pac`'s role, where the game takes the
+  character colour it writes into the dot's palette bank `4 + slot` (and the strip's `slot`)
+  (§ 5.1: the pack's banks are not those colours and no palette write was found), and the same
+  for the loose `obj_minimap` files, which no code path names. `.obg`'s `unknown_03` is read
   by nothing (§ 2) and the area tab is read (§ 3.2); the tab's font argument and the marquee
   remain.
 
@@ -605,3 +680,18 @@ panel's attribute is 23.
 - `verify.log` (`468f9f13411b`): `verify.ps1 -RequireRom`, all five steps ok.
 - `parity.log` (`33a188b62cf4`): `parity.ps1`, 2 references, 2 ok — the top screen is not game
   state, so no checkpoint can move.
+
+`build/evidence/j5-map-dots/` (the dot's cell and palette bank, manifest `manifest.json`):
+
+- `dot-record.txt` (`b37471a9d9fb`): `ghidra-query.ps1 disasm` of `0x020236ec` (the record's
+  cell 5, palette `object+4+4`, OAM `0x58+slot`), `0x02024518`'s call to `0x0202757c`,
+  `0x0200fd38` (object+4 = its table slot) and `0x02020aec` (the pack's `LoadFromPAC`).
+- `dot-cells.txt` (`87c33d64c95e`): `obj_mm.pac`'s 28 cells, cell 5's 8×8 art and, per slot,
+  the OAM start, the palette bank and the bank's stored fill colour.
+- `capture-dots.txt` (`6800f9a2163e`): the four dot colours sampled in
+  `build/evidence/j4-bottom-screen-re/field-church.png` (pink, green, blue, cyan).
+- `map-dots.png` (`9a5ed913d48b`): the M01 map screen with a four-member party composed on the
+  CPU from the renderer's rectangles (`capture_of_the_party_dots`, `DQ9_EVIDENCE_DIR`); the
+  dots are the loose stand-in, so the capture pins the unchanged look.
+- `tests.txt` (`5e0840d9e030`), `verify.log` (`eb0a41556ba9`, all five steps ok) and
+  `parity.log` (`331227a08b1f`, 2 references, 2 ok).

@@ -103,9 +103,12 @@ names (`minimapbg2`–`4`, 8×8 cells of paper) tiled at one texel per pixel ove
 256×192 screen from its top-left, fixed (sub BG1, `0x02020fc4`); the
 name strips cut from cell 2 of `obj_minimap.NCER` (rows 0..15) with palette slots 0..3 and each
 member's name from the record's glyph indices in the message font, centred in the slot; one
-dot per member (cells 3..7, palette slot 4) at the projected position of the leader and then of
-each companion on the field (`Party::field::positions`), four pixels up and left of the
-projected pixel; and the area tab, which `Content::with_area_tab` draws from `obj_mm.pac` under them with the `mapname` name in the small font (`re/minimap.md` § 3.2). Not drawn, and the marks
+dot per member (the loose file's cells 3..7, palette slot 4, as the stand-in for the original's
+cell 5 of `obj_mm.pac` with palette bank `4 + slot`, `re/minimap.md` § 5.1) at the projected
+position of the leader and then of each companion on the field
+(`Party::field::positions`), four pixels up and left of the projected pixel; and the area tab,
+which `Content::with_area_tab` draws from `obj_mm.pac` under them with the `mapname` name in
+the small font (`re/minimap.md` § 3.2). Not drawn, and the marks
 are **not** an omission: the original draws no marker glyph. A `.bmmp` mark (`0x6c`) is map
 metadata — it attaches the party's objects to doors (the dot is then drawn at the mark's x/z),
 positions the ship/harbour icon from `shipMPos.bin` and the room's containers — and no
@@ -255,11 +258,14 @@ Ghidra queries (cache under `build/ghidra-cache/`): `decomp ov_017::021b1564`,
   mode 0; `re/minimap.md` § 4.2); whether the field's areas always take the mode-0 loader stays
   the previous **[hypothesis]**. Modes 1 and 3 are read and modelled in `map_screen::View`
   (`re/minimap.md` § 4.3); `app/draw.rs` draws kinds 0 and 7 through it.
-- The colours of the party's dots: the original picks the dot's 5th argument from the party slot
-  (`0x02039884` + `0x58`) and its palette from `object+4 + 4` (`0x020236ec`, § 3.1 of
-  `re/minimap.md`); which cell of `obj_mm.pac` that names is not decoded, and the placement
-  here is the projection of § 2.1 of the companions' own field positions
-  (`Party::field::positions`).
+- The **colour** of the party's dots: the cell and the banks are read — cell 5 of
+  `obj_mm.pac` (one 8×8 part, tile 320), OAM start `0x58 + slot`, palette bank `4 + slot`
+  (`0x020236ec` → `0x02024518` → `0x0202757c`, `re/minimap.md` § 5.1) — but the pack's banks
+  hold blue/blue/blue/black while the game's four dots are pink, green, blue and cyan, so the
+  original writes the character's colour into the bank and where it takes it from is not
+  established; the port draws the loose `obj_minimap` dot as the stand-in (same circle) until
+  `app/draw.rs` can hand `content` the pack. The placement is the projection of § 2.1 of the
+  companions' own field positions (`Party::field::positions`).
 - What loads `marker0`–`4` and `obj_mappoint.pac` (neither string occurs in the ARM9 or its 35
   overlays, so neither is this screen's art) and what `obj_mappoint.pac` holds
   (`re/minimap.md` § 3.1, § 4.1).
