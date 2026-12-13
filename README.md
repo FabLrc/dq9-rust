@@ -345,8 +345,9 @@ Anyone can contribute: bug reports, documentation, tests on synthetic data, form
 tooling, rendering and reverse engineering. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for the
 setup, the rules and the pull-request flow; pick an issue labelled
 [`good first issue`](https://github.com/FabLrc/dq9-rust/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
-or an open roadmap item. AI-assisted contributions are welcome under the same rules; agents
-must read [`AGENTS.md`](AGENTS.md).
+or an open roadmap item. Work in progress and who is on what are on the
+[project board](https://github.com/users/FabLrc/projects/2). AI-assisted contributions are
+welcome under the same rules; agents must read [`AGENTS.md`](AGENTS.md).
 
 ## Legal
 

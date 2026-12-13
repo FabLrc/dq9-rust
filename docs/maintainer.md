@@ -67,14 +67,17 @@ Keep at most two open milestones. An issue without a milestone is backlog, not a
 
 ### Project board
 
-GitHub → Projects → New project → Board, named `DQ9 Rust`. Fields:
+The board is [DQ9 Rust](https://github.com/users/FabLrc/projects/2): public, with
+`FabLrc/dq9-rust` as its default repository and the eight seed issues in Todo. It starts with
+the **Board** view and the native Status field. Add the fields and views below as the project
+grows.
 
-- **Status**: Todo, In progress, In review, Done.
+- **Status**: Todo, In Progress, Done (add In review if the board needs a review column).
 - **Area**: single select, the eight labels above.
 - **ROM**: single select, Yes / No.
 - **Size**: single select, Small / Medium / Large.
 
-Views:
+Views to add:
 
 - **Board**: group by Status.
 - **Who is on what**: group by Assignee, filter `is:open`.
