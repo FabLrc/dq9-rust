@@ -1,0 +1,23 @@
+# Build-context guard for the dev container: .devcontainer/Dockerfile builds with the
+# repository root as context (`docker build -f .devcontainer/Dockerfile .`), and only
+# Cargo.toml, Cargo.lock, rust-toolchain.toml and crates/ are read. Keeping the player's game
+# data and the local tool state out of the context protects it whichever builder runs the
+# build, not only BuildKit's lazy file transfer.
+rom/
+build/
+tools/
+target/
+re/ghidra/
+*.nds
+*.sav
+
+# Version control, editor and OS noise.
+.git/
+.gitignore
+.gitattributes
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db

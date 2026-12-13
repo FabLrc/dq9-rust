@@ -122,6 +122,39 @@ optional unless `-RequireRom`) and the optional RE tools, and prints the next co
 Without a ROM you can still contribute: format parsers, the CLI, documentation, tooling and
 the Web page have tests and checks that need no game data.
 
+### Container or script
+
+Two paths replace the manual installs above; neither carries game data, and the Windows
+instructions and CI stay as they are.
+
+- **Dev container** (`.devcontainer/`): Ubuntu 24.04 with the pinned Rust toolchain, the wasm
+  target, rustfmt and clippy, PowerShell 7, the ALSA headers, `jq` and Node 22. VS Code and
+  Codespaces read `devcontainer.json`; by hand, from the repository root:
+
+  ```sh
+  docker build -f .devcontainer/Dockerfile -t dq9-rust-dev .
+  docker run --rm -it -v "$PWD:/workspaces/dq9-rust" -w /workspaces/dq9-rust dq9-rust-dev
+  pwsh ./scripts/verify.ps1 -Fast
+  ```
+
+  Cargo builds into `/home/dev/target` inside the image instead of the mounted tree, because a
+  bind mount from Windows or macOS is slow for tens of thousands of small files; the first run
+  therefore compiles the workspace, later runs reuse the cache.
+
+- **Setup script** (`scripts/setup-dev.sh`, Linux and macOS): checks every requirement and
+  prints the exact install command of `apt-get` or `brew` for each missing one. It installs
+  nothing by itself and exits non-zero while a required item is missing; `--apply` runs the
+  printed commands and is idempotent:
+
+  ```sh
+  bash scripts/setup-dev.sh
+  bash scripts/setup-dev.sh --apply
+  ```
+
+Neither covers the ROM (yours, never in the image), Ghidra and melonDS (optional; the Windows
+installer sets the last two up), nor the browser the Web driver downloads on first use.
+`scripts/doctor.ps1` remains the detailed check, inside or outside a container.
+
 ## Find something to work on
 
 The [issue tracker](https://github.com/FabLrc/dq9-rust/issues) is the backlog. Useful labels:
