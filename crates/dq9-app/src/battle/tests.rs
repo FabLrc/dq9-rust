@@ -1336,6 +1336,20 @@ fn battle_scene(rom: &[u8], monsters: Vec<(u16, u16)>) -> BattleScene {
     .unwrap()
 }
 
+/// The party's looks for a full party: the leader as [`battle_scene`] builds it and three
+/// companions of their own (another sex and hair, another build, another skin tone), so each
+/// rig has to come from its own member's look.
+fn party_looks() -> Vec<dq9_formats::hero::HeroLook> {
+    use dq9_formats::hero::{HeroLook, Sex};
+
+    let mut looks = vec![HeroLook::new_game(); 4];
+    looks[1].sex = Sex::Woman;
+    looks[1].hair_item = 9000;
+    looks[2].build = (4500, 3800);
+    looks[3].skin_tone = 7;
+    looks
+}
+
 /// A save whose current slot holds one character: `vocation` at `level`, `mp` maximum MP and
 /// the skill panels of `panels` learned (the `+0x11A` bit array, `Party::from_slot`). A
 /// synthetic save like `dq9_core::party`'s tests; the header says the slot exists and the
@@ -2041,4 +2055,203 @@ fn the_opening_camera_and_the_nine_monster_row_are_captured() {
     row_renderer.environment = row.environment.clone();
     let frame = capture(&mut row, &mut row_renderer, "row-nine-monsters.png");
     assert!(frame.as_chunks::<4>().0.iter().any(|p| p[..3] != [0, 0, 0]));
+}
+
+/// A full party: every member on its own place (`0x02183108`'s four rows, the hero's place
+/// moving with the count), each companion drawn by its own rig, playing the party's own
+/// motions (a blow, a death) while the hero keeps its idle.
+#[test]
+fn a_full_party_stands_on_its_places_and_plays_the_heros_motions() {
+    use super::{FIGHTER_HEIGHT, Shot, Side, grid_position, party_slots};
+
+    let Some(rom) = testrom::load() else { return };
+    let mut scene = battle_scene(rom, vec![(1, 1)]);
+    scene.set_shot(Shot::Side(Side::Party));
+    let solo_eye = scene.camera().eye().z.abs();
+
+    let looks = party_looks();
+    scene.set_party(rom, &looks).unwrap();
+    let party = scene
+        .fighters()
+        .iter()
+        .filter(|placed| placed.fighter.side == Side::Party)
+        .count();
+    assert_eq!(party, 4, "the four members are on the scene");
+    let slots = party_slots(4);
+    for (rank, slot) in slots.iter().enumerate() {
+        let placed = scene.fighter(Fighter::party(rank)).expect("a party member");
+        let expected = grid_position(*slot) + glam::Vec3::Y * FIGHTER_HEIGHT;
+        assert!(
+            (placed.position - expected).length() < 1e-5,
+            "member {rank} on grid slot {slot}: {:?} vs {expected:?}",
+            placed.position
+        );
+        assert!((placed.heading - std::f32::consts::PI).abs() < 1e-6);
+    }
+    // The party's framing is its row's, four members wide (`func_ov000::021675a0`), whatever
+    // places the fighters stand on.
+    assert!(
+        scene.camera().eye().z.abs() > solo_eye + 0.2,
+        "the camera retreated for the four: {} vs {solo_eye}",
+        scene.camera().eye().z.abs()
+    );
+    // Each companion's rig is its own look: `looks[2]`'s build scales companion 1.
+    let scale = |index: usize| {
+        scene
+            .runtime()
+            .companion_world(index, glam::Vec3::ZERO, 0.0)
+            .expect("a companion rig")
+            .x_axis
+            .length()
+    };
+    assert!(
+        (scale(0) - scale(1)).abs() > 1e-3,
+        "companion 1 carries its own build: {} vs {}",
+        scale(0),
+        scale(1)
+    );
+
+    // The party's action script drives each member's own rig (`mp0200.bact`, `mp0200be`).
+    let slime = Fighter::monster(0);
+    scene.act(Fighter::party(1), 1, &[slime], &[slime]);
+    assert_eq!(
+        scene.gesture(Fighter::party(1)).map(|(motion, _)| motion),
+        Some("attack1a")
+    );
+    assert_eq!(
+        scene.animation(Fighter::party(1)).map(|(motion, _)| motion),
+        Some("attack1a")
+    );
+    assert_eq!(
+        scene.animation(Fighter::party(0)).map(|(motion, _)| motion),
+        Some("stand"),
+        "the hero keeps its idle while a companion blows"
+    );
+    let mut reacted = false;
+    for _ in 0..120 {
+        scene.step().unwrap();
+        if scene
+            .gesture(slime)
+            .is_some_and(|(motion, _)| motion == "damage")
+        {
+            reacted = true;
+        }
+    }
+    assert!(reacted, "the companion's blow landed");
+    assert_eq!(
+        scene.drawn_position(Fighter::party(1)),
+        scene
+            .fighter(Fighter::party(1))
+            .map(|placed| placed.position),
+        "the companion came back to its place"
+    );
+
+    // The companion's own `death`, then hidden; the hero and the others stay.
+    scene.kill(Fighter::party(2));
+    assert_eq!(
+        scene.gesture(Fighter::party(2)).map(|(motion, _)| motion),
+        Some("death")
+    );
+    assert_eq!(
+        scene.animation(Fighter::party(2)).map(|(motion, _)| motion),
+        Some("death")
+    );
+    for _ in 0..120 {
+        scene.step().unwrap();
+    }
+    assert!(
+        !scene.fighter(Fighter::party(2)).unwrap().alive,
+        "the fallen companion is hidden"
+    );
+    assert_eq!(scene.drawn_position(Fighter::party(2)), None);
+    assert!(scene.fighter(Fighter::party(0)).unwrap().alive);
+    assert!(scene.fighter(Fighter::party(3)).unwrap().alive);
+}
+
+/// The full party drawn on the stage, one PNG per moment when `DQ9_EVIDENCE_DIR` is set: the
+/// four members idle in the row, a companion's blow, then the fourth member fallen.
+#[test]
+fn the_full_party_is_captured() {
+    use dq9_render::{Renderer, Viewport};
+
+    use super::{Formation, Shot, Side};
+
+    let Some(rom) = testrom::load() else { return };
+    let (device, queue) = pollster::block_on(async {
+        let instance = crate::gpu::instance().await;
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .expect("a GPU adapter for the full party capture");
+        crate::gpu::device(&adapter).await.unwrap()
+    });
+    let viewport = Viewport {
+        x: 0,
+        y: 0,
+        width: 256,
+        height: 192,
+    };
+    let evidence = std::env::var_os("DQ9_EVIDENCE_DIR").map(std::path::PathBuf::from);
+    let mut scene = battle_scene(rom, vec![(1, 1)]);
+    scene.set_party(rom, &party_looks()).unwrap();
+    // The row is the framing's own formation (`func_ov000::021675a0`): four members fit.
+    scene.set_formation(Formation::Row);
+    scene.set_shot(Shot::Side(Side::Party));
+    let mut renderer = Renderer::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &scene.runtime().scene,
+    );
+    renderer.environment = scene.environment.clone();
+    let capture = |scene: &mut BattleScene, renderer: &mut Renderer, name: &str| {
+        scene.upload(renderer, &device, &queue).unwrap();
+        let camera = *scene.camera();
+        let frame = renderer
+            .render_to_rgba_with(&device, &queue, (256, 192), viewport, &camera, |_, _| {})
+            .unwrap();
+        if let Some(dir) = &evidence {
+            std::fs::create_dir_all(dir).unwrap();
+            let file = std::fs::File::create(dir.join(name)).unwrap();
+            let mut encoder = png::Encoder::new(file, 256, 192);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&frame)
+                .unwrap();
+        }
+        frame
+    };
+    let idle = capture(&mut scene, &mut renderer, "full-party-idle.png");
+    scene.act(Fighter::party(1), 1, &[Fighter::monster(0)], &[]);
+    for _ in 0..8 {
+        scene.step().unwrap();
+    }
+    let blow = capture(&mut scene, &mut renderer, "full-party-blow.png");
+    scene.kill(Fighter::party(3));
+    for _ in 0..120 {
+        scene.step().unwrap();
+    }
+    let fallen = capture(&mut scene, &mut renderer, "full-party-fallen.png");
+    let differing = |a: &[u8], b: &[u8]| {
+        a.as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.as_chunks::<4>().0)
+            .filter(|(a, b)| a != b)
+            .count()
+    };
+    assert!(idle.as_chunks::<4>().0.iter().any(|p| p[..3] != [0, 0, 0]));
+    assert!(
+        differing(&idle, &blow) > 100,
+        "the companion's blow moved its rig ({} pixels)",
+        differing(&idle, &blow)
+    );
+    assert!(
+        differing(&blow, &fallen) > 100,
+        "the fallen companion left the frame ({} pixels)",
+        differing(&blow, &fallen)
+    );
 }

@@ -8,10 +8,12 @@
 use dq9_core::battle::{BattleResult, Surprise};
 use dq9_core::party::Party;
 use dq9_core::scenario::Step;
+use dq9_formats::hero::HeroLook;
 
 use super::{App, status};
 use crate::battle::data::Data;
 use crate::battle::fight::{Fight, Outcome, Pad, Setup, World};
+use crate::battle::party::PARTY_MAX;
 use crate::battle::{self, BattleScene};
 
 /// Where a new game's party comes round after a wipe-out: Angel Falls' church (`GameState+
@@ -137,23 +139,34 @@ impl App {
             surprise: resolved.surprise,
             names: self.member_names(),
         };
-        // The hero moves by the motion set of the weapon it carries (`0x02072c9c`): the
-        // party's, or bare-handed when it has none.
-        let weapon = self
-            .party
-            .members
-            .first()
-            .and_then(|member| member.equipment.weapon);
-        if let Some(scene) = self.encounter.battle.as_mut()
-            && let Err(e) = scene.set_hero_weapon(rom, weapon)
-        {
-            status(&format!("battle motion: hero weapon: {e:#}"));
+        // The party on the scene: the leader's rig is the scene's hero; the other members join
+        // it (`BattleScene::set_party`) and each member moves by the motion set of the weapon
+        // it carries (`0x02072c9c`, else bare-handed).
+        let members: Vec<_> = self.party.members.iter().take(PARTY_MAX).collect();
+        let looks: Vec<HeroLook> = members.iter().map(|member| member.look.clone()).collect();
+        let mut built = false;
+        if let Some(scene) = self.encounter.battle.as_mut() {
+            match scene.set_party(rom, &looks) {
+                Ok(()) => built = true,
+                Err(e) => status(&format!("battle motion: party: {e:#}")),
+            }
+            for (member, character) in members.iter().enumerate() {
+                if let Err(e) = scene.set_member_weapon(rom, member, character.equipment.weapon) {
+                    status(&format!("battle motion: member {member} weapon: {e:#}"));
+                }
+            }
+        }
+        // The companions' tactics (`func_ov024_021f7478`'s want tables, overlay 24), read
+        // before the renderer is rebuilt: `rom` borrows the application that `upload` takes.
+        let wants = tactic_wants(rom);
+        if built {
+            // The companions added geometry: the renderer is built again from the scene.
+            self.upload();
         }
         match Fight::new(data, &self.party, &setup, &mut self.combat.world) {
             Ok(mut fight) => {
-                // The companions' tactics (`func_ov024_021f7478`'s want tables, overlay 24): a
-                // member whose tactic is not Follow Orders is commanded by the engine.
-                match tactic_wants(rom) {
+                // A member whose tactic is not Follow Orders is commanded by the engine.
+                match wants {
                     Some(wants) => fight.set_tactic_wants(wants),
                     None => status("battle: the tactics' want tables are not in overlay 24"),
                 }

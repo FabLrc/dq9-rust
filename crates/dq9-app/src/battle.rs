@@ -50,6 +50,7 @@ pub mod entry;
 pub mod fight;
 pub mod motion;
 pub mod narrate;
+pub mod party;
 mod shots;
 #[cfg(test)]
 mod tests;
@@ -66,6 +67,13 @@ pub const BATTLE_TRACK: u8 = 0x17;
 /// Every fighter's height above the stage, from the templates (`+0xcc` fx32; the stage has no
 /// collision to put them on, wiki *Battle-Stages*).
 const FIGHTER_HEIGHT: f32 = 0xcc as f32 / 4096.0;
+
+/// The party's drawn height and body radius. A monster's come from its record; the party's
+/// rigs are the hero's assembled parts, whose radius `Object3D_SetRadius` reads and the port
+/// does not: 1.5 and 0.25 are the values the scene used before the monsters' came from
+/// `mon_data` **[hypothesis]**.
+const PARTY_HEIGHT: f32 = 1.5;
+const PARTY_WIDTH: f32 = 0.25;
 
 /// Character models are drawn at `0x10a` (`NpcTable_Build`, `0x0203d038`; the monster's
 /// `+0x12` is its battle size, read by the camera, not its scale).
@@ -259,6 +267,15 @@ pub struct PlacedFighter {
     pub alive: bool,
 }
 
+/// What draws one fighter: the hero's own rig, one of the party's companions (its index in
+/// [`AnimatedScene`]'s companions), or a monster's actor rig.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rig {
+    Hero,
+    Companion(usize),
+    Monster(usize),
+}
+
 /// How the battle camera frames a side (`func_ov000_0216d600`). `side` is the side **looked
 /// at**: the eye stands on the opposite one, so `Side::Monsters` places it on the party's `+z`
 /// (the game's side 1, `param_2 == 1`, extents at `+0x230`, no `z` negation).
@@ -310,15 +327,16 @@ pub struct BattleScene {
     /// every second one).
     approach_phase: bool,
     fighters: Vec<PlacedFighter>,
-    /// Scene instance and actor of each fighter, in [`fighters`](Self::fighters) order.
+    /// Scene instance of each fighter, in [`fighters`](Self::fighters) order.
     instances: Vec<usize>,
-    actors: Vec<Option<usize>>,
+    /// What draws each fighter, in [`fighters`](Self::fighters) order.
+    rigs: Vec<Rig>,
     /// Drawn height of each fighter's body, for the screen position.
     heights: Vec<f32>,
     /// The body radius each fighter's row place and lunge use (`mon_data +0x0C` in 1024ths for
     /// a monster — the object's own radius, `Object3D_SetRadius(record[+0x0C] << 2)` at
-    /// `arm9 0x020377d4`, set by `func_020484f8`/`func_02048850`; 0.25 for the hero, whose
-    /// model radius is not read).
+    /// `arm9 0x020377d4`, set by `func_020484f8`/`func_02048850`; [`PARTY_WIDTH`] for the
+    /// party, whose model radius is not read).
     widths: Vec<f32>,
     /// The length of each fighter's motions, from its model archives, aligned with
     /// [`fighters`](Self::fighters).
@@ -333,6 +351,10 @@ pub struct BattleScene {
     /// The weapon set the hero's `be` pack currently is (0 bare-handed; 1 the new game's
     /// copper sword). `set_hero_weapon` is a no-op for the set already loaded.
     hero_set: u8,
+    /// Each companion's motion packs as read, in companion order (the party behind the
+    /// leader), and the weapon set its `be` pack currently is (`set_member_weapon`).
+    companion_packs: Vec<Vec<Vec<u8>>>,
+    companion_sets: Vec<u8>,
     /// The action each fighter is playing, if any: a blow, a reaction, a death or a flight.
     timelines: Vec<Option<Timeline>>,
     runtime: AnimatedScene,
@@ -341,8 +363,8 @@ pub struct BattleScene {
 impl BattleScene {
     /// Builds the scene of `resolved`: loads the stage map (its own `.bats` lighting, the slot
     /// taken once at `clock`), places the party and the monsters on the grid and plays their
-    /// idle motions. The party is the hero (party companions are not loaded yet,
-    /// `docs/app.md`).
+    /// idle motions. The scene starts with the hero alone; the party's other members join it
+    /// once the party is known ([`BattleScene::set_party`], `App::make_fight`).
     pub fn build(
         rom: &[u8],
         resolved: &Resolved,
@@ -373,7 +395,7 @@ impl BattleScene {
         // The map's own hero stands at its start point; the battle puts it on the grid.
         let mut fighters = Vec::new();
         let mut instances = Vec::new();
-        let mut actors = Vec::new();
+        let mut rigs = Vec::new();
         let mut heights = Vec::new();
         let mut widths = Vec::new();
         let mut spans = Vec::new();
@@ -435,13 +457,9 @@ impl BattleScene {
             alive: true,
         });
         instances.push(loaded.hero_instance);
-        actors.push(None);
-        heights.push(1.5);
-        // The hero's battle body radius: the ROM's objects take it from the model
-        // (`Object3D_SetRadius`), and the port has no hero record to read it from; 0.25 is the
-        // model's radius the scene used before the monsters' came from `mon_data`
-        // **[hypothesis]**.
-        widths.push(0.25);
+        rigs.push(Rig::Hero);
+        heights.push(PARTY_HEIGHT);
+        widths.push(PARTY_WIDTH);
         spans.push(hero_spans);
         bacts.push(None);
         timelines.push(None);
@@ -500,7 +518,7 @@ impl BattleScene {
                 alive: true,
             });
             instances.push(instance);
-            actors.push(Some(actor));
+            rigs.push(Rig::Monster(actor));
             heights.push((f32::from(record.height) / 4096.0).max(0.5));
             // The row's width: the body's radius ×4 (`+0x0C`, 1024ths).
             widths.push((f32::from(record.radius) / 1024.0).max(0.05));
@@ -542,7 +560,7 @@ impl BattleScene {
             approach_phase: false,
             fighters,
             instances,
-            actors,
+            rigs,
             heights,
             widths,
             spans,
@@ -550,6 +568,8 @@ impl BattleScene {
             scripts,
             hero_packs: hero_archives,
             hero_set: motion::NEW_GAME_WEAPON_SET,
+            companion_packs: Vec::new(),
+            companion_sets: Vec::new(),
             timelines,
             runtime: loaded.runtime,
         };
@@ -667,17 +687,46 @@ impl BattleScene {
         Ok(())
     }
 
-    /// Plays `motion` on `fighter`: the hero's own motion name, or a name of the monster's
-    /// archive. Returns whether the model has it (the motion it played goes on otherwise).
-    /// The action scripts of the next wave are the callers.
+    /// Plays `motion` on `fighter`: its own rig's motion name — the hero's or a companion's
+    /// packs, or a name of the monster's archive. Returns whether the model has it (the motion
+    /// it played goes on otherwise). The action scripts of the next wave are the callers.
     #[allow(dead_code)]
     pub fn play(&mut self, fighter: Fighter, motion: &str) -> bool {
         let Some(index) = self.index_of(fighter) else {
             return false;
         };
-        match self.actors[index] {
-            None => self.runtime.play_hero(motion, false),
-            Some(actor) => self.runtime.play_actor(actor, motion, false, 1.0),
+        self.play_rig(index, motion, false)
+    }
+
+    /// Starts `motion` on the fighter at `index` (`once` holds its last frame), on the rig
+    /// that draws it. Returns whether that rig has the motion.
+    fn play_rig(&mut self, index: usize, motion: &str, once: bool) -> bool {
+        match self.rigs[index] {
+            Rig::Hero => self.runtime.play_hero(motion, once),
+            Rig::Companion(companion) => self.runtime.play_companion(companion, motion, once),
+            Rig::Monster(actor) => self.runtime.play_actor(actor, motion, once, 1.0),
+        }
+    }
+
+    /// The motion the fighter at `index` is playing and its frame, from its rig.
+    fn rig_animation(&self, index: usize) -> Option<(&str, i32)> {
+        self.rigs.get(index).and_then(|rig| match *rig {
+            Rig::Hero => self.runtime.hero_animation(),
+            Rig::Companion(companion) => self.runtime.companion_animation(companion),
+            Rig::Monster(actor) => self.runtime.actor_animation(actor),
+        })
+    }
+
+    /// World matrix of the fighter at `index` at `position`, turned by the game's object
+    /// `angle`: the hero's or a companion's assembled rig, or a monster's own template.
+    fn rig_world(&self, index: usize, position: Vec3, heading: f32) -> Mat4 {
+        match self.rigs[index] {
+            Rig::Hero => self.runtime.hero_world(position, heading),
+            Rig::Companion(companion) => self
+                .runtime
+                .companion_world(companion, position, heading)
+                .unwrap_or_else(|| Mat4::from_translation(position)),
+            Rig::Monster(_) => monster_world(position, heading),
         }
     }
 
@@ -735,7 +784,7 @@ impl BattleScene {
             alive: true,
         });
         self.instances.push(instance);
-        self.actors.push(Some(actor));
+        self.rigs.push(Rig::Monster(actor));
         self.heights
             .push((f32::from(record.height) / 4096.0).max(0.5));
         self.widths
@@ -815,13 +864,8 @@ impl BattleScene {
             }
             None => (self.fighters[index].position, 0.0, 0.0),
         };
-        let blow = match self.actors[index] {
-            None => self
-                .scripts
-                .hero(action, gap)
-                .or_else(|| self.scripts.special(action))
-                .or_else(|| self.scripts.fallback(action, gap)),
-            Some(_) => {
+        let blow = match self.rigs[index] {
+            Rig::Monster(_) => {
                 let own = self.bacts[index]
                     .as_ref()
                     .and_then(|script| script.section(action))
@@ -829,6 +873,13 @@ impl BattleScene {
                 own.or_else(|| self.scripts.special(action))
                     .or_else(|| self.scripts.fallback(action, gap))
             }
+            // The hero and the party's companions share the party's action script
+            // (`mp0200.bact`), each on its own model.
+            Rig::Hero | Rig::Companion(_) => self
+                .scripts
+                .hero(action, gap)
+                .or_else(|| self.scripts.special(action))
+                .or_else(|| self.scripts.fallback(action, gap)),
         };
         let Some(blow) = blow else {
             crate::app::status(&format!(
@@ -863,11 +914,8 @@ impl BattleScene {
         if let Some(old) = self.timelines[index].take() {
             self.settle(index, &old);
         }
-        let played = match self.actors[index] {
-            None => self.runtime.play_hero(&blow.motion, true),
-            Some(actor) => self.runtime.play_actor(actor, &blow.motion, true, 1.0),
-        };
-        if !played && self.actors[index].is_some() {
+        let played = self.play_rig(index, &blow.motion, true);
+        if !played && !matches!(self.rigs[index], Rig::Hero) {
             crate::app::status(&format!(
                 "battle motion: {:?} cannot play {:?}",
                 self.fighters[index].fighter, blow.motion
@@ -924,14 +972,7 @@ impl BattleScene {
             self.remove(fighter);
             return;
         };
-        match self.actors[index] {
-            None => {
-                self.runtime.play_hero("escape", true);
-            }
-            Some(actor) => {
-                self.runtime.play_actor(actor, "escape", true, 1.0);
-            }
-        }
+        self.play_rig(index, "escape", true);
         let heading = self.fighters[index].heading;
         self.timelines[index] = Some(Timeline::reaction(
             "escape".to_owned(),
@@ -964,14 +1005,7 @@ impl BattleScene {
             self.remove(fighter);
             return;
         };
-        match self.actors[index] {
-            None => {
-                self.runtime.play_hero("death", true);
-            }
-            Some(actor) => {
-                self.runtime.play_actor(actor, "death", true, 1.0);
-            }
-        }
+        self.play_rig(index, "death", true);
         let heading = self.fighters[index].heading;
         self.timelines[index] = Some(Timeline::reaction(
             "death".to_owned(),
@@ -995,7 +1029,7 @@ impl BattleScene {
         let Some(ticks) = motion::span_of(&self.spans[index], "call") else {
             return Ok(());
         };
-        if let Some(actor) = self.actors[index] {
+        if let Rig::Monster(actor) = self.rigs[index] {
             self.runtime.play_actor(actor, "call", true, 1.0);
         }
         let heading = self.fighters[index].heading;
@@ -1035,10 +1069,7 @@ impl BattleScene {
     /// holds, which a timeline alone does not prove (a settled idle replaces a clip).
     pub fn animation(&self, fighter: Fighter) -> Option<(&str, i32)> {
         let index = self.index_of(fighter)?;
-        match self.actors[index] {
-            None => self.runtime.hero_animation(),
-            Some(actor) => self.runtime.actor_animation(actor),
-        }
+        self.rig_animation(index)
     }
 
     /// Whether `fighter` is playing its death or its flight (it is hidden when it ends).
@@ -1108,14 +1139,7 @@ impl BattleScene {
         let Some(ticks) = motion::span_of(&self.spans[index], "damage") else {
             return;
         };
-        match self.actors[index] {
-            None => {
-                self.runtime.play_hero("damage", true);
-            }
-            Some(actor) => {
-                self.runtime.play_actor(actor, "damage", true, 1.0);
-            }
-        }
+        self.play_rig(index, "damage", true);
         let heading = self.fighters[index].heading;
         self.timelines[index] = Some(Timeline::reaction(
             "damage".to_owned(),
@@ -1145,14 +1169,7 @@ impl BattleScene {
                 let (position, heading) =
                     (self.fighters[index].position, self.fighters[index].heading);
                 self.place_world(index, position, heading);
-                match self.actors[index] {
-                    None => {
-                        self.runtime.play_hero("stand", false);
-                    }
-                    Some(actor) => {
-                        self.runtime.play_actor(actor, "stand", false, 1.0);
-                    }
-                }
+                self.play_rig(index, "stand", false);
                 if timeline.end == End::Restore {
                     crate::app::status(&format!(
                         "battle motion: {:?} back at ({:.3}, {:.3})",
@@ -1163,15 +1180,12 @@ impl BattleScene {
         }
     }
 
-    /// Writes a fighter's drawn place (`hero_world`, `monster_world`).
+    /// Writes a fighter's drawn place (`rig_world`).
     fn place_world(&mut self, index: usize, position: Vec3, heading: f32) {
         let Some(instance) = self.instances.get(index).copied() else {
             return;
         };
-        let world = match self.actors[index] {
-            None => self.runtime.hero_world(position, heading),
-            Some(_) => monster_world(position, heading),
-        };
+        let world = self.rig_world(index, position, heading);
         if let Some(entry) = self.runtime.scene.instances.get_mut(instance) {
             entry.world = world;
         }
@@ -1351,10 +1365,7 @@ impl BattleScene {
                 continue;
             }
             let instance = self.instances[index];
-            let world = match self.actors[index] {
-                None => self.runtime.hero_world(position, heading),
-                Some(_) => monster_world(position, heading),
-            };
+            let world = self.rig_world(index, position, heading);
             if let Some(entry) = self.runtime.scene.instances.get_mut(instance) {
                 entry.world = world;
                 entry.home = world;

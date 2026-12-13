@@ -645,6 +645,42 @@ impl AnimatedScene {
         }
     }
 
+    /// The scene instance of companion `index`, for a caller that writes its world itself
+    /// (the battle's fighters hide a fallen model by zeroing the instance's scale).
+    pub fn companion_instance(&self, index: usize) -> Option<usize> {
+        self.companions.get(index).map(|rig| rig.instance)
+    }
+
+    /// World matrix of companion `index` at `position`, facing the game's object `angle`
+    /// (0 faces +z), like [`AnimatedScene::hero_world`]; `None` without that companion.
+    pub fn companion_world(&self, index: usize, position: Vec3, angle: f32) -> Option<Mat4> {
+        self.companions
+            .get(index)
+            .map(|rig| rig.world(position, angle))
+    }
+
+    /// Adds the motions of a character archive companion `index` can play by name (the hero's
+    /// own packs, [`AnimatedScene::add_hero_package`]).
+    pub fn companion_package(&mut self, index: usize, chr: &[u8]) -> Result<()> {
+        match self.companions.get_mut(index) {
+            Some(rig) => rig.add_package(chr),
+            None => Ok(()),
+        }
+    }
+
+    /// Plays a motion of companion `index` by name, from its first frame (`once`: stops on
+    /// the last frame). Returns whether the companion has it.
+    pub fn play_companion(&mut self, index: usize, name: &str, once: bool) -> bool {
+        self.companions
+            .get_mut(index)
+            .is_some_and(|rig| rig.play(name, once))
+    }
+
+    /// The motion companion `index` is playing and its frame, for the tests and the reports.
+    pub fn companion_animation(&self, index: usize) -> Option<(&str, i32)> {
+        self.companions.get(index)?.animation()
+    }
+
     /// Replaces the protagonist with `look` in the **same** scene model and instance slots,
     /// keeping the world instance and gait the caller keeps. The new rig is built in a
     /// detached scene first: a malformed resource leaves the old hero and its storage

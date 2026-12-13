@@ -60,13 +60,27 @@ cargo run -p dq9-app --release -- --battle-stage 30116 --monsters 1x3 `
   eight-monster limit); the row of nine is captured by
   `battle/tests.rs::the_opening_camera_and_the_nine_monster_row_are_captured`, since
   `--screenshot` cannot ask for the row (that flag lives in `native.rs`).
-- **Models and motions.** The party is the hero model (`AnimatedScene::add_hero`); monsters
-  load their `.cchr` bodies and separate `.cmot` motions from `<code>.mon` in
+- **Models and motions.** The party is one assembled hero rig per member: the leader is the
+  scene's hero (`AnimatedScene::add_hero`), the others join it once the party is known
+  (`BattleScene::set_party`, called from `App::make_fight`), each built from its own member's
+  `HeroLook` by the hero's own parts and recolours (`AnimatedScene::add_companion`). They stand
+  on the party's places (`party_slots`; the row after `set_formation`) and the camera's party
+  extents take the real member count (`func_ov000::021675a0`). Every member plays the party's
+  own motions — `mp0200b` (reactions), `mp0200be` (the blows; a weapon's `be` set loads per
+  member, `set_member_weapon`, `0x02072c9c`) and `mp0200bm` (casting) — through one dispatch
+  (`play_rig`), so a companion's blow, reaction and death are its own rig's. Monsters load
+  their `.cchr` bodies and separate `.cmot` motions from `<code>.mon` in
   `data/pack_lv5/enemy.gp2` (`LoadMonsterCharacter`, native 233). ROM `.bact` action sections
   select attack, magic, guard, call and escape motions; the hero takes its equipped weapon's
   `mp02NNbe` set. Damage reacts at the script's hit percentage; death/flight play once then
   hide the model. The original alpha fade and camera close-up size remain unmodelled.
   Timing, dispatch and limits: [`re/battle-data.md`](../re/battle-data.md#action-scripts-and-battle-motions).
+- **Party limits.** The scene starts with the leader alone and gains the other members when the
+  fight starts (`App::make_fight`), so the captures that build a scene directly (`--battle`,
+  `--battle-stage`, `--screenshot`, `--battle-capture`) still show the hero only; the window,
+  the Web and `battle/tests.rs::the_full_party_is_captured` show the full party. A companion's
+  body width is the hero's 0.25 (its model radius is not read **[hypothesis]**), and a fifth
+  member has no place (`0x02183108`, four rows).
 - **Camera.** `func_ov000_0216d600(camera, side, wide, …)` frames **the side looked at**: side 1
   is the monsters (`+0x230`) from the party's `+z`; side 0 the party (`+0x228`) from `−z` (both
   `z` negated). Its extents are the **row's**, computed even when the battle stands on the grid
@@ -155,7 +169,12 @@ cargo run -p dq9-app --release -- --battle-stage 30116 --monsters 1x3 `
 
 `--screenshot` prints each fighter's placed position and heading, and the camera it used
 (`camera: eye … target … half-angle …`); `--frame N` steps the scene N fixed steps first, which
-is how the opening is captured. `build/evidence/v4-battle-intro/captures/` holds it at ticks
+is how the opening is captured. The full party is a native test's capture
+(`battle/tests.rs::the_full_party_is_captured`, `DQ9_EVIDENCE_DIR`): four new-game members in
+the row, idle, then one member's blow and a fallen one —
+`build/evidence/battle-companions-scene/full-party-idle.png` (`26ca67d124d4`),
+`full-party-blow.png` (`eb0d142882fc`) and `full-party-fallen.png` (`288104bc56c7`).
+`build/evidence/v4-battle-intro/captures/` holds it at ticks
 0/60/240 of the Hexagoon's set battle (`opening-tick00-hexagoon.png` `eec1ec966add`,
 `opening-tick60-hexagoon.png` `76326cdb173f`, `opening-tick240-hexagoon.png` `0630c6829616`,
 its 241st step identical) and the row of nine slimes the game cannot hold
