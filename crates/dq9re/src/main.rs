@@ -14,6 +14,7 @@ mod maps;
 mod minimap;
 mod model;
 mod msg;
+mod region;
 mod save;
 mod script;
 mod sdat;
@@ -422,6 +423,8 @@ fn main() -> Result<()> {
         None => find_rom()?,
     };
     let bytes = fs::read(&rom_path).with_context(|| format!("reading {}", rom_path.display()))?;
+    let header = nds_rom::Header::parse(&bytes).context("parsing ROM header")?;
+    region::check(&rom_path, &header)?;
     let rom = Rom::parse(&bytes).context("parsing ROM")?;
     match cli.command {
         Command::Info => inspect::info(&rom),
