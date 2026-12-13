@@ -11,8 +11,9 @@
 //   - activation.json: Enter/Space/arrow on each control, with where the focus went and what
 //     the live region received;
 //   - live-region.json: every mutation of #status over the session, every text written into the
-//     hidden live regions (#announcer/#alerter, written by web.rs through `window.dq9Announce`)
-//     and the network requests (the page must make none beyond its own origin).
+//     hidden live regions (#announcer/#alerter, written by web.rs through `window.dq9Announce`,
+//     and #recording-state, the recording indicator's single state message) and the network
+//     requests (the page must make none beyond its own origin).
 // With --rom the ROM is chosen through the page's own <input type=file> (read by the browser,
 // not uploaded) so the controls that wait for it, the live announcements and the game's focus
 // capture can be audited too.
@@ -366,6 +367,10 @@ const statusNode = ax0.find((n) => !n.ignored && n.role === "status");
 check(statusNode?.properties.live === "polite", "AX: the status live region is polite");
 const canvasNode = ax0.find((n) => !n.ignored && n.backendDOMNodeId !== null && n.properties.focusable && /canvas|application|Canvas/.test(n.role ?? ""));
 check(!!canvasNode?.name, `AX: the canvas has an accessible name (${JSON.stringify(canvasNode?.name)}, role ${canvasNode?.role})`);
+const canvasDescription = canvasNode?.description ?? "";
+check(/Arrow keys walk/.test(canvasDescription), `AX: the canvas description carries the keys (${JSON.stringify(canvasDescription.slice(0, 50))})`);
+check(/Game view:/.test(canvasDescription), `AX: the canvas description carries the game view's text status (${JSON.stringify(canvasDescription.slice(-50))})`);
+check(await evaluate(`document.querySelector("#recording").getAttribute("aria-hidden") === "true"`), "the recording indicator is aria-hidden (a glyph stream, not a message)");
 for (const [id, expectName] of [["time", /^Time/], ["layout", /^Screens/], ["screens", /^Field/]]) {
   const node = ax0.find((n) => !n.ignored && n.role === "combobox" && expectName.test(n.name));
   check(!!node, `AX: select #${id} has a name containing its visible label (${JSON.stringify(node?.name)})`);
@@ -385,6 +390,33 @@ check(!!canvasStop?.focusVisible && !/^none/.test(canvasStop?.outline ?? "none")
 for (const s of orderNoRom.filter((s) => s.key && s.key !== "dq9" && !s.left)) {
   check(!!s.focusVisible && !/^none/.test(s.outline), `focus visible on ${s.key} (${s.outline})`);
 }
+
+// 2b. the recording indicator: web.rs writes #recording once a second, glyphs and step count
+// included. Feed it the same texts the engine writes and check that only a state change is
+// spoken, once, and that no glyph or count reaches the accessibility tree.
+const indicator = (text, hidden) =>
+  `(() => { const el = document.querySelector("#recording"); el.textContent = ${JSON.stringify(text)}; el.hidden = ${hidden}; return true; })()`;
+const liveSince = async (mark) => evaluate(`window.__live.slice(${mark})`);
+let mark = await evaluate(`window.__live.length`);
+for (const steps of [10, 11, 12, 13, 14]) {
+  await evaluate(indicator(`● recording · seed 7 · ${steps} steps`, false));
+  await sleep(80);
+}
+const stateMessages = (await liveSince(mark)).filter((m) => m.region === "recording-state");
+check(stateMessages.length === 1, `the recording indicator's five step ticks are one announcement (${stateMessages.length}: ${stateMessages.map((m) => m.text).join(" | ")})`);
+check(stateMessages.length === 1 && !/\d/.test(stateMessages[0].text), `the recording state names no step count (${JSON.stringify(stateMessages[0]?.text)})`);
+const axRecording = await captureAx("recording");
+check(!axRecording.some((n) => !n.ignored && /[\u25cf\u25b6]|\d+ steps/.test(n.name)), "AX: no glyph or step count of the recording indicator is exposed");
+check(axRecording.some((n) => !n.ignored && /Recording this session/.test(n.name)), "AX: the recording state is reachable in the accessibility tree");
+mark = await evaluate(`window.__live.length`);
+for (const steps of [900, 901]) {
+  await evaluate(indicator(`▶ replay · seed 7 · ${steps} steps`, false));
+  await sleep(80);
+}
+const replayMessages = (await liveSince(mark)).filter((m) => m.region === "recording-state");
+check(replayMessages.length === 1 && /Replaying/.test(replayMessages[0].text), `a replay is announced once, as a state (${JSON.stringify(replayMessages.map((m) => m.text))})`);
+await evaluate(indicator("", true));
+check((await evaluate(`document.querySelector("#recording-state")?.textContent ?? ""`)) === "", "the recording state clears when no recording runs");
 
 // 3. with a ROM: the controls that wait for it, the announcements and the game's focus capture.
 const result = { browser: version.Browser, url: pageUrl, rom: rom ? path.basename(rom) : null };

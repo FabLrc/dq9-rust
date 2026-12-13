@@ -37,10 +37,13 @@ Keyboard and screen readers (audit below): after a change of a setting **made wi
 focus stays on the control (the keyboard returns to the canvas only for a mouse change); **Tab leaves
 the canvas** for the page's controls, which is why the game's Tab camera-mode toggle is **native-only**
 (§ [Announcements from Rust](#announcements-from-rust-web-announce-december-13-2026)); the
-canvas is announced as an application named "Dragon Quest IX game screen" and shows a yellow outline
-when it has the focus from the keyboard; `web.rs` writes the hidden live regions itself (a page message
-into `#announcer`, an error into `#alerter`, through `window.dq9Announce`), so a message is announced
-as soon as the code that shows it calls the hook, and the engine's status lines never are.
+canvas is announced as an application named "Dragon Quest IX game screen", described by the keys and by
+a text status of the game view (§ [Recording state and the canvas text](#recording-state-and-the-canvas-text-web-recording-a11y-december-14-2026)),
+and shows a yellow outline when it has the focus from the keyboard; `web.rs` writes the hidden live
+regions itself (a page message into `#announcer`, an error into `#alerter`, through
+`window.dq9Announce`), so a message is announced as soon as the code that shows it calls the hook, and
+the engine's status lines never are. The recording indicator is a glyph stream: it is `aria-hidden`,
+and only a change of state reaches the polite `#recording-state` line, once.
 
 The ROM and save fields are cleared as soon as a file is read: choosing the same
 path again (same ROM after an error, same save after "New game") therefore triggers
@@ -368,10 +371,12 @@ five engine lines stay visible in `#status` and silent). Decorative: the `<detai
 content, not decoration; nothing needed `aria-hidden`.
 
 **Open**. The
-recording indicator's "●" and "▶" glyphs are read aloud (`#recording` is written by `web.rs`). The
-game itself (canvas, menus, messages) has no text alternative: a screen reader user hears nothing of
-the play. A Tab-based camera toggle is gone from the page (native keeps it, § "Announcements from
-Rust").
+recording indicator's "●" and "▶" glyphs were read aloud (`#recording` is written by `web.rs`) and the
+canvas had no text status of the play; both are addressed by issue #67
+(§ [Recording state and the canvas text](#recording-state-and-the-canvas-text-web-recording-a11y-december-14-2026)).
+The game's own menus and dialogue still have no text alternative: a screen reader user hears the page's
+announcements and the game view's static description, not the play. A Tab-based camera toggle is gone
+from the page (native keeps it, § "Announcements from Rust").
 
 Evidence: `build/evidence/web-accessibility/{before,after}/` (`focus-order-rom.txt` `03ca6bc0c762` /
 `c4cf95cd4b65`, `ax-outline-rom-read.txt` `fd1c9a13b7e0` / `0879eb566a8d`, `live-region.json`
@@ -428,3 +433,44 @@ Evidence: `build/evidence/web-announce/{before/old-checks,before/new-checks,afte
 `6e79a33d494a` / `e5470a29c562` / `2388d7cc40c1`, `live-region.json` `1dea6f167482` /
 `fa8adc29c679`, `ax-outline-rom-read.txt` `c6a6bc511701`, `after/shots/44-not-a-rom.png`; the manifest is
 `build/evidence/web-announce/manifest.json`).
+
+## Recording state and the canvas text (`web-recording-a11y`, December 14, 2026)
+
+**Defect** (issue #67). `web.rs::recording_ui` rewrites `#recording` once a second
+("● recording · seed 7 · 42 steps", and "▶ replay · …" when a record is chosen): a screen reader
+following the page meets a black circle, a triangle and a number that keeps changing, and the canvas —
+the game view — carried a name and the keys but no text saying what the view is or where the page's
+announcements go.
+
+**Fix.** `#recording` is `aria-hidden`: the visible glyph line stays, the accessibility tree does not
+carry it. A new polite `#recording-state` line takes one sentence per state change only — "Recording
+this session: Save recording downloads it at any moment." and "Replaying a recorded session." — chosen
+by a `MutationObserver` on `#recording` from the text `web.rs` already writes (the words `recording`
+and `replay`, and the `hidden` attribute), so a running recording's step ticks change nothing and the
+count never enters the message; the line is empty while no recording runs, and the indicator is hidden
+when nothing records. The canvas keeps its name ("Dragon Quest IX game screen") and is now described by
+the keys **and** the new hidden `#game-status`: "Game view: the field, menus, battles and messages are
+drawn on this canvas. The page's own announcements (ROM read, new game, record saved) and its errors
+are spoken through the regions in the header; the game's dialogue is not read aloud." No redesign: one
+`aria-hidden` attribute, one span and one paragraph.
+
+**Checks added to `scripts/web-accessibility.mjs`.** The canvas description carries the keys and the
+game view's status; `#recording` is `aria-hidden`; five simulated step ticks ("● recording · seed 7 ·
+10 steps" … "14 steps", the exact format `web.rs` writes) produce **one** `#recording-state` message
+with no digit in it; the accessibility tree then carries that sentence and neither the glyphs nor a
+step count; a replay ("▶ replay · seed 7 · 900 steps") is one state message; hiding the indicator
+clears the line.
+
+**Run** (release wasm bundle built from the branch, Edge over the DevTools protocol, the European ROM
+through the page's file input): `before/` is the previous page (`before/old-page/index.html`) under the
+new checks, **7 failures** (the game view status, `aria-hidden`, the tick stream, the exposed glyphs,
+the state in the tree, the replay); `after/` is the fixed page, **0 failures**, 5 same-origin requests,
+no console error. `after/live-region.json` records the two state messages once each, next to the five
+`#announcer` messages and the junk file's `#alerter` one; `after/ax-outline-recording.txt` carries
+`StaticText "Recording this session: Save recording downloads it at any moment."` and no glyph.
+
+Evidence: `build/evidence/web-recording-a11y/{before,after}/` (`result.json` `eb1857494072` /
+`dc50ee3ae850`, `live-region.json` `b9fa40fdeb6a`, `ax-outline-recording.txt` `554d23cad81c`,
+`ax-outline-rom-read.txt` `d26feda1ee94`, `focus-order-rom.txt` `537621e745aa`, the previous page
+`before/old-page/index.html` `f13f61ea6580`; the manifest is
+`build/evidence/web-recording-a11y/manifest.json`).

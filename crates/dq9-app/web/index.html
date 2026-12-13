@@ -80,7 +80,10 @@
     <label>Save (.sav, optional): <input type="file" id="save" accept=".sav" disabled></label>
     <label>Play recording (.dq9rec): <input type="file" id="recordfile" accept=".dq9rec" disabled></label>
     <button id="recordsave" type="button" disabled>Save recording</button>
-    <span id="recording" hidden></span>
+    <!-- web.rs writes this once a second ("● recording · seed 7 · 42 steps"), so its glyphs and
+         running count are aria-hidden: only #recording-state speaks, once per state change. -->
+    <span id="recording" hidden aria-hidden="true"></span>
+    <span id="recording-state" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
     <label>Time: <select id="time" aria-label="Time of day" disabled>
       <option value="0">night</option><option value="1">morning</option>
       <option value="2">day</option><option value="3">evening</option>
@@ -118,10 +121,13 @@
   </header>
   <main>
     <canvas id="dq9" tabindex="0" role="application" aria-label="Dragon Quest IX game screen"
-            aria-describedby="keys-help"></canvas>
+            aria-describedby="keys-help game-status"></canvas>
     <p id="keys-help" class="sr-only">Arrow keys walk, Enter or Space talk and advance messages,
       I opens the field menu, Q and E turn the camera, M mutes the sound. Tab leaves the game
       for the page's controls (the developer camera-mode toggle is native-only).</p>
+    <p id="game-status" class="sr-only">Game view: the field, menus, battles and messages are drawn
+      on this canvas. The page's own announcements (ROM read, new game, record saved) and its
+      errors are spoken through the regions in the header; the game's dialogue is not read aloud.</p>
   </main>
   <script type="module">
     // The record download (web.rs calls this through `Reflect`): a Blob the browser saves, so
@@ -198,6 +204,25 @@
       region.textContent = "";
       pending.set(region, setTimeout(() => { region.textContent = text; }, 50));
     };
+    // The recording indicator (`#recording`, written by web.rs once a second) is a glyph stream
+    // with a running step count: it is aria-hidden, and only a change of state reaches
+    // `#recording-state`, once, in plain words. The step count never enters that message, so a
+    // running recording is not a stream of announcements.
+    const recording = document.querySelector("#recording");
+    const recordingState = document.querySelector("#recording-state");
+    let recordingKind = "idle";
+    new MutationObserver(() => {
+      const text = recording.textContent;
+      const kind = recording.hidden ? "idle" : /replay/.test(text) ? "replay" : /recording/.test(text) ? "recording" : "idle";
+      if (kind === recordingKind) return;
+      recordingKind = kind;
+      recordingState.textContent = {
+        recording: "Recording this session: Save recording downloads it at any moment.",
+        replay: "Replaying a recorded session.",
+      }[kind] ?? "";
+    }).observe(recording, {
+      childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["hidden"],
+    });
     try {
       const { default: init } = await import("./pkg/dq9-app.js");
       await init();
