@@ -7,6 +7,32 @@ rewritten from the ARM9 code, and assets are read at run time from the player's 
 Contributions are welcome at every level: bug reports, documentation, tests on synthetic data,
 format parsers, tooling, rendering, audio, the application and reverse engineering.
 
+## Quick start
+
+```sh
+git clone https://github.com/FabLrc/dq9-rust.git
+cd dq9-rust
+```
+
+Check the environment, then the fast gate; neither needs a ROM:
+
+```powershell
+# Windows
+powershell -ExecutionPolicy Bypass -File scripts/doctor.ps1
+powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Fast
+```
+
+```sh
+# macOS / Linux
+pwsh ./scripts/doctor.ps1
+pwsh ./scripts/verify.ps1 -Fast
+```
+
+The ROM is optional for the fast gate: put your `YDQP01` dump in `rom/`, or point `DQ9_ROM`
+(or the application's `--rom <path>`) at it; see "The ROM rule" below. The long form is in
+[`README.md`](README.md): [Quick start](README.md#quick-start), [Setup](README.md#setup) and
+[Development](README.md#development).
+
 ## The ROM rule
 
 - **No game data in this repository.** Never commit or attach a ROM, a save file, extracted
