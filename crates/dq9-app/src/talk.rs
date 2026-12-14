@@ -214,9 +214,9 @@ impl HeroIdentity {
 }
 
 /// A service tag ending a talk line (`func_0206f550`, wiki *Text events*): `<INN=n>`,
-/// `<CHURCH=n>`, `<SHOP=n>` and `<BANK>`. The compiler drops the tag from the displayed text
-/// (`dq9_formats::message::SKIPPED`); the conversation keeps it here so that the application
-/// opens the facility once the window closes.
+/// `<CHURCH=n>`, `<SHOP=n>`, `<BANK>` and `<DAMA>`. The compiler drops the inn, church and
+/// shop tags from the displayed text (`dq9_formats::message::SKIPPED`); the conversation
+/// keeps every tag here so that the application opens the facility once the window closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServiceTag {
     /// `<INN=n>` opens `str_in<n − 1>`.
@@ -228,18 +228,28 @@ pub enum ServiceTag {
     /// `<BANK>`, tag code 3 of `func_0206f550`'s table (`0x020f0afc`): no number, and
     /// `func_0206f6cc` starts the bank task (`ov_003::0217e300`). Opens `str_bank`.
     Bank,
+    /// `<DAMA>`, tag code 9 of the same table: no number; `func_0206f6cc` case 9 calls
+    /// `ov_017::021c12fc`, which queues Alltrades Abbey's service record `0x2e` (mode 0) and
+    /// whose step dispatcher `ov_003::02154af4` is `Services::open_vocation`'s screen.
+    /// `<DAMA_SATORI>` (code 10, mode 1) is no English talk line and stays unparsed.
+    Vocation,
 }
 
-/// Whether a talk line is a lone `<BANK>`: nothing else would be said (the 48 real bank lines,
-/// NPC 212 of the `R01`..`R04` talk files, all read so).
-fn is_bare_bank(text: &[u8]) -> bool {
-    text.trim_ascii() == b"<BANK>"
+/// Whether a talk line is only a service tag with no words to say: the 48 bank lines
+/// (`<BANK>`, NPC 212 of the `R01`..`R04` talk files) and the abbey's `<DAMA>` lines (NPC 17
+/// of `X02F0`, `X02G0`, `X02K0` and `X02Q0`), all read so (`docs/re/facility.md`).
+fn bare_service(text: &[u8]) -> Option<ServiceTag> {
+    match text.trim_ascii() {
+        b"<BANK>" => Some(ServiceTag::Bank),
+        b"<DAMA>" => Some(ServiceTag::Vocation),
+        _ => None,
+    }
 }
 
 /// The first service tag of a talk line, as `func_0206f550` strips it: the table's prefixes
 /// are tried at every `<` in the text, so the earliest tag in the line wins. Tags are matched
 /// as written on the cartridge (upper case); `<INN=`, `<CHURCH=` and `<SHOP=` read their
-/// number up to `>` (a tag with no digits names nothing), `<BANK>` carries none.
+/// number up to `>` (a tag with no digits names nothing), `<BANK>` and `<DAMA>` carry none.
 pub fn service_tag(text: &[u8]) -> Option<ServiceTag> {
     let mut rest = text;
     // Another tag (`<PAGE>`, `<,>`…) or a stray `<` is stepped over.
@@ -250,12 +260,16 @@ pub fn service_tag(text: &[u8]) -> Option<ServiceTag> {
             (b"<CHURCH=".as_slice(), 1),
             (b"<BANK>".as_slice(), 2),
             (b"<SHOP=".as_slice(), 3),
+            (b"<DAMA>".as_slice(), 4),
         ] {
             if !rest.starts_with(prefix) {
                 continue;
             }
             if kind == 2 {
                 return Some(ServiceTag::Bank);
+            }
+            if kind == 4 {
+                return Some(ServiceTag::Vocation);
             }
             let mut number = 0u32;
             let mut read = false;
@@ -906,18 +920,18 @@ impl Talk {
         // not take cannot release it.
         self.turn_back = false;
         self.service = service_tag(text);
-        if is_bare_bank(text) {
+        if let Some(bare) = bare_service(text) {
             // `TalkTask_Update` (`ov_017::021b8e8c`) state 1, the branch after `Talk_SelectLine`:
             // a line that records a service tag has `func_0206f6cc` start the service and goes to
             // state 8, which only waits for the screen fade and ends the task; the message
-            // window states 2 to 7 are never entered. A lone `<BANK>` has no words to say, so
-            // the port opens the bank at once instead of an empty window, and the conversation's
-            // end waits for the screen like any service's.
+            // window states 2 to 7 are never entered. A lone `<BANK>` or `<DAMA>` has no words
+            // to say, so the port opens the facility at once instead of an empty window, and the
+            // conversation's end waits for the screen like any service's.
             self.service = None;
             self.conversation = None;
             self.balloon = None;
             self.balloon_npc = None;
-            self.pending_service = Some(ServiceTag::Bank);
+            self.pending_service = Some(bare);
             self.deferred = Some(Ended {
                 npc,
                 context,
@@ -1712,8 +1726,11 @@ mod turn_tests {
             .expect("the conversation ends after the bank");
         assert_eq!((ended.npc, ended.context, ended.answer), (212, 80, None));
         // A line with words and a tag still opens its window first.
-        assert!(!super::is_bare_bank(b"Hello.<ADD><BANK>"));
-        assert!(super::is_bare_bank(b" <BANK>\n"));
+        assert!(super::bare_service(b"Hello.<ADD><BANK>").is_none());
+        assert_eq!(
+            super::bare_service(b" <BANK>\n"),
+            Some(super::ServiceTag::Bank)
+        );
     }
 }
 
@@ -2566,5 +2583,30 @@ mod saved_dialogue_tests {
             quest: &|_| 0,
         };
         assert_eq!(dialogue::select(&lines, &talk), Some(1));
+    }
+}
+
+/// The service tags of `func_0206f550`'s table (`0x020f0afc`) as `service_tag` reads them.
+#[cfg(test)]
+mod tag_tests {
+    use super::{ServiceTag, bare_service, service_tag};
+
+    /// `<DAMA>` (code 9) names the abbey; `<DAMA_SATORI>` (code 10, mode 1) is no facility.
+    #[test]
+    fn the_abbey_tag_parses_and_the_satori_mode_does_not() {
+        assert_eq!(service_tag(b"<DAMA>"), Some(ServiceTag::Vocation));
+        assert_eq!(
+            service_tag(b"*: Very well.\n<ADD><DAMA>"),
+            Some(ServiceTag::Vocation)
+        );
+        assert_eq!(service_tag(b"<DAMA_SATORI>"), None);
+        assert_eq!(service_tag(b"<DAMA"), None);
+        // The earliest tag of the line wins, as the strip tries its table at every `<`.
+        assert_eq!(service_tag(b"<BANK><DAMA>"), Some(ServiceTag::Bank));
+        assert_eq!(service_tag(b"<DAMA><BANK>"), Some(ServiceTag::Vocation));
+        // A lone tag has no words to show; a tag behind words keeps its window.
+        assert_eq!(bare_service(b" <DAMA>\n"), Some(ServiceTag::Vocation));
+        assert_eq!(bare_service(b"<DAMA><END>"), None);
+        assert_eq!(bare_service(b"<BANK>"), Some(ServiceTag::Bank));
     }
 }

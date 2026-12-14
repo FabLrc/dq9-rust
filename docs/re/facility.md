@@ -17,8 +17,9 @@ through the [dqix-decomp](https://github.com/DQIX/dqix-decomp).
 
 `func_0206f550` strips a service tag off a talk line and `func_0206f6cc` switches on the code
 it leaves (wiki *Text events*): `<INN=n>` and `<CHURCH=n>` open the files `str_in<n − 1>` and
-`str_ch<n − 1>`, `<SHOP=n>` the shop numbered *n*, and `<BANK>` — no number — the bank
-(§ "The bank" below). The tag number is the shop's own number
+`str_ch<n − 1>`, `<SHOP=n>` the shop numbered *n*, `<BANK>` — no number — the bank
+(§ "The bank" below) and `<DAMA>` — no number — Alltrades Abbey (§ "Alltrades Abbey" below).
+The tag number is the shop's own number
 (value 0 of its record), with no indirection.
 
 Chapter 2's talk files are `M01B0`, `S01B0` and `D01B0` (letter B is chapter 2: `TalkTask_Update`,
@@ -475,11 +476,23 @@ the event flags `0x113F + v` (`ov_003::02156054`; the table at `0x0217f304` is
 `[7, 9, 8, 12, 10, 11, 0]`, `build/evidence/j5-vocations/vocation-order-0217f304.txt`,
 `f7d76b89afec`).
 
+**The port's entry.** Tag code 9 is `talk::ServiceTag::Vocation` (`talk::service_tag`). No
+English line using it carries words, so `Talk::start` hands the tag over without opening the
+message window — the same bare-tag branch as a lone `<BANK>` (`bare_service`) — and
+`Services::open` calls `open_vocation`, the port of `ov_003::02154af4`'s screen.
+`<DAMA_SATORI>` (code 10, mode 1) parses to nothing. The real lines are NPC 17's (the Jack of
+Alltrades): **record 0 of `X02G0`**, record 1 of `X02F0`, records 0 and 2 to 4 of `X02G0`
+and `X02K0`, and records 0, 2, 3, 5 and 6 of `X02Q0` (record 4 there is a story line), each
+exactly `<DAMA>`
+(`cargo dq9re text --lang en` over `data/scenario/`; `dq9re talk data/scenario/X02G0.gp2
+017_en.bin --step 1 --zone 193 --no-triggers` picks record 0, whose slot is
+`0xc1` = 193, group 2). Test: `the_abbeys_talk_tag_opens_the_vocation_screen`
+(`app/services/tests.rs`) talks to NPC 17 of `X02G0` in chapter G and opens the screen from the
+tag through `Services::open`.
+
 **Not modelled by the port**: the three event gates (`0x799`, `0x796`, `0x113F + v`), the
 `str_dam` ceremony lines (the screen shows port text), a curse, the per-vocation equipment
-blocks, the first revocation's medal, the `0x118B + v` flag and the titles. The screen is
-opened directly (`Services::open_vocation`): `crate::talk::ServiceTag` has no Abbey variant,
-so a talk tag would go through `talk.rs` (outside the batch's `owns`).
+blocks, the first revocation's medal, the `0x118B + v` flag and the titles.
 
 Evidence: `build/evidence/j5-vocations/` (`vocation-flow-021575dc.c`,
 `vocation-change-0215582c.c`, `vocation-list-02156054.c`, `vocation-dispatch-0206f6cc.c`,

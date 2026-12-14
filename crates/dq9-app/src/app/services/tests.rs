@@ -1611,3 +1611,49 @@ fn the_confession_draws_one_page_at_a_time() {
     );
     assert!(answer(&services, &party), "page 2 shows the answer window");
 }
+
+/// The abbey's line on the cartridge: NPC 17 (the Jack of Alltrades) of `X02G0`, record 0, is
+/// exactly `<DAMA>` (`dq9re talk data/scenario/X02G0.gp2 017_en.bin --step 1 --zone 193
+/// --no-triggers`; records 2 to 4 of the same file, record 1 of `X02F0`, records 0 and 2 to 4
+/// of `X02K0` and records 0, 2, 3, 5 and 6 of `X02Q0` carry it too). The tag is code 9 of
+/// `func_0206f550`'s table; the line
+/// says nothing else, so the conversation hands it over without a window and [`Services::open`]
+/// shows the screen `ov_003::02154af4` drives (`docs/re/facility.md`, § "Alltrades Abbey").
+#[test]
+fn the_abbeys_talk_tag_opens_the_vocation_screen() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipping: DQ9_ROM missing");
+        return;
+    };
+    let mut talk = crate::talk::Talk::default();
+    talk.set_rom(rom);
+    let mut state = dq9_core::trigger::State::default();
+    let track = state.track;
+    state.tracks[track].chapter = 7; // letter `G`: the archive `X02G0`
+    state.tracks[track].step = 1; // record 0's range, 1..=99
+    // Record 0's slot is 193 (`group 2`, `context == 193`), the Abbey's own talk zone.
+    talk.start(rom, "X02I00", &mut state, 17, 193)
+        .expect("NPC 17 of X02G0 speaks its tag");
+    assert!(!talk.is_active(), "a lone tag opens no window");
+    assert_eq!(talk.take_service(), Some(ServiceTag::Vocation));
+    assert!(talk.take_ended().is_none(), "the end waits for the screen");
+
+    let mut services = Services::default();
+    let mut party = party();
+    let clock = DayClock::new(0.0, true);
+    services
+        .open(ServiceTag::Vocation, rom, &mut party, &clock)
+        .expect("the vocation screen opens on the Abbey's tables");
+    assert_eq!(services.screen, Screen::Vocation);
+    assert_eq!(
+        services.vocation.map(|state| state.stage),
+        Some(super::vocation::Stage::Menu)
+    );
+    assert!(services.is_open());
+
+    talk.finish_service();
+    let ended = talk
+        .take_ended()
+        .expect("the conversation ends after the screen");
+    assert_eq!((ended.npc, ended.context, ended.answer), (17, 193, None));
+}
