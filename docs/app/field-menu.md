@@ -63,7 +63,7 @@ words (the ROM's quest file carries none). No accolades screen: the accolade tab
 
 **Battle Records.** The appended seventh row opens the save's records counters (`GameState+0x7540`; `Records`
 in `dq9_core::records`) as the original's `str_jr` labels (120–125 for play time, battle
-victories, alchemy performed, accolades earnt, quests completed, grottoes completed and guests
+victories, alchemy performed, accolades earned, quests completed, grottoes completed and guests
 canvassed; 130–133 for the four completion percentages, each count divided by its total: 307
 monsters, 944 wardrobe, 232 items, 448 alchenomicon). The snapshot is taken from the loaded
 save by the app (the save's `Monsters` block and `Alchemy` first word too); `Down`/`Up` move

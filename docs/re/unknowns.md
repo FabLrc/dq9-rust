@@ -14,7 +14,7 @@ anchor locates no marker or several, when a marker has no row, when a row has no
 when a per-note count or the total drifts from the notes. The index is the one file of
 `docs/re/` the script does not scan for markers.
 
-**Total: 381 markers in 33 notes.** (193 `[unknown]`, 188 `[hypothesis]`.)
+**Total: 383 markers in 34 notes.** (195 `[unknown]`, 188 `[hypothesis]`.)
 
 ## [battle-data.md](battle-data.md) — 6 markers
 
@@ -427,6 +427,13 @@ when a per-note count or the total drifts from the notes. The index is the one f
 |---|---|---|---|
 | `[unknown]` | [unknown] halfword copied verbatim | …\| 1 \| word 0 \| **[unknown]** halfword copied verbatim \| | read the consumer of the quest order record's field 1 (`word 0`) |
 | `[unknown]` | the condition/reward side stays [unknown] | …What awards each accolade is a script, not a table in the ROM files read here: the screen's script is `data/menu/medal.stb` … **the condition/reward side stays [unknown]** (the port reads the table and the save bits, no screen). | read `medal.stb` and the event scripts for each accolade's condition/reward |
+
+## [records.md](records.md) — 2 markers
+
+| Marker | Anchor in the note | What the note says | What would settle it |
+|---|---|---|---|
+| `[unknown]` | the two overlay 8 rows are play time and multiplayer time — [unknown] | …Meaning of the second timer (`+0x04`) and whether the two overlay 8 rows are play time and multiplayer time — `[unknown]`, only the top label's row is rendered here. | read the writer of the second timer `+0x04` and the two rows' labels |
+| `[unknown]` | what the rank word/second block hold — [unknown] | …The other Battle Records sub-screens (besides the Defeated Monster List), their entry codes and what the rank word/second block hold — `[unknown]`, kept opaque. | read overlay 14's other sub-screens and the rank word/second block |
 
 ## [rom-layout.md](rom-layout.md) — 7 markers
 

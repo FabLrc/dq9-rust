@@ -27,7 +27,7 @@ unchanged, and its play time is `98:32:44`.
 | `+0x08` | 0–23 | battle victories | `0x020a0340` (`ov_023::021eefd0`) | 99,999 |
 | `+0x08` | 24–31 | quests completed | `0x020a0374` (`func_02096000`) | 250 |
 | `+0x0c` | 14–27 | grottoes completed | `0x020a0398` (`ov_023::021eefd0`) | 9,999 |
-| `+0x10` | 0–8 | accolades earnt | `0x020a03d4` (`ov_023::021ed724`) | 500 |
+| `+0x10` | 0–8 | accolades earned | `0x020a03d4` (`ov_023::021ed724`) | 500 |
 | `+0x10` | 9–22 | guests canvassed | `0x020a0408` (`ov_003::0216c00c`) | 9,999 |
 | `+0x10` | 23–31 | alchenomicon entries found | `0x020a0444` (`func_020ac104`) | 500 |
 | `+0x14` | 0–8 | distinct monsters defeated | `0x020a0470` (`func_020abe84`) | 500 |
