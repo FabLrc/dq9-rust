@@ -26,8 +26,8 @@ the ending credits roll, the real `<QES>`/`<EXC>` balloon lines and the save-loa
 Confession screen's three DS-measured defects, the next shop (Stornway's weapon shop, `shop 0`), a refreshed
 unknown-marker index, Zoom (`92e3b44`), the quests/accolades tables and Quest List (`d2b0d7b`), the
 bestiary and Battle Records (`fb3be4f`), the DS capture of the real balloon line (`daf8526`), the battle
-exit/fled oracle capture (`9bed13a`), native 554's text-blip voice (`ec28116`), the REA/Linux raw-ARM
-notes, and the NitroSDK classification.
+exit/fled oracle capture (`9bed13a`), the `02163c80` wipe-test rule (`9f62c4d`), native 554's text-blip
+voice (`ec28116`), the REA/Linux raw-ARM notes, and the NitroSDK classification.
 **Model policy: DeepSeek only** (user decision 2026-12-13; no Anthropic models).
 
 ## Integrated on main (every batch passed `verify.ps1 -RequireRom`)
@@ -38,7 +38,7 @@ notes, and the NitroSDK classification.
 | Battle | `v4-` needle a1e5755, metal 025228f, family d2893c1, buff 71022a0, tension 34d7123, psyche 3971480, gone targets 4e6d99d; damage handlers 2d83815; party tactics fede384; companions ed9b711; needle rider 20 c84e220; weapon element 92c305d; combo refutation 093cc4c; action 0x61 ed124cf; reach 8 9113d48; status write-back d3b6b1b |
 | J5 field and screens | skill points 470483b + 41bbe75; bank 82e4328; talk pivot e21e6b6; map modes ab3a666; map tab e23ef37; map dots c8abaf0; shop 0 e518b7b; airborne follower 89bd056; formation core 2540e85; vocations 84a8a1c + tag 5a7cab1 + gates f309aa2; Quester's Rest 8b19b44; loader mode 87874ec; shop oracle c8b384d; formation wiring 97a49a2; zoom 92e3b44; quests d2b0d7b; records fb3be4f |
 | Render and Web | hero palettes f52f85f; creation preview a8d17c9; hosted title pass 1ec77a3; favicon 71569ec; accessibility 29e0958; Time select 0e94441; live-region announcements ef020aa; credits roll e33d665 |
-| Tooling, CI, docs | `dq9re` gate 0b64d85; cargo-deny ce9422d; macOS job 6c3c89e; docs gate aab4b46; quick start e2d7c16; test stop bf8888e; unknown index 6ffdfe4 + refresh 97bfe4a; DS Confession ef87de5; devcontainer ed23831; map dots bbad32b; REA/Linux 36a7c4e; trigger/stb ch.2 f209d6d; church jingle 4be116b; real balloons f2f0954 + DS capture daf8526; native 554 ec28116; encounter oracle 9bed13a |
+| Tooling, CI, docs | `dq9re` gate 0b64d85; cargo-deny ce9422d; macOS job 6c3c89e; docs gate aab4b46; quick start e2d7c16; test stop bf8888e; unknown index 6ffdfe4 + refresh 97bfe4a; DS Confession ef87de5; devcontainer ed23831; map dots bbad32b; REA/Linux 36a7c4e; trigger/stb ch.2 f209d6d; church jingle 4be116b; real balloons f2f0954 + DS capture daf8526; native 554 ec28116; encounter oracle 9bed13a; escape rule 9f62c4d |
 
 ## Limits recorded, not hidden
 
@@ -98,10 +98,13 @@ notes, and the NitroSDK classification.
   Open and scoped are a reader of `GameState+0x75a8`, the placement bit `0x40` reader, a writer for the
   skip word `+0x40`, and the compiler encoding of `0x16`'s operand.
 - **Encounter**: the oracle captures a won battle exit and a single-player fled fight (`9bed13a`): both
-  reset and hide the roamer at the exit (`02163c80` = 0), and the single-player recent ring stays empty.
-  The loss case is bounded (the demo party cannot lose to F02's level 6–12 monsters); the `02163c80` = 1
-  branch stays unobserved. The capture contradicts the port's fled settlement (`Roamers::settle` keeps a
-  fled roamer in state 9) — tracked separately; the `+0x24`/`+0x25` flag meanings stay open.
+  reset and hide the roamer at the exit, and the single-player recent ring stays empty. `ov_000::02163c80`
+  is a **boss/session wipe test, not an escape**: it returns 1 only when no living member of the active
+  party order is in the battle and a living member in slots 0..3 stands outside the battle party bitmask
+  (`9f62c4d`); a normal four-member fled fight keeps all living members in the battle list, so it is 0.
+  The loss case is bounded (the demo party cannot lose to F02's level 6–12 monsters); the 1 branch stays
+  unobserved. The capture contradicts the port's fled settlement (`Roamers::settle` keeps a fled roamer in
+  state 9) — tracked separately.
 - **Bestiary and records**: the bestiary tables (`mon_list`, `mons_info2`, `enchab`, `str_sml`, `str_jr`,
   `mon_trv1/2`) and the typed save `Records`/`Bestiary` views are read; `dq9_core::records` models the
   counters (caps, percentages, battle/drop updates); Misc. → Battle Records and the Defeated Monster

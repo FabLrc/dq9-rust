@@ -14,7 +14,7 @@ anchor locates no marker or several, when a marker has no row, when a row has no
 when a per-note count or the total drifts from the notes. The index is the one file of
 `docs/re/` the script does not scan for markers.
 
-**Total: 383 markers in 34 notes.** (197 `[unknown]`, 186 `[hypothesis]`.)
+**Total: 379 markers in 34 notes.** (194 `[unknown]`, 185 `[hypothesis]`.)
 
 ## [battle-data.md](battle-data.md) — 6 markers
 
@@ -188,7 +188,7 @@ when a per-note count or the total drifts from the notes. The index is the one f
 | `[hypothesis]` | dq9-app loop, docs/architecture.md; closes the cadence [hypothesis] | …`ctx+0x3b4/0x3b8/0x3c4/0x3c8` \| `dq9-app` loop, `docs/architecture.md`; closes the cadence [hypothesis] | the same main-loop cadence measurement (`ov_017::0218b710`, `ctx+0x3b4/0x3b8/0x3c4/0x3c8`) |
 | `[hypothesis]` | agree for one player: 0x58cc = turn count, 0x58ce = turns with a member func_02010088 answers 0 for, so the ratio is 1 (bat6.ml1: 13 = the monsters' 13); the split's multiplayer meaning is [hypothesis] | …the split's multiplayer meaning is [hypothesis] | a multiplayer oracle (as `party.md` line 251) |
 
-## [encounter.md](encounter.md) — 25 markers
+## [encounter.md](encounter.md) — 21 markers
 
 | Marker | Anchor in the note | What the note says | What would settle it |
 |---|---|---|---|
@@ -200,11 +200,8 @@ when a per-note count or the total drifts from the notes. The index is the one f
 | `[unknown]` | A member whose +0x15c is not -1 uses that map instead, and — for the leader, or a member with flag 0x1000 — its +0x160 vector as the position (+0x44 otherwise); the writer of that pair is [unknown]. | …the writer of that pair is [unknown]. The field guest is not one of the slots: it is character `0xce`, outside `0..3`, and `Party_Place` (`ov_017::0219c598`) places it at the party's own… | read the guest's membership test (`0x02073e0c`) |
 | `[hypothesis]` | Values 1 and 2 are stored as a byte (+0x140) and a signed byte (+0x144): the run-away test compares +0x140 with 99 and −99, and −99 never matches a byte, so metal monsters have no special flee test [hypothesis]. | …`+0x140` with 99 and −99, and −99 never matches a byte, so metal monsters have no special flee test [hypothesis]. | read the flee test's special cases, or a capture against metal monsters |
 | `[hypothesis]` | all four to 0 and the cursor to 0; the corpus shows its only callers 021c35ac and 021c36a0, routines that also reset the scene, but not *their* caller ([hypothesis]: the field entry) | …its only callers `021c35ac` and `021c36a0`, routines that also reset the scene, but not *their* caller ([hypothesis]: the field entry) | trace `021c35ac`/`021c36a0`'s caller |
-| `[unknown]` | which flags +0x24/+0x25 mark and in what situation a living member stands outside the battle remain [unknown] | …which flags `+0x24`/`+0x25` mark and in what situation a living member stands outside the battle remain **[unknown]**, and the `02163c80` = 1 branch was never captured. | find the writer/test of the `+0x24`/`+0x25` flags and a capture of the `02163c80` = 1 branch |
-| `[unknown]` | is unobserved and stays [unknown] | …The `02163c80` = 1 branch (object kept in state 9, a living party member outside the battle) is unobserved and stays **[unknown]**. | a capture of the `02163c80` = 1 branch (a living member outside the battle) |
 | `[hypothesis]` | Which of several stacked floors the game keeps is [hypothesis] (the highest). | …Which of several stacked floors the game keeps is [hypothesis] (the highest). | a capture on a multi-floor cell |
 | `[unknown]` | [unknown] how the list of "others" is built: the encounter check stops at the first roamer touched, and the list read at +0xf78 of the battle context is not filled by any code reached; Contact::others is empty. | …the party's field places are kept and restored. [unknown] how the list of "others" is built: the encounter check stops at the first roamer touched, and the list read at `+0xf78` of the battle context is… | read the encounter check's roamer list build |
-| `[unknown]` | the 02163c80 = 1 branch [unknown] | …the single-player recent ring stays empty; the `02163c80` = 1 branch **[unknown]**; the port's Fled cell is contradicted… | a capture of the `02163c80` = 1 branch; fix the port's fled settlement |
 | `[unknown]` | ([unknown] how: it changes while walking, | …179/202, 208/222, 353/388, 91/100, 53/56 challenger's), so the game keeps it differently ([unknown] how: it changes while walking, not at each update).… | read the game's leader-node update while walking |
 | `[unknown]` | s. Cause [unknown]: the party block | …spawn came 2 frames after the first position change, although the slot's timer was already past 40 s. Cause [unknown]: the party block (`func_02073dfc`) does not vary with the standing time, and the… | a longer fresh `F02` run logging `func_02073dfc` |
 | `[hypothesis]` | - Roamer movement after the state is entered is Character_Update with the roamer's constants; whether a roamer slows when turning like the hero, the wall test of 0x020322c0, and the alpha steps of a fade are [hypothesis]. | …a roamer slows when turning like the hero, the wall test of `0x020322c0`, and the alpha steps of a fade are [hypothesis]. The story-flag range of `0x02073d54`, A-button contacts (`+0xbe == 2` objects),… | a capture of the contact and fade alpha steps |
@@ -216,7 +213,6 @@ when a per-note count or the total drifts from the notes. The index is the one f
 | `[hypothesis]` | (e) company \| [hypothesis] | (e) company \| [hypothesis] \| all 19 fights of the author's run show one monster (`battles.png`);… | an oracle fight with two or more monsters |
 | `[hypothesis]` | (f) stage \| [hypothesis] | (f) stage \| [hypothesis] \| not checked on `F02` or `F38` (the screens show the field backdrop) | a capture of the stage on `F02`/`F38` |
 | `[unknown]` | \| (g) others in the fight \| [unknown] | (g) others in the fight \| [unknown] \| no fight had a second monster, so there was nothing to pull in | a fight with a second monster |
-| `[hypothesis]` | settle_battle, so a contact pays once. [hypothesis]: | …The party, drops and story triggers are settled only by `settle_battle`, so a contact pays once. [hypothesis]: the field log has only won contacts, whose `after_contact` still shows the roamer in state 9… | a lost or fled contact in the field log |
 
 ## [encyclopedia-audit.md](encyclopedia-audit.md) — 13 markers
 
