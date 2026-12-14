@@ -1606,8 +1606,8 @@ impl Services {
         Some((line, text.as_slice()))
     }
 
-    /// The Confession's current line number (tests).
-    #[cfg(all(test, windows))]
+    /// The Confession's current line number (tests; compiled wherever the tests are).
+    #[cfg(test)]
     pub fn confession_line(&self) -> Option<u16> {
         self.confession_line_text().map(|(line, _)| line)
     }
