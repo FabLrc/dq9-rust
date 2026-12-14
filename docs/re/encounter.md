@@ -246,21 +246,51 @@ field entry's clear also empties it). The encounter check (`ov_017::02196430`) r
 
 `ov_000::021688dc` (the battle overlay's exit) finds the roamer by the battle's id
 (`ov_017::021a278c`, which scans the 48 objects `0x70…0x9f` for `+0x16a`) and asks
-`ov_000::02163c80`. That returns 1 only when `func_02086b98` finds no living member in the
-battle's party list (`+0xf78`/`+0xf7c`), **some living party member is not in the battle**
-(`func_020a35e0(record, i)` = 0 and bit 0 of its `+0x130` clear), and the battle record's
-`+0x24` or `+0x25` is nonzero. A won fight gives 0, and so does a wiped party (its members are
-still in the battle and dead). A **normal four-member flight also gives 0** because every
-living member is still in the battle's party list, so the "living member not in the battle"
-test keeps its flag (`bVar8`) true: the capture's fled fight reset the roamer exactly like a
-win (§ (d3)). The earlier reading "02163c80 = 1 iff the party escaped" is **refuted** for a
-normal flight; which flags `+0x24`/`+0x25` mark and in what situation a living member stands
-outside the battle remain **[unknown]**, and the `02163c80` = 1 branch was never captured. Then:
+`ov_000::02163c80(param_1, 0)`. Read from the code (`ov_000.c:11921`–`11968`; the EU overlay
+address, disassembled at `0x02163c80`), it returns 1 only when all three hold:
+
+1. **No living member of the party / of the battle mask** — with argument 0,
+   `func_02086b98(GameState_Party)` returns 1 when none of the active party order
+   (`GameState+0x397c`/`+0x3980` = `GameState_Party+0xf78`/`+0xf7c`, the save's party list) has
+   flag `0x100` (`func_0200ff1c`) and a clear bit 0 of `+0x130`: the whole active party is down
+   (the same helper `0x0209c140` and `0x0201bdac` use as the wipe test). With argument 1
+   (`ov_023::021f4c04`, the session defeat path) it instead loops the four slots of the **battle
+   party mask** and needs no combatant there alive (`GetCombatantByIndex` with `func_02010088`
+   = 0 means alive; flag `0x80` objects).
+2. **A living party member outside the battle** — `bVar8` becomes false when some slot 0..3 is
+   a party member (`GetPartyMemberByIndex`, flag `0x800`), alive (bit 0 of `+0x130` clear) and its
+   bit is **clear in the battle party mask** (`func_020a35e0(request, i)` = 0; the mask is byte
+   `request+0x34`, bits set by `func_020a35cc`).
+3. **The request's `+0x24` or `+0x25` is nonzero** — the grotto-boss battle markers, not an
+   escape: `ov_017::021b7104` copies request bytes `+0xc`/`+0xd` to `+0x24`/`+0x25`, and
+   `ov_017::021b6e70` sets `+0xc` when the contacted roamer's `+0x17d` has bit 1 (`0x02`) and
+   `+0xd` when it has bit 2 (`0x04`); on a grotto map (`func_0201b5d8`) it also sets `+0xc`/
+   `+0xd` for `TreasureMapMetadata::GetMapType` 1 / 2. The only spawner that sets bits 1–2 of a
+   roamer's `+0x17d` is `ov_017::021b5648`'s fixed-point grotto spawn: `DetailedTreasureMapData+1`
+   = 1 (normal grotto boss) → `0x02`, = 2 (`LegacyBossMapData`, its alternate id) → `0x04`. In
+   the `ov_023` results those two bytes select grotto-boss / legacy-boss handling (grotto byte 3,
+   map drops, level).
+
+So "an escape empties the battle party list" is **refuted**: nothing in the flight path touches
+the party order list or the battle mask, and `02163c80` never asks about escape. A won fight
+gives 0 (members alive in the party order) and a **normal four-member flight also gives 0** for
+the same reason; the capture's fled fight reset the roamer exactly like a win (§ (d3)). A wiped
+party gives 0 as well (no living member stands outside the battle, so `bVar8` stays true). In
+single player the mask covers every active member: `ov_017::021b7284` builds the presence array
+from every party order entry and `ov_017::021b848c` sets a bit for each (`Chara_Get` non-null);
+scripted `0x78` battles take the same path. Apart from the battle start, bits are set only by the
+guest join (`ov_000::02166e5c`, bit 1) and the session join (`ov_026::021dce34`), and cleared
+only by the session leave path (`ov_017::02195658` → `ov_026::021dbd1c`); subset masks come only
+from the session sync handlers (`ov_017::021cbcc0`, `ov_017::021c616c`). The `02163c80` = 1 branch
+is therefore bounded to a **session (multiplayer) battle whose mask omits a living party member**
+with the grotto/legacy-boss request flags: `ov_023::021f4c04` calls it with argument 1 from
+`ov_000` state 10, which `ov_026::021d8ba0` sets only when `func_0202b7d8` says a session is
+active. In single player it is unreachable. Then:
 
 | outcome | the object | the recent list |
 |---|---|---|
 | won, a wiped party, or a single-player fled party (`02163c80` = 0) | `func_02076a8c` (every field reset, state byte to 1) then `Object3D::MakeHidden`: the monster **leaves the field at once**; reset signature flags `0x23`, monster -1, state 1, id 0 | never written in single player (`Zone3D+0x100d` = 0, § "The four-id recent list"); `02197324` is a no-op |
-| `02163c80` = 1 (unobserved; the code leaves the object untouched) | left untouched: it stands where it stood, in state 9 (`FOUGHT`), which the encounter check skips and which the 25-unit release also skips (`ov_017::021a1ad0` excludes 8 and 9) | the id is removed (`02197324`) |
+| `02163c80` = 1 (session subset battle with the boss flags; unobserved) | `ov_000::021688dc` leaves the object untouched: it stands where it stood, in state 9 (`FOUGHT`), which the encounter check skips and which the 25-unit release also skips (`ov_017::021a1ad0` excludes 8 and 9). `ov_023::021f4c04` (argument 1, the session defeat path) instead restores state 1 (`func_02076ccc(roamer, 1)`), clears `+0x17d` bit 7 (`0x80`) and posts field message `0x57` (`ov_017::021c9b20`) with flag 1, where flag 0 calls `ov_017::021a23b0` (reset + hide) | the id is removed (`02197324`) |
 
 **Measured** (`build/oracle/field-F02/run/w.tsv` `ff9c9ceb1c75`, `run/w.jsonl`): each of the 19
 contacts logs its own touch `T` (`1→8` 15 times, `2→8` 3, `10→8` 1), and the `after_contact` poll
@@ -274,8 +304,8 @@ free test, and every group-0 row at the field entry of `f02-enter-ram.bin` carri
 signature (flags `0x23`, monster −1, state 1, id 0) — so the model's slot release is the same
 state, not an abstraction. The **battle exits themselves are captured in `encounter-oracle-exit`**
 (§ (d3)): a won fight and a fled fight both reset and hide the roamer at the exit, and the field
-returns with no live roamer; the fled cell keeps the object only in the unobserved `02163c80` = 1
-branch.
+returns with no live roamer; the `02163c80` = 1 branch is bounded to a session subset battle with
+the grotto/legacy-boss flags (§ (d2)), not to a flight.
 
 The state-11 handlers, for the record: enter (`0x0207853c`) stops the object, fades it over
 125 ms (`TransitionInheritedAlpha(obj, 0, 0x7d)`), plays effect `+0x178` and, with a battle
@@ -287,18 +317,26 @@ needs the party member at `+0x166` (false without it), faces it, `func_02032fd0(
 
 ## (d3) Battle exit captures (encounter-oracle-exit)
 
-Command (demo.sav, melonDS DS core 1.4.0 through `scripts/melondsds_host.py`; ~30 s):
+Command (demo.sav, melonDS DS core 1.4.0 through `scripts/melondsds_host.py`; ~22 s):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/melonds-battle.ps1 -Out build/battle
+powershell -ExecutionPolicy Bypass -File scripts/melonds-battle.ps1 -Out build/evidence/encounter-escape-rule/oracle-exit
 ```
 
 It repeats the recipe of `melonds-field.ps1` (demo.sav → `C01M09` → `C01` → `F02`) and replays
 with `-Seed 4` the patrol to the first contact: frame 1220, slot 6, she-slime (monster 2, id 10),
-zone 2, state 8, at (-61.045, 1.201, -40.398) (`build/evidence/encounter-oracle-exit/contact-ram.bin`
-`65a9248d332f`, `contact.json` `60eb74b3b967`). The 12 roamer objects are parsed at `GameState+8`
-entries `0x70..0x7b`, the party at `GameState+0x474`; the offsets are those of
-`crates/dq9re/src/roamers.rs` and `crates/dq9-formats/src/melonds.rs`.
+zone 2, state 8, at (-61.045, 1.201, -40.398)
+(`build/evidence/encounter-escape-rule/oracle-exit/contact-ram.bin` `49d4aca23bd6`,
+`contact.json` `60eb74b3b967`). The 12 roamer objects are parsed at `GameState+8` entries
+`0x70..0x7b`, the party at `GameState+0x474`; the offsets are those of
+`crates/dq9re/src/roamers.rs` and `crates/dq9-formats/src/melonds.rs`. The parsed 02163c80 inputs
+are in `build/evidence/encounter-escape-rule/capture-fields.txt` `56d6aea4c649`: the contact
+request (the field battle task `GameResources+0x3718`, request at `+0x1c`) has `+0x24` = `+0x25`
+= 0, kind 1, battle id 10, battle type -1 and mask `+0x34` still 0; the session word is 0
+(`func_0202b7d8` = 0, single player), `Zone3D+0x100d` = 0, the party order is `[0, 3, 2, 1]`
+(count 4), and all four party field objects (flags `0x0bc3`/`0x19c3`, i.e. `0x800` + `0x100` +
+`0x80` + their type bit) have status word 0 (alive) and 481/681/557/327 HP before and after both
+exits.
 
 At the battle's first command menu (1000 frames from the contact, 60 Hz):
 - the fought roamer is slot 6, monster 2, id 10, **state 9** at its contact position
@@ -313,9 +351,9 @@ At the battle's first command menu (1000 frames from the contact, 60 Hz):
 
 | capture | what was done | exit | field state after the fade | files (sha256 first 12) |
 |---|---|---|---|---|
-| won | 1000 frames to the menu, then A every 24 frames (Fight/Attack) until the she-slime is defeated; A also closes the victory message | slot 6 reset at +1296 frames: flags `0x23`, monster -1, state 1, id 0 | map 20002, hero back at (-60.905, 1.196, -39.814), no live roamer (the field is empty until new spawns), hero moved on `Down`; party HP unchanged, gold 38,754 → 38,776 | `won.json` `2dc678f7f32c`, `won-field-ram.bin` `69ebb4aea2c4`, `won-field.png` `f2b1a23b2307`, `won-menu.png` `ba105035468b` |
-| fled | `Down, Down, A` selects Flee on the hero menu; all four panels show Flee, "Adenine flees." | slot 6 reset at +1079 frames, same reset signature, before the field returns | same map, hero and empty field; controllable (`Down` moved the hero from z -163078 to -155190); party HP and gold 38,754 unchanged | `fled.json` `4c4a369211cf`, `fled-field-ram.bin` `993309ad9e92`, `fled-field.png` `5bb323285614`, `fled-menu.png` `c60816a2bc54`, `fled-action.png` `7b733848045c` |
-| loss probe | 1000 frames to the menu, then Defend for all four members for one round (`A, Down, Down, A`, then `Down, Down, A` for each companion) | none: the she-slime's round is Flee ("The she-slime flees.", `loss-probe.png` `f6401680ff30`) | all HP unchanged: 481/327/557/681 before and after (`loss-probe.json` `ce04c7aa02a8`, `loss-probe-ram.bin` `0eb36a850048`) | not captured (unreachable from this field state) |
+| won | 1000 frames to the menu, then A every 24 frames (Fight/Attack) until the she-slime is defeated; A also closes the victory message | slot 6 reset at +1296 frames: flags `0x23`, monster -1, state 1, id 0 | map 20002, hero back at (-60.905, 1.196, -39.814), no live roamer (the field is empty until new spawns), hero moved on `Down`; party HP unchanged, gold 38,754 → 38,776 | `won.json` `2dc678f7f32c`, `won-field-ram.bin` `9bfa20d0a1b2`, `won-field.png` `f2b1a23b2307`, `won-menu.png` `ba105035468b` |
+| fled | `Down, Down, A` selects Flee on the hero menu; all four panels show Flee, "Adenine flees." | slot 6 reset at +1079 frames, same reset signature, before the field returns | same map, hero and empty field; controllable (`Down` moved the hero from z -163078 to -155190); party HP and gold 38,754 unchanged | `fled.json` `4c4a369211cf`, `fled-field-ram.bin` `e10475ad5575`, `fled-field.png` `5bb323285614`, `fled-menu.png` `c60816a2bc54`, `fled-action.png` `7b733848045c` |
+| loss probe | 1000 frames to the menu, then Defend for all four members for one round (`A, Down, Down, A`, then `Down, Down, A` for each companion) | none: the she-slime's round is Flee ("The she-slime flees.", `loss-probe.png` `f6401680ff30`) | all HP unchanged: 481/327/557/681 before and after (`loss-probe.json` `ce04c7aa02a8`, `loss-probe-ram.bin` `aaad462c9ef7`) | not captured (unreachable from this field state) |
 
 Frame numbers in the table are relative to the restored contact core state. The contact's own
 RAM image differs between runs in 13 transient bytes (heap and counters), not in any parsed
@@ -325,14 +363,23 @@ field, party or roamer field.
 reset and hide the roamer at the exit (`ov_000::021688dc` → `func_02076a8c` + `MakeHidden`, with
 `02163c80` = 0). The fled capture is in the reset branch: the party escaped (Flee selected,
 "Adenine flees.", field returns) and the roamer was still reset with the same signature as the
-won fight. The code explains it: `02163c80` needs a living party member **not** in the battle
-(`!bVar8`), and all four members remain in the battle's party list during the flight.
+won fight. Three independent 02163c80 inputs checked in the captured RAM (`capture-fields.txt`
+`56d6aea4c649`) agree: single-player session word 0 (`func_0202b7d8` = 0), the request's `+0x24`
+and `+0x25` are 0 (the F02 she-slime is an ordinary roamer, not a grotto boss), and the party
+order is still `[0, 3, 2, 1]` with all four members alive after both exits (so the "no living
+member in the active party order" test is false for the win/flight and the "living member outside
+the battle mask" test is never true, since the single-player mask includes all four). No flight
+path writes the party order; `02163c80` never tests escape (§ (d2)).
 
-**Port mismatch (core source out of this batch's scope).**
+**Port mismatch (app source out of this batch's scope).**
 `crates/dq9-app/src/app/roaming.rs::settle` passes `leaves = !matches!(result, Some(BattleResult::Fled))`
 and `Roamers::settle` enters state 9 (`FOUGHT`) for a flight; a win and a loss release the slot.
-The original releases the slot for the fled fight too; the port's fled cell should release it
-like a win/loss once the core source is changed. `fled.json` records `matches_port: false`.
+The original releases the slot for the fled fight too (a single-player 02163c80 is always 0), so
+the app's fled cell should pass `leaves = true` like a win/loss; `crates/dq9-app/src/app/roaming.rs`
+is outside this batch's owns block and is left for its owner. `fled.json` records
+`matches_port: false` against the old port expectation (the script compares a fled fight with
+"keeps the roamer in state 9"); `Roamers::settle` itself still models the 02163c80 branch
+(`leaves` = 0) for the session path.
 
 **Loss bound.** The demo party is four members at level 91/78/81/81 with 481+327+557+681 =
 2,046 HP (maxima 693+676+717+717 = 2,803); `demo.sav` is in `C01M09` at 19.2.1 and F02's roamer
@@ -393,9 +440,12 @@ touched, and the list read at `+0xf78` of the battle context is not filled by an
   overwriting the first), its clearance at a map change and its removal at a battle's end remain
   the code's rules of the multiplayer path, tested on the model only.
 - **The fled fight** is captured (§ (d3)): the original resets and hides the roamer at the exit
-  like a win, which contradicts the port's `Roamers::settle` (it keeps a fled roamer in state 9;
-  the core source is out of this batch's scope). The `02163c80` = 1 branch (object kept in state
-  9, a living party member outside the battle) is unobserved and stays **[unknown]**.
+  like a win. The rule of `ov_000::02163c80` is established in § (d2), not a hypothesis: it is
+  the wipe/outside-battle-mask/boss-flags test, and its 1 branch is bounded to a **session
+  (multiplayer) subset battle** with the grotto/legacy-boss request flags; in single player it
+  is unreachable. The branch itself (object kept, state 9 from `ov_000::021688dc`; state 1 for
+  `ov_023::021f4c04`) stays unobserved. The app's fled mapping still disagrees (it passes
+  `leaves = false` for `Fled`; `crates/dq9-app/src/app/roaming.rs` is outside this batch).
 - **The party members' `+0x1b2`** (the battle id a field character is bound to, written by the
   message-61 handler and cleared at the battle's end) is not modelled: the port has no field
   character to bind, and nothing it renders depends on it. In single player the gate skips the
@@ -420,7 +470,7 @@ touched, and the list read at `+0xf78` of the battle context is not filled by an
   rule. The spawn tick also runs per party member (the tick's own `GetPartyMemberByIndex` loop
   with the roamer count around each), a multiplayer shape single player reduces to the leader.
 - Roamer movement after the state is entered is `Character_Update` with the roamer's constants; whether a roamer slows when turning like
-  the hero, the wall test of `0x020322c0`, and the alpha steps of a fade are **[hypothesis]**. The story-flag range of `0x02073d54`, A-button contacts (`+0xbe == 2` objects), multiplayer, solid monsters (`+0x17d & 6`) are not modelled.
+  the hero, the wall test of `0x020322c0`, and the alpha steps of a fade are **[hypothesis]**. The story-flag range of `0x02073d54`, A-button contacts (`+0xbe == 2` objects), multiplayer, solid monsters (`+0x17d & 6`: the fixed-point grotto/legacy-boss spawners of § (d2), whose request flags feed `02163c80`) are not modelled.
 - `func_02028638` (the nearest node used when a roamer stops running) is approximated by the nearest node.
 - **The notice marker [not modelled]**: during the first 226 ms of state 10, the update the table
   `0x020e893c` names for it (`0x020789a8`) sets the roamer's `+0x17a` to 1 and `+0x170` to the
@@ -503,7 +553,7 @@ All four give 11 passed; this batch's logs are `build/evidence/j4-roaming-fix/te
 | (b) spawn tick, node, point, count limit | node and point **confirmed given the game's node `+0xb8`**; tick **weaker** | The node is among `spawn_candidates` and the point equals the model's (the node, or the point brought onto the path) to 2 `fx32` on **every** spawn when the game's own node is replayed as the draw: 257/257, 202/202, 222/222, 100/100, 388/388, 56/56, 22/22; the most-ahead candidate is taken whenever one is ahead (201/201, 143/143, 143/143, 253/253, 31/31) and no spawn went behind the party while one was ahead; the leader's own node is taken only above 5.0 in **3-D** (11 spawns over the runs have x-z ≤ 5.0 and 3-D > 5.0, none the reverse); 0 spawns within 3.5 of the leader, 0 in another roamer's box, 0 with three roamers in the leader's box. Tick: spawns only at slot-timer updates whose timer reached a second (min reading 990 with `dt` 33 = 1023, none below), but the step is 33 **or 50 ms** and the threshold is only bounded to (990, 1023]; and the model's conditions are **necessary, not sufficient**: on `F38` run E 39 updates allowed a spawn and 17 did not — one episode of 17 ticks (leader at y −0.89 on node 11, its own node the only candidate, two roamers near) where the game did not spawn; the unmodelled clauses are the probable cause. The earlier "2 of 257 [unknown]" and its 2 % tolerance were a flaw of the test's draw 0, not a game behaviour: the game's node reproduces all of them |
 | (c) roamer states | **confirmed** for 0, 1, 2, 3, 6, 7, 10 with each update's own `dt`; **[hypothesis]** for 4, 5, 11, 12 (never seen) | 0→1 only at an update with reading + `dt` ≥ 1001 (author 252 changes, readings 974–990); 1→2/3 only with reading + `dt` ≥ 4001 (author, A, B2, C, D: 0 violations — the literal 3960 ms readings of B2 and C were 50 ms updates, 3960 + 50 = 4010); 3→1 after 462 ms (every one of 56); 10→6/7 at reading 198 (every one); the post-update values are 1007–1023 and 4010–4059, so the thresholds are only bounded to **(990, 1007]** and **(3993, 4010]**: consistent with 1001/4001, **not pinned** to them. "6→1 after 1386–1452 ms" holds **only for the author's run** (17/17): the challenger measured A 18/20, C 29/32, B2 90/113, D 12/17, the others shorter (792, 957, 990 and 0 ms): a flee ends when its 10.0 run is done **or on a wall**, not at a fixed time (the model ends it on the distance; test `a_flee_ends_on_its_run_not_on_a_fixed_time`) |
 | (d) contact | **confirmed**, radial, necessary and sufficient at one update | ≈100 contacts (A 23, C 15, F 12, B2 30, D 40 of 13 distinct after the replays, E a subset): the leader is inside the model's `touches` (the roamer's `touch_reach` plus half the leader's, on x, on z and in distance) at the frame the roamer entered state 8 — 0 outside, with no slack (`logged_contacts_are_within_the_models_reach`). The converse, from `near.tsv`: no roamer of state other than 0, 8 or 9 stays in that reach more than one update (2 frames) without a touch — 0 episodes in D, B2, F; 1 in C, a roamer already in state 9 (the one fought, outside the claim); the touch follows the first in-reach row by exactly 2 frames. The box test (|dx|, |dz| ≤ reach) is **not** sufficient: 7 in-reach untouched episodes of 65 in D, 12/236 in B2, 3/94 in C, 1/41 in F. The author's log has no `near.tsv`, so only the first half runs on it. **[hypothesis]** for the 126° facing threshold and the surprise roll: of the author's 19 first battle screens, 6 show a party-first message ("doesn't notice the party's presence", "is too stunned to move") and none a monsters-first one; the other screens had not shown theirs |
-| (d2) the recent list and the battle's end | **confirmed** state 9 through the battle and **captured** the exits: a won fight and a single-player fled fight both reset/hide the roamer; the single-player recent ring stays empty; the `02163c80` = 1 branch **[unknown]**; the port's Fled cell is contradicted | `build/evidence/encounter-oracle-exit/`: `contact.json` `60eb74b3b967`, `won.json` `2dc678f7f32c` (reset, matches port), `fled.json` `4c4a369211cf` (reset, `matches_port: false`), `won-field-ram.bin` `69ebb4aea2c4` and `fled-field-ram.bin` `993309ad9e92` (map 20002, empty field, hero controllable), `won-before.json` `b091c2ca0cbf` and `fled-before.json` `dfe7576eff35` (state 9, recent ring `{0,0,0,0}`, `Zone3D+0x100d` 0), `loss-probe.json` `ce04c7aa02a8` (F02 monsters flee, HP unchanged) |
+| (d2) the recent list and the battle's end | **confirmed** state 9 through the battle and **captured** the exits: a won fight and a single-player fled fight both reset/hide the roamer; the single-player recent ring stays empty; **02163c80 rule established** (wipe + living member outside the battle mask + grotto/legacy-boss request +0x24/+0x25); the 1 branch is bounded to a session subset battle and is unreachable single-player; the port's Fled cell is contradicted | `build/evidence/encounter-escape-rule/`: `capture-fields.txt` `56d6aea4c649` (contact request +0x24/+0x25 = 0, mask 0, session word 0, party order `[0,3,2,1]` count 4, four members alive after both exits), `oracle-exit/contact.json` `60eb74b3b967`, `contact-ram.bin` `49d4aca23bd6`, `won.json` `2dc678f7f32c` (reset, matches port), `fled.json` `4c4a369211cf` (reset, `matches_port: false` against the old port mapping), `won-field-ram.bin` `9bfa20d0a1b2` and `fled-field-ram.bin` `e10475ad5575` (map 20002, empty field, hero controllable), `won-before.json` `b091c2ca0cbf` and `fled-before.json` `dfe7576eff35` (state 9, recent ring `{0,0,0,0}`, `Zone3D+0x100d` 0), `loss-probe.json` `ce04c7aa02a8` (F02 monsters flee, HP unchanged) |
 | (e) company | **[hypothesis]** | all 19 fights of the author's run show one monster (`battles.png`); the challenger's fights likewise; the model's draw for these roamers was not compared |
 | (f) stage | **[hypothesis]** | not checked on `F02` or `F38` (the screens show the field backdrop) |
 | (g) others in the fight | **[unknown]** | no fight had a second monster, so there was nothing to pull in |
@@ -570,19 +620,20 @@ movement, notice decision, contact, surprise roll, company and stage are `dq9_co
   (contact or scripted), and `App::settle_roaming` copies the advanced state back through
   `Roamers::set_generators`. No pre-battle draw is replayed after a map change or a scripted battle.
 - **Settlement.** A contact stores its slot. `Roamers::settle` follows `ov_000::021688dc` and
-  `ov_017::021c8c44`: a won monster's slot is **released at once** (the original resets and hides
-  its object at the battle's exit; no state 11 or 12 and no fade), and the application releases its
-  field model on the next `sync`; a fled monster keeps its object standing in state 9
-  (`FOUGHT`, which the contact check and the 25-unit release both skip) where it was; the port
-  enters 9 in `settle`, the original at the battle's start, and the field is not stepped during
-  the battle, so the difference is unobservable. Both cases drop the battle's id from
-  `+0x44b8`. The touch inserts it (the original's own writer is field message 61 at the battle's
-  start, § (d)), so the same roamer is not touched again while its id is in the ring, and the ring
-  ages by overwriting. The party, drops and story triggers are settled only by `settle_battle`, so
-  a contact pays once. **[hypothesis]**: the field log has only won contacts, whose
-  `after_contact` still shows the roamer in state 9 in its slot (the log never reaches the exit),
-  so the monster's release and the fled cell — the object kept, in state 9 — are the code's
-  reading, not a capture; the app reproduces it and does not invent a resumption.
+  `ov_017::021c8c44`: a won monster's slot is **released at once**
+  (the original resets and hides its object at the battle's exit; no state 11 or 12 and no fade),
+  and the application releases its field model on the next `sync`; the **capture proves the fled
+  fight is released the same way** (§ (d3)). `Roamers::settle` keeps a `leaves = false` branch
+  that models the 02163c80 = 1 path (object kept in state 9, `FOUGHT`, which the contact check and
+  the 25-unit release both skip); that branch is the session subset battle with the boss flags
+  (§ (d2)), unreachable in single player, so the app's `Fled → leaves = false` mapping is wrong
+  (`crates/dq9-app/src/app/roaming.rs` is outside this batch's owns block and should pass
+  `leaves = true` for all three outcomes). Both cases drop the battle's id from `+0x44b8`. The
+  touch inserts it (the original's own writer is field message 61 at the battle's start, § (d)),
+  so the same roamer is not touched again while its id is in the ring, and the ring ages by
+  overwriting. The party, drops and story triggers are settled only by `settle_battle`, so a
+  contact pays once. The field log's `after_contact` state 9 is the battle's start state; the
+  exits themselves are the captures in § (d3).
 - **Party numbers.** The notice decision and the surprise roll read the first living member's
   attack plus defence and the highest deftness among living members from
   `Character::fighter` with the cached `ItemStats` and `BattleParams`: level table and worn
@@ -597,6 +648,6 @@ movement, notice decision, contact, surprise roll, company and stage are `dq9_co
 - **Headless.** A run without a window does not roam (its recorded traces keep replaying); the
   window and the Web always do. The native behaviour tests switch it on explicitly.
 - **Not modelled** (unchanged from the core): the story-flag range of `0x02073d54`, A-button
-  contacts, multiplayer and solid monsters. The party block passes the leader alone: only it is
+  contacts, multiplayer and the solid grotto/legacy-boss roamers (`+0x17d & 6`, § (d2)). The party block passes the leader alone: only it is
   a field character in this model, so the other members have no position to hand over
   (`StepInput::party` is `[None; 3]`).

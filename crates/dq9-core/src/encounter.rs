@@ -221,18 +221,27 @@ impl Roamers {
         self.world = world;
     }
 
-    /// The battlefield's verdict for the roamer in `slot`, `leaves` unless the party escaped the
-    /// fight. `ov_000::021688dc` (the battle overlay's exit) finds the roamer by the battle's id
-    /// (`0x021a278c`) and, when `ov_000::02163c80` returns 0, resets its object (`0x02076a8c`,
-    /// which also clears its `+0x16a` id) and hides it (`Object3D::MakeHidden`): the monster
-    /// **leaves the field at once**, in no state 11 or 12. `02163c80` returns 1 only when no
-    /// field character is alive, a battle member is, and the battle record's `+0x24`/`+0x25` is
-    /// set — read as the party's escape, so a won fight and a wiped party both leave 0 and hide
-    /// the monster. A fled monster keeps its object untouched: it stays where it stood, in state
-    /// 9 (`FOUGHT`, which the contact check and the 25-unit release `ov_017::021a1ad0` both
-    /// skip), and only a field rebuild ends it. Both cases end in `ov_017::021c8c44` (field message
-    /// 83, posted by the exit), which drops the battle's id from `+0x44b8` (`0x02197324`) — the
-    /// same id the battle's start put there.
+    /// The battlefield's verdict for the roamer in `slot`: `leaves` when `ov_000::02163c80`
+    /// returns 0. `ov_000::021688dc` (the battle overlay's exit) finds the roamer by the battle's
+    /// id (`0x021a278c`) and, when `02163c80` returns 0, resets its object (`0x02076a8c`, which
+    /// also clears its `+0x16a` id) and hides it (`Object3D::MakeHidden`): the monster **leaves
+    /// the field at once**, in no state 11 or 12.
+    ///
+    /// `02163c80` is not an escape test (`docs/re/encounter.md`, § (d2)). With its second
+    /// argument 0 (the single-player exit) it returns 1 only when `func_02086b98` finds no living
+    /// member in the active party order (`GameState+0x397c`/`+0x3980`; with the second argument 1,
+    /// the session defeat path `ov_023::021f4c04`, it tests the battle-mask combatants instead),
+    /// **some living party member is not in the battle** (`func_020a35e0(request, i)` = 0 and bit
+    /// 0 of its `+0x130` clear), and the request's `+0x24`/`+0x25` is set — the grotto-boss /
+    /// legacy-boss markers (`ov_017::021b6e70`: the roamer's `+0x17d` bits 0x02/0x04 or the
+    /// grotto map type 1/2). A single-player battle puts every active party member in the mask
+    /// (`ov_017::021b848c`), so a win, a normal flight and a wipe all give 0 and release the
+    /// slot; `leaves` false models the 1 branch (a session subset battle with the boss flags):
+    /// the object stays untouched where it stood, in state 9 (`FOUGHT`, which the contact check
+    /// and the 25-unit release `ov_017::021a1ad0` both skip), and only a field rebuild ends it.
+    /// Both cases end in `ov_017::021c8c44` (field message 83, posted by the exit when
+    /// `func_0202b7d8` is nonzero), which drops the battle's id from `+0x44b8` (`0x02197324`) —
+    /// the same id the battle's start put there.
     pub fn settle(&mut self, slot: usize, leaves: bool, hero: Fx3) {
         let Some(mut roamer) = self.slots.get_mut(slot).and_then(Option::take) else {
             return;
