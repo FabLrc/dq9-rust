@@ -228,10 +228,28 @@ by the target's **rank**: `×1, ×0.8, ×0.6, ×0.4, ×0.2`.
 - **Rounding**: `21 × 0.8 = 16.8 → 16`; `27 × 0.8 = 21.6 → 21`, then a resistance of 0.75 gives
   `15.75 → 15` (a factor applied after the resistance would give 16). No draw.
 - **The combo actions.** The four Attack records (1, 2, 223, 224) also chain a combo (`+0x2C` bit
-  27), and the battle's flow refuses a chaining action against several targets
-  (`Battle::step_combo`, `Unsupported::ComboMultiTarget`: the kernel carries one combo counter per
-  action). That refusal is kept; the other eight records do not chain and resolve through the
-  flow. The kernel resolves all twelve.
+  27), as do 108 other records (112 of the 681 `actdt_a`+`actdt_b` carry it: the attack spells,
+  the weapon skills, the Frizz family; Heal 30, Crackle 16 and Woosh 18 do not). The battle's flow
+  refuses a chaining action against several targets (`Battle::step_combo`,
+  `Unsupported::ComboMultiTarget`: the kernel carries one combo counter per action). That refusal
+  is kept; the other eight records of the falloff do not chain and resolve through the flow. The
+  kernel resolves all twelve.
+- **The combo gate is bit 27 alone, floored at 1.0.** `CalculateFinalDamage`'s arm is
+  `ov_024::021e7a8c`–`0x021e7aa8` (EU): `ldr r0,[r8,#0x2c]` (r8 is the action record, `mov r8,r3`
+  at `0x021e6aa4`) / `mov r0,r0,lsl #4` / `movs r0,r0,lsr #31` / `beq reset` — bit 27 and nothing
+  else — then `bl _fgeq(damage,1.0)` / `bcc reset`. Both failures call `func_ov000_0215cd80`,
+  which zeroes `+0x8e82`, `+0x8e83`, `+0x8e52` and `+0x8e58` (side, count, action, source). The
+  raw words are `e598002c e1a00200
+  e1b00fa0 0a00001f | e1a00006 e3a015fe ebf8912f 3a00001b`
+  (`build/evidence/battle-combo-gate/combo-gate-bytes.txt`). The decompiler's second condition,
+  `bVar20 = ((word_2c >> 24) & 0xf) >> 2 & 1` (bit 26) at `ov_024.c:10309`, is a misreading of
+  the `lsl #4`/`lsr #31` pair: no action record carries bit 26 (0 of the 681,
+  `action-bits.txt`), and no game function writes `0x4000000` into an action record. There is no
+  second gate and nothing to refuse. Tests:
+  `battle/tests.rs::the_combo_table_needs_a_damage_of_at_least_one` (a 1-damage blow halved by
+  Defend stays 0 at the third step; 2 halved is exactly 1.0 and takes the table) and
+  `tests/battle_rom.rs::the_combo_gate_reads_bit_27_alone_on_every_record` (681 records, 0 with
+  bit 26, 112 with bit 27).
 
 Tests: `battle/tests.rs` `the_falloff_follows_the_target_lists_order` (guard levels 2, 0, 1 in
 that list order → 10, 80, 30), `two_and_three_targets_take_one_four_fifths_and_three_fifths`,
@@ -277,7 +295,8 @@ dodged, the action is not `0x1B`/`0x48`/`0x70` and the target's resistances to t
 element and to the weapon's are above 0 → **Metal Slash's `1 + random(2)`** → **the `+1` weapon** → **tension again
 on a metal body** (`0x021e79d0`) → **a target at the maximum's half** (`0x021e7a58`) → guard
 (modelled as the guard level, above) → combo table (`0x021fe778`, `1.0 1.2 1.5 2.0`, counter
-held to 3, line 574–587) →
+held to 3, line 574–587; applied only when `+0x2C` bit 27 is set **and** the damage is at least
+1.0, `0x021e7a8c`–`0x021e7aa8`) →
 `_ffix` **once** (line 594) → cap `+0x1C` bits 0–13 (0 = none).
 
 - **Critical**: the greatest of `1.2 × damage` and `CalculateCriticalDamage` (`func_02074838`, EU
@@ -672,7 +691,8 @@ decompilation and its disassembly (evidence `build/evidence/v4-metal-rules/accur
    `func_020851d8`). Still absent, named: action `0xDB`'s zeroing
    without the aim gate (its reach 8 is refused anyway); action `0x61`'s second blow, which
    bypasses the whole accuracy roll (`ResolveAction`'s `param_7`, so it would hit a metal body at
-   full damage); and the combo gate's second bit (`+0x2C` bit 26 as well as 27). The weapon's
+   full damage). The combo gate has no second bit: neither the code nor the data reads bit 26
+   (above, "The combo gate is bit 27 alone"). The weapon's
    element is modelled now (above, "The weapon's element"): on the ROM's metal bodies it is an
    exact `× 1.0`, so the 0-or-1 coin and the maximum's 0-or-6 stand; an element a metal body is
    immune to would skip the coin and leave 0.

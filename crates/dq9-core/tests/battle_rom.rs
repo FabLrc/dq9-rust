@@ -1789,6 +1789,58 @@ fn the_twelve_records_carry_the_falloff_and_no_others_do() {
     assert!((111..=127).contains(&amounts[2]), "{amounts:?}");
 }
 
+/// The combo gate is `+0x2C` bit 27 alone: `CalculateFinalDamage` tests it with
+/// `mov r0,r0,lsl #4` / `movs r0,r0,lsr #31` (`ov_024::021e7a8c`–`0x021e7a98`) and no second bit,
+/// and the whole table carries bit 26 nowhere (0 of the 681 records) while bit 27 is on 112. The
+/// decompiler's bit-26 `bVar20` is refuted by those words (`docs/re/battle.md`, "The combo gate
+/// is bit 27 alone").
+#[test]
+fn the_combo_gate_reads_bit_27_alone_on_every_record() {
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let data = Data::load(&rom);
+    let (mut total, mut bit_26, mut bit_27) = (0, 0, 0);
+    let mut chaining = Vec::new();
+    for half in [&data.actions_a, &data.actions_b] {
+        let records = dq9_formats::battle::action::Actions::parse(half).unwrap();
+        for record in &records.actions {
+            total += 1;
+            if record.word_2c >> 26 & 1 != 0 {
+                bit_26 += 1;
+            }
+            if record.combo {
+                bit_27 += 1;
+                chaining.push(record.number);
+            }
+        }
+    }
+    assert_eq!(total, 681, "63 actdt_a + 618 actdt_b");
+    assert_eq!(bit_26, 0, "no record carries the alleged second gate bit");
+    assert_eq!(bit_27, 112);
+    for number in [1u16, 2, 12, 223, 224] {
+        assert!(chaining.contains(&number), "action {number} chains");
+    }
+    for number in [16u16, 18, 30] {
+        assert!(
+            !chaining.contains(&number),
+            "action {number} does not chain"
+        );
+    }
+
+    // What the kernel reads is that same bit, not another.
+    let tables = data.tables();
+    for (number, chains) in [
+        (1u16, true),
+        (12, true),
+        (223, true),
+        (16, false),
+        (30, false),
+    ] {
+        let action = tables.actions.skill(number).unwrap().action.unwrap();
+        assert_eq!(action.chains_combo, chains, "action {number}");
+    }
+}
+
 /// The battle's flow resolves a group action that carries `+0x10` bit 17: Party Pooper (94) on a
 /// group of three slimes goes through the round's targeting (`Target::Monster(0)` widened by the
 /// action's Group reach) and `Battle::step_combo` (the record has no combo bit), and the three

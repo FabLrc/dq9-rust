@@ -445,6 +445,8 @@ fn final_amount(
     if target.tension_level == 4 && action.kind == 1 {
         damage *= 0.5;
     }
+    // The combo table, gated by `+0x2C` bit 27 alone and a damage of at least 1.0: the bit test
+    // and `_fgeq(damage, 1.0)` at `0x021e7a8c`–`0x021e7aa8`, both failures resetting the counter.
     if action.chains_combo && damage >= 1.0 {
         damage *= COMBO_TABLE[usize::from(combo_count.min(3))];
     }

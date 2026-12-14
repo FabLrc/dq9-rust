@@ -385,6 +385,31 @@ fn the_combo_counter_multiplies_a_chaining_action_and_is_held_to_three() {
     assert_eq!(run(false, 3), 10);
 }
 
+/// `CalculateFinalDamage` applies the combo table only when the damage is at least 1.0
+/// (`0x021e7aa0`–`0x021e7aa8`: `_fgeq` then `bcc` to the reset): a blow of 1 halved by Defend is
+/// 0.5 and stays 0 even at the third chain step, where 0.5 × 2.0 would otherwise give 1; a blow
+/// of 2 halved is exactly 1.0 and takes the table.
+#[test]
+fn the_combo_table_needs_a_damage_of_at_least_one() {
+    let run = |amount: u16, combo: u8| {
+        let mut action = flat(amount);
+        action.chains_combo = true;
+        action.halved_by_defending = true;
+        let mut target = monster();
+        target.guard_level = 1;
+        resolve_action(&mut Random::new(4), &party(), &action, &[target], combo)
+            .unwrap()
+            .targets[0]
+            .amount
+    };
+    assert_eq!([run(1, 0), run(1, 3)], [0, 0], "0.5 stays below the floor");
+    assert_eq!(
+        [run(2, 0), run(2, 3)],
+        [1, 2],
+        "1.0 is the floor: 1.0 then 1.0 × 2.0"
+    );
+}
+
 #[test]
 fn the_cap_holds_damage_and_a_heal_is_held_to_the_maximum() {
     let mut action = flat(500);

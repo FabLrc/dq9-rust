@@ -348,6 +348,9 @@ pub struct Action {
     /// `+0x1C` bits 0–13: the most it can deal; 0 is no limit.
     pub max_damage: u16,
     /// `+0x2C` bit 27: its blows chain into a combo (the counter multiplies damage of at least 1).
+    /// Bit 26 is not a second gate: `CalculateFinalDamage` tests bit 27 alone
+    /// (`ov_024::021e7a8c`–`0x021e7aa8`), and no record carries bit 26 (`docs/re/battle.md`,
+    /// "The combo gate is bit 27 alone").
     pub chains_combo: bool,
     /// Where the amount comes from.
     pub amount: Amount,
