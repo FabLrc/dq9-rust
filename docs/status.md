@@ -17,20 +17,21 @@ slot image is **byte-identical to the DS's**.
 This wave added the full party on the battle scene, the airborne follower and the state-2 mirror, the core
 companion scene formation and live down flags, Needle Shot's guard-3 `1.0` and rider 20's instant-death
 roll, the weapon-element re-multiply and the coin's second resistance, action 0x61's second blow, the
-combo gate refutation, Alltrades Abbey's change/revocation and its `<DAMA>` tag, the Confession screen's
-three DS-measured defects, the next shop (Stornway's weapon shop, `shop 0`), the REA/Linux raw-ARM notes,
-and the NitroSDK classification. **Model policy: DeepSeek only** (user decision 2026-12-13; no Anthropic
-models).
+combo gate refutation, Alltrades Abbey's change/revocation and its `<DAMA>` tag, Patty's party management
+at Quester's Rest (recruit, leave, order, save counts), the reach-8 actions (Egg On, `0xDB`), the field's
+confirmed loader-0 map screen, the Confession screen's three DS-measured defects, the next shop (Stornway's
+weapon shop, `shop 0`), a refreshed unknown-marker index, the REA/Linux raw-ARM notes, and the NitroSDK
+classification. **Model policy: DeepSeek only** (user decision 2026-12-13; no Anthropic models).
 
 ## Integrated on main (every batch passed `verify.ps1 -RequireRom`)
 
 | Area | Batches (commit) |
 |---|---|
 | Title, creation, saving | title 7ab28ae; creation b13104c + e834c4f; suspend 4f084cb + 0752ab0 + 8e357ae; appearance 33694a6 |
-| Battle | `v4-` needle a1e5755, metal 025228f, family d2893c1, buff 71022a0, tension 34d7123, psyche 3971480, gone targets 4e6d99d; damage handlers 2d83815; party tactics fede384; companions ed9b711; needle rider 20 c84e220; weapon element 92c305d; combo refutation 093cc4c; action 0x61 ed124cf |
-| J5 field and screens | skill points 470483b + 41bbe75; bank 82e4328; talk pivot e21e6b6; map modes ab3a666; map tab e23ef37; map dots c8abaf0; shop 0 e518b7b; airborne follower 89bd056; formation core 2540e85; vocations 84a8a1c + tag 5a7cab1 |
+| Battle | `v4-` needle a1e5755, metal 025228f, family d2893c1, buff 71022a0, tension 34d7123, psyche 3971480, gone targets 4e6d99d; damage handlers 2d83815; party tactics fede384; companions ed9b711; needle rider 20 c84e220; weapon element 92c305d; combo refutation 093cc4c; action 0x61 ed124cf; reach 8 9113d48 |
+| J5 field and screens | skill points 470483b + 41bbe75; bank 82e4328; talk pivot e21e6b6; map modes ab3a666; map tab e23ef37; map dots c8abaf0; shop 0 e518b7b; airborne follower 89bd056; formation core 2540e85; vocations 84a8a1c + tag 5a7cab1; Quester's Rest 8b19b44; loader mode 87874ec |
 | Render and Web | hero palettes f52f85f; creation preview a8d17c9; hosted title pass 1ec77a3; favicon 71569ec; accessibility 29e0958; Time select 0e94441; live-region announcements ef020aa |
-| Tooling, CI, docs | `dq9re` gate 0b64d85; cargo-deny ce9422d; macOS job 6c3c89e; docs gate aab4b46; quick start e2d7c16; test stop bf8888e; unknown index 6ffdfe4; DS Confession ef87de5; devcontainer ed23831; map dots bbad32b; REA/Linux 36a7c4e |
+| Tooling, CI, docs | `dq9re` gate 0b64d85; cargo-deny ce9422d; macOS job 6c3c89e; docs gate aab4b46; quick start e2d7c16; test stop bf8888e; unknown index 6ffdfe4 + refresh 97bfe4a; DS Confession ef87de5; devcontainer ed23831; map dots bbad32b; REA/Linux 36a7c4e |
 
 ## Limits recorded, not hidden
 
@@ -38,8 +39,10 @@ models).
   uploaded bytes; the DS's story-word refresh and codes 4/6/7 are not modelled.
 - **Creation**: the preview page and the five size presets are modelled (`a8d17c9`); page 9, the `0xd95`
   mode, the original page-10 view vectors and the keyboard's second glyph page stay open.
-- **Battle**: B13 (tension at 100) is not portable; Egg On/action `0xDB` stop at reach 8; the acting-unit
-  redirect is unreachable; the 66 damage handlers are inventoried but refused; the six tactics are modelled
+- **Battle**: B13 (tension at 100) is not portable; reach 8 is modelled (Egg On 168/330, action `0xDB`),
+  but the ROM's Egg On users are all AI mode 2, refused upstream, so its AI arm is unit-pinned; reaches 6
+  and 7 remain unmodelled. The acting-unit redirect is unreachable; the 66 damage handlers are inventoried
+  but refused; the six tactics are modelled
   with the want draws and handlers, but the AI is partial (battle-length/action-score estimates are
   `[hypothesis]`) and the acceptance route stays Follow Orders. Needle Shot's rider 20 is modelled, but what
   sets the target's `+0x14` bit 22 is `[unknown]` and the resolver does not write the cleared bit back; the
@@ -51,9 +54,11 @@ models).
   bit-26 read is refuted.
 - **Bank**: the line exists for chapters C,D,E,G,I,J,K,L,M,N,O,Q only; the amount window's key direction and
   column wrap, and lines with words around `<BANK>`, stay unread.
-- **Map screen**: modes 1/3 are read from the code, not observed on a DS; the dot now comes from
-  `obj_mm.pac` cell 5 (`bbad32b`), but the runtime per-character colour source is `[unknown]` and the name
-  strips still come from the loose `obj_minimap` panel.
+- **Map screen**: modes 1/3 are read from the code, not observed on a DS; the field's loader mode is
+  confirmed (`87874ec`): both field entries pass loader 0, so kind-2 maps draw mode 0, with only the
+  kind-`0x43` treasure-map task or a kind-0 map with a grotto substituting another loader. The dot comes
+  from `obj_mm.pac` cell 5 (`bbad32b`), but the runtime per-character colour source is `[unknown]` and the
+  name strips still come from the loose `obj_minimap` panel.
 - **Hero**: no melonDS capture for the remaining palette difference; `+0x16` for other armours, and the
   default records 1000/994 as their own models, stay open.
 - **Confession**: the three #64 defects are fixed (`cd8733f`); the answer fill's 10% show-through, a list
@@ -61,6 +66,11 @@ models).
   and the pre-existing 100-before-write ordering remain documented.
 - **Shop**: Stornway's weapon shop is modelled as `shop 0`; no melonDS purchase/sale oracle exists, so the
   prices are the cartridge records plus the `dq9re` line, recorded as `[unknown]` (#68).
+- **Quester's Rest**: Patty's party management is modelled (`8b19b44`): the `<LUIDA>` tag, the
+  four-member party, the standby list `min(n+8,12)`, recruit/leave/order and the save counts/order
+  round-trip. Recruit a Friend (overlay 9), Part With a Friend, guest lists, the window layout, the
+  `+0x56b>>4` refusal at lines `0x54/0x55`, and the counter's own `<RIKKA>` Stay/Rest menu stay open; a
+  save capacity word above 4 is written as loaded and order bytes past the party count are not normalised.
 - **Vocations**: change/revoke and the `<DAMA>` tag are modelled; the abbey's three event gates,
   `<DAMA_SATORI>` (code 10, mode 1), curses, per-vocation equipment/bag moves, spells, the first-revocation
   medal/titles and mode 1 stay open (#69); maxima after a change come from the level row (seeds/equipment
@@ -75,8 +85,8 @@ models).
 ## Next
 
 (1) the user's recorded hand-played run to 2750 and his `--screens original` default test; (2) the J5
-backlog beyond Angel Falls: Quester's Rest (#46), the shop/purchase DS oracle (#68), the Abbey's gates
-(#69), quests, grottoes, alchemy, the bestiary, bosses, zoom, the ship and Starflight; (3) the #22 remainder: wire
+backlog beyond Angel Falls: the shop/purchase DS oracle (#68), the Abbey's gates (#69), the church trigger
+(#37), quests, grottoes, alchemy, the bestiary, bosses, zoom, the ship and Starflight; (3) the #22 remainder: wire
 the scene formation and live down flags through the app, draw the inherited alpha, pass the field-task list;
 (4) the remaining `re/*.md` unknowns and the `re/symbols.txt` names.
 Pages deploys on each push to `main`; evidence stays local under `build/evidence/<batch>/`.
