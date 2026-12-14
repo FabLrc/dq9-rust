@@ -18,10 +18,12 @@ This wave added the full party on the battle scene, the airborne follower and th
 companion scene formation and live down flags, Needle Shot's guard-3 `1.0` and rider 20's instant-death
 roll, the weapon-element re-multiply and the coin's second resistance, action 0x61's second blow, the
 combo gate refutation, Alltrades Abbey's change/revocation and its `<DAMA>` tag, Patty's party management
-at Quester's Rest (recruit, leave, order, save counts), the reach-8 actions (Egg On, `0xDB`), the field's
-confirmed loader-0 map screen, the Confession screen's three DS-measured defects, the next shop (Stornway's
-weapon shop, `shop 0`), a refreshed unknown-marker index, the REA/Linux raw-ARM notes, and the NitroSDK
-classification. **Model policy: DeepSeek only** (user decision 2026-12-13; no Anthropic models).
+at Quester's Rest (recruit, leave, order, save counts), the reach-8 actions (Egg On, `0xDB`), the Abbey's
+three story gates and `<DAMA_SATORI>`, the chapter-2 trigger/stb unknowns (Story So Far, the no-blob-shadow
+native 571), the field's confirmed loader-0 map screen, the Confession screen's three DS-measured defects,
+the next shop (Stornway's weapon shop, `shop 0`), a refreshed unknown-marker index, the REA/Linux raw-ARM
+notes, and the NitroSDK classification. **Model policy: DeepSeek only** (user decision 2026-12-13; no
+Anthropic models).
 
 ## Integrated on main (every batch passed `verify.ps1 -RequireRom`)
 
@@ -29,9 +31,9 @@ classification. **Model policy: DeepSeek only** (user decision 2026-12-13; no An
 |---|---|
 | Title, creation, saving | title 7ab28ae; creation b13104c + e834c4f; suspend 4f084cb + 0752ab0 + 8e357ae; appearance 33694a6 |
 | Battle | `v4-` needle a1e5755, metal 025228f, family d2893c1, buff 71022a0, tension 34d7123, psyche 3971480, gone targets 4e6d99d; damage handlers 2d83815; party tactics fede384; companions ed9b711; needle rider 20 c84e220; weapon element 92c305d; combo refutation 093cc4c; action 0x61 ed124cf; reach 8 9113d48 |
-| J5 field and screens | skill points 470483b + 41bbe75; bank 82e4328; talk pivot e21e6b6; map modes ab3a666; map tab e23ef37; map dots c8abaf0; shop 0 e518b7b; airborne follower 89bd056; formation core 2540e85; vocations 84a8a1c + tag 5a7cab1; Quester's Rest 8b19b44; loader mode 87874ec |
+| J5 field and screens | skill points 470483b + 41bbe75; bank 82e4328; talk pivot e21e6b6; map modes ab3a666; map tab e23ef37; map dots c8abaf0; shop 0 e518b7b; airborne follower 89bd056; formation core 2540e85; vocations 84a8a1c + tag 5a7cab1 + gates f309aa2; Quester's Rest 8b19b44; loader mode 87874ec |
 | Render and Web | hero palettes f52f85f; creation preview a8d17c9; hosted title pass 1ec77a3; favicon 71569ec; accessibility 29e0958; Time select 0e94441; live-region announcements ef020aa |
-| Tooling, CI, docs | `dq9re` gate 0b64d85; cargo-deny ce9422d; macOS job 6c3c89e; docs gate aab4b46; quick start e2d7c16; test stop bf8888e; unknown index 6ffdfe4 + refresh 97bfe4a; DS Confession ef87de5; devcontainer ed23831; map dots bbad32b; REA/Linux 36a7c4e |
+| Tooling, CI, docs | `dq9re` gate 0b64d85; cargo-deny ce9422d; macOS job 6c3c89e; docs gate aab4b46; quick start e2d7c16; test stop bf8888e; unknown index 6ffdfe4 + refresh 97bfe4a; DS Confession ef87de5; devcontainer ed23831; map dots bbad32b; REA/Linux 36a7c4e; trigger/stb ch.2 f209d6d |
 
 ## Limits recorded, not hidden
 
@@ -66,15 +68,19 @@ classification. **Model policy: DeepSeek only** (user decision 2026-12-13; no An
   and the pre-existing 100-before-write ordering remain documented.
 - **Shop**: Stornway's weapon shop is modelled as `shop 0`; no melonDS purchase/sale oracle exists, so the
   prices are the cartridge records plus the `dq9re` line, recorded as `[unknown]` (#68).
+- **Trigger/stb**: chapter 2's Story So Far action (`0xc5`) and the no-blob-shadow native 571 are read
+  (`f209d6d`); open and scoped are a reader of `GameState+0x75a8`, the placement bit `0x40` reader, a writer
+  for the skip word `+0x40`, and the compiler encoding of `0x16`'s operand.
 - **Quester's Rest**: Patty's party management is modelled (`8b19b44`): the `<LUIDA>` tag, the
   four-member party, the standby list `min(n+8,12)`, recruit/leave/order and the save counts/order
   round-trip. Recruit a Friend (overlay 9), Part With a Friend, guest lists, the window layout, the
   `+0x56b>>4` refusal at lines `0x54/0x55`, and the counter's own `<RIKKA>` Stay/Rest menu stay open; a
   save capacity word above 4 is written as loaded and order bytes past the party count are not normalised.
-- **Vocations**: change/revoke and the `<DAMA>` tag are modelled; the abbey's three event gates,
-  `<DAMA_SATORI>` (code 10, mode 1), curses, per-vocation equipment/bag moves, spells, the first-revocation
-  medal/titles and mode 1 stay open (#69); maxima after a change come from the level row (seeds/equipment
-  not folded).
+- **Vocations**: change/revoke, the `<DAMA>` tag, the Abbey's three story gates and `<DAMA_SATORI>` are
+  modelled (`f309aa2`); mode 1 is unreachable on the EU cartridge (no `<DAMA_SATORI>` in the 272,484
+  compiled messages), so it is supported only if a line ever carries it. The `str_dam` ceremony lines,
+  curses, per-vocation equipment/bag moves, spells and the first-revocation medal/titles stay open; maxima
+  after a change come from the level row (seeds/equipment not folded).
 - **Companions, church, balloons**: the airborne follower's angle and the state-2 mirror are modelled
   (`89bd056`); the scene formation and live down flags are modelled in `PartyField` (`2540e85`) but the app
   still derives down flags from `hp == 0`, no caller sets a formation (binding `Status` breaks `Character`/
@@ -85,8 +91,9 @@ classification. **Model policy: DeepSeek only** (user decision 2026-12-13; no An
 ## Next
 
 (1) the user's recorded hand-played run to 2750 and his `--screens original` default test; (2) the J5
-backlog beyond Angel Falls: the shop/purchase DS oracle (#68), the Abbey's gates (#69), the church trigger
-(#37), quests, grottoes, alchemy, the bestiary, bosses, zoom, the ship and Starflight; (3) the #22 remainder: wire
+backlog beyond Angel Falls: the shop/purchase DS oracle (#68), the church trigger (#37), the remaining
+chapter-2 trigger/stb readers, quests, grottoes, alchemy, the bestiary, bosses, zoom, the ship and
+Starflight; (3) the #22 remainder: wire
 the scene formation and live down flags through the app, draw the inherited alpha, pass the field-task list;
 (4) the remaining `re/*.md` unknowns and the `re/symbols.txt` names.
 Pages deploys on each push to `main`; evidence stays local under `build/evidence/<batch>/`.

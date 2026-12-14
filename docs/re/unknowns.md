@@ -14,7 +14,7 @@ anchor locates no marker or several, when a marker has no row, when a row has no
 when a per-note count or the total drifts from the notes. The index is the one file of
 `docs/re/` the script does not scan for markers.
 
-**Total: 377 markers in 31 notes.** (188 `[unknown]`, 189 `[hypothesis]`.)
+**Total: 378 markers in 31 notes.** (189 `[unknown]`, 189 `[hypothesis]`.)
 
 ## [battle-data.md](battle-data.md) — 6 markers
 
@@ -508,7 +508,7 @@ when a per-note count or the total drifts from the notes. The index is the one f
 | Marker | Anchor in the note | What the note says | What would settle it |
 |---|---|---|---|
 | `[hypothesis]` | The wiki's readings (208 in radians, 210 "bit 1") are [hypothesis] EU. | …The wiki's readings (208 in radians, 210 "bit 1") are [hypothesis] EU. Open conflict on the bits of 210 (`0x01` versus "bit 1"). | read native 210's bit test on the EU ROM (`stb-natives.md` row) |
-| `[unknown]` | Always called with 570; meaning [unknown]. | …Always called with 570; meaning [unknown]. | read the reader of `flags_` bit 4 and of placement `0x40` |
+| `[unknown]` | The handler also sets/clears bit `0x40` of a type-2 placement, whose reader is still [unknown]. | …The handler also sets/clears bit `0x40` of a type-2 placement, whose reader is still [unknown]. Always called with 570; 175 calls in the 53 chapter-2 scripts… | find the reader of the type-2 placement's `0x40` |
 | `[unknown]` | Fault, never a panic. [unknown]: | …a loop of more than one million instructions without `yield` stop the script with a `Fault`, never a panic. [unknown]: the effect of a division by zero on the DS (the `_s32_div_f` routine is not analysed);… | analyse `_s32_div_f`, or a capture of a script dividing by zero |
 | `[hypothesis]` | analysed); [hypothesis] sin/cos: | …[unknown]: the effect of a division by zero on the DS (the `_s32_div_f` routine is not analysed); [hypothesis] `sin`/`cos`: the game converts to double and calls a software routine (`0200c578`, `02009424`,… | compare `0200c578`/`02009424`/`02008dcc`'s results with `f64::sin` |
 | `[hypothesis]` | No code sets +0x40 outside the interpreter in what has been read: [hypothesis] it is a cutscene skip (the skip test ov_001::02156858 moves EventState_Run to state 0xe and sets +0x15c, read by native 595). | …No code sets `+0x40` outside the interpreter in what has been read: [hypothesis] it is a cutscene skip (the skip test `ov_001::02156858` moves `EventState_Run` to state 0xe and sets `+0x15c`, read by… | read native 595's use and `ov_001::02156858`'s state move |
@@ -536,7 +536,7 @@ when a per-note count or the total drifts from the notes. The index is the one f
 |---|---|---|---|
 | `[hypothesis]` | The cadence of Field::step (doors) remains [hypothesis] — 4 calls at 30 Hz = 8 VBlanks — until the melonDS measurement described in [movement.md](movement.md) is done. | …The cadence of `Field::step` (doors) remains [hypothesis] — 4 calls at 30 Hz = 8 VBlanks — until the melonDS measurement described in [`movement.md`](movement.md) is done.… | the melonDS measurement of `Field::step`'s four calls (8 VBlanks) |
 
-## [trigger.md](trigger.md) — 7 markers
+## [trigger.md](trigger.md) — 8 markers
 
 | Marker | Anchor in the note | What the note says | What would settle it |
 |---|---|---|---|
@@ -547,3 +547,4 @@ when a per-note count or the total drifts from the notes. The index is the one f
 | `[unknown]` | - func_0201b588() (condition [unknown]) sets flag 1949 (0x0201bb84): it is not a map id, so map_visit_flag(1949) follows the general branch (2729). | …- `func_0201b588()` (condition [unknown]) sets flag 1949 (`0x0201bb84`): it is not a map id, so `map_visit_flag(1949)` follows the general branch (`2729`).… | read `func_0201b588`'s condition (it sets flag 1949) |
 | `[unknown]` | Branch 0x02012f24 for maps outside 99..=9999 and 20000..=29999 remains [unknown]. | …Branch `0x02012f24` for maps outside `99..=9999` and `20000..=29999` remains [unknown]. | read `0x02012f24`'s branch for maps outside `99..=9999` and `20000..=29999` |
 | `[unknown]` | What arg + 0x8005 means (task id, compared to +0x44ae of the game resources at the end) remains [unknown]. | …What `arg + 0x8005` means (task id, compared to `+0x44ae` of the game resources at the end) remains [unknown]. | read the end of `0x02064a34` comparing `arg + 0x8005` with `+0x44ae` |
+| `[unknown]` | Still [unknown]: who reads the 40 bytes at GameState+0x75a8 cleared on a page change (no reader in the corpus; the wiki's continue-screen comment group is not established here), and the session-mode branches that refresh the timestamps (func_020ac4f8). | …Still `[unknown]`: who reads the 40 bytes at `GameState+0x75a8` cleared on a page change (no reader in the corpus; the wiki's continue-screen comment group is not established here), and the session-mode branches that refresh the timestamps (`func_020ac4f8`).… | find a reader of `GameState+0x75a8` (or establish the continue-screen group), and read the session-mode branches of `func_020ac4f8` |
