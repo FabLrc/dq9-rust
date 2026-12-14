@@ -14,7 +14,7 @@ anchor locates no marker or several, when a marker has no row, when a row has no
 when a per-note count or the total drifts from the notes. The index is the one file of
 `docs/re/` the script does not scan for markers.
 
-**Total: 378 markers in 31 notes.** (189 `[unknown]`, 189 `[hypothesis]`.)
+**Total: 379 markers in 31 notes.** (189 `[unknown]`, 190 `[hypothesis]`.)
 
 ## [battle-data.md](battle-data.md) — 6 markers
 
@@ -49,7 +49,7 @@ when a per-note count or the total drifts from the notes. The index is the one f
 | `[unknown]` | Not modelled / [unknown]: | Not modelled / [unknown]: the intro camera's script (the arc above is measured, its source in `ov_000` not read), the map screen's own transition on the top screen, and whether the… | read `ov_000`'s battle-intro camera script (the arc's source) and the top screen's map transition |
 | `[hypothesis]` | (ov_017::021b790c state 0's func_02015438 loop, [hypothesis]) | …is the blocking zone load rather than a designed delay (`ov_017::021b790c` state 0's `func_02015438` loop, [hypothesis]). | a trace of `func_02015438`'s loop during the freeze |
 
-## [battle.md](battle.md) — 47 markers
+## [battle.md](battle.md) — 48 markers
 
 | Marker | Anchor in the note | What the note says | What would settle it |
 |---|---|---|---|
@@ -100,6 +100,7 @@ when a per-note count or the total drifts from the notes. The index is the one f
 | `[hypothesis]` | loop. - [hypothesis] a scaling accuracy's | first, three-status loop. - [hypothesis] a scaling accuracy's critical does not land outright: `RollAccuracy` returns 1 before the multiplier when the target's resistance is above 0 and the cast… | read `0x02156a90`'s neighbourhood in `RollAccuracy` |
 | `[hypothesis]` | - [hypothesis] the medicinal herb's handler uses "below half its HP"; Ghidra loses the comparison's direction (_fgeq), and the wounded-ally reading is the only sensible one. | where the model still rolls). - [hypothesis] the medicinal herb's handler uses "below half its HP";… | read `func_ov024_021db358`'s comparison (Ghidra loses it) |
 | `[hypothesis]` | - [hypothesis] the combo counter's stepping (Battle::step_combo) is the wiki's reading of func_ov024_021ea584 and func_ov000_0215cd80: not checked against the code here. | comparison's direction (`_fgeq`), and the wounded-ally reading is the only sensible one. - [hypothesis] the combo counter's stepping (`Battle::step_combo`) is the wiki's reading of `func_ov024_021ea584` and… | read `func_ov024_021ea584` and `func_ov000_0215cd80` |
+| `[hypothesis]` | [hypothesis] record bits 1 and 2 are the live word's own | …**[hypothesis]** record bits 1 and 2 are the live word's own (no writer of a party record's `+0x14` other than `func_02088e80` and the snapshot restore `ov_017::021c6ca0` was read), and the battle's per-hit word write leaves no observable state the port must replay before the exit. | find a writer of the record's `+0x14` bits 1/2, or a per-hit observable state |
 
 ## [bottom-screen.md](bottom-screen.md) — 20 markers
 
