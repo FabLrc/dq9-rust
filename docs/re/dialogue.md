@@ -435,10 +435,14 @@ frame** each and a single-step `"spr"` animation (`balloon-sheets.txt` `dfd0c5bc
 sheet's whole content, not a port deviation. **[Hypothesis]** both tags leading keeps `<EXC>`
 (not in the text: 1 leading `<EXC>`, 0 `<QES>`). The offset is the sheet's corner as the code
 sets its draw position (`0x020675fc` adds `−12, −62` to the projected point), not verified
-pixel by pixel against the DS. **[Deviation]** the projected point is the partner's map
+pixel by pixel against the DS. **[Deviation from the code]** the projected point is the partner's map
 placement (`Talkable::position` ÷ 4096), where the original reads the character's current
-position (`func_020406f8`): an NPC a script moves during the conversation would keep its balloon
-on the placement, and a talk to a moved NPC has not been captured.
+position (`func_020406f8`); **[not observed]** no reachable state here has a moving speaker
+with a balloon: the reachable `<QES>` speaker Pavo (NPC 99) and the bounded `M02Q0`/`M11Q0`
+speakers (NPC 26, 61) are `stand_* (by camera)`, `C01`'s only `move mode 8` NPC (1) has no
+`<EXC>`/`<QES>` in `C01Q0` (only `030`/`038`/`133`, unplaced at 19.2.1), and no state has a
+scripted move during a tagged conversation. Missing state: a moving speaker's `<EXC>`/`<QES>`
+conversation (`build/evidence/balloon-ds-capture/m02q0-026-and-cast.txt` `08c7edba70d4`).
 
 **A real line at the demo save's story (19.2.1).** The complete inventory is the v3 search's
 (`build/evidence/v3-balloons/text-search.txt`: 312 `<EXC>` and 51 `<QES>`, 1 and 0 leading);
@@ -470,9 +474,22 @@ The other Q-letter candidates fail on the cast or a condition the demo save does
 `D01Q0`/`H04Q0` have
 no NPC, `S14Q0` needs quest 202 state 1, `H05Q0` needs the quest-log bit 114 clear,
 `H14Q0`/`H16Q0` place only another id, `H19Q0` needs quest 148, `M02Q0` `018` needs quest 106
-state 2 and `026#0` a wireless session (`026#2/#4`, quest 82 state 1, are a third reachable
-`<EXC>` candidate, not captured), `M07Q0` quest 105, and M11's other members quests
-63/75/61/62/56/69/53).
+state 2, `M07Q0` quest 105, and M11's other members quests 63/75/61/62/56/69/53).
+
+**The third `<EXC>` (`M02Q0/026_en.bin`, Wellard, quest 82) is bounded, not captured**
+(`build/evidence/balloon-ds-capture/m02q0-026-and-cast.txt` `08c7edba70d4`). Records with
+`<EXC>`: record 0 (step 1..99, slot 208, context 208), record 2 (quest 82 state 1, slot 193)
+and record 4 (quest 82 state 1, slot 195), each with `<WIN_OFF><EXC><WIN_ON>` as the second
+code of page 2. `triggerM02` room 1200 for NPC 26: `0x6(26) 0x17(3)` → context 208 requires
+session mode 3 (wireless session with the peer flag); the `0x57(1)` (log full) rules give
+197/193, the `0x57(0)` (log not full) rules give 194/195
+(`0x37(26, 0x520003) 0x57(0)` → 195). The demo save at 19.2.1 already has quest 82 nibble 1
+and a non-full log, so `dq9re talk data/scenario/M02Q0.gp2 026_en.bin --night --step 2
+--substep 1 --quest 82=1 --room 1200 --in-zone --quest-log 0` chooses **record 4** (context
+195; record 2 with `--quest-log 8`, record 0 with `--session --peer-flag`). Missing condition
+for a DS capture: the hero on map `M02` (Zere exterior, 1200), room 1200 at 19.2.1 — no
+melonDS state or RAM image under `build/` is on map 1200 (296 files scanned) and the demo
+save starts in `C01M09`.
 
 Captures (port window pass, 256×192, the real lines and sheets, a synthetic camera looking at
 each speaker;
@@ -485,6 +502,41 @@ full line and the wait arrow; `2a56f440aeb3`); `bumbles-exc.png` (the `!` over B
 capture (`balloon_tests::a_capture_shows_the_balloon_for_sixty_steps_and_nothing_after`,
 `build/evidence/v3-balloons/`) remains the no-map window-pass record (`balloon-exclamation.png`,
 `balloon-question.png`, `balloon-after-sixty-steps.png`, `balloon-enhanced.png`).
+
+**Captured on the DS** (`build/evidence/balloon-ds-capture/`; melonDS DS libretro core 1.4.0
+through `scripts/melondsds_host.py`, demo save in `SAVE_RAM`, real key presses only;
+`drive_pavo.py` `62d7ec2b7f3b`, `drive.log` `09073ff0c14f`): from `C01M09` the hero leaves the
+church (`C01` 100), crosses Stornway to the inn door (`-7.702, -1, 18.261`) and enters `R01M01`
+(50101), then stops at `(4.185, 0.101, -0.865)` facing north, just south of Pavo (NPC 99 at
+`(4.59, 0.3, -1.78)`) and outside zone 80 (the counter/character blocks the hero near
+`z = -0.78`, still inside the 1.5 reach). A fires the trigger: flag 161 clear before, set
+after (`pavo-before-ram.bin` `92acf08de817`, `pavo-after-ram.bin` `8d8fd76cdcf3`),
+`partner = 4`, page 1 `*: ............` (`pavo-ds-page1.png` `c03b290be86a`). On A, page 2
+starts `<WIN_OFF><QES>`: `+0x19b1 = 0`, the whole window disappears
+(`pavo-qes-ds-raised.png` `33a2e9eff9bf`), and the `?` is drawn over Pavo
+(`pavo-qes-ds-mid.png` `3455062dfb74`, `pavo-qes-ds-last-tick.png` `825190587d5b`; white
+pixels x 132..147, y 37..50 of the 256×192 field screen). RAM (`pavo-dialogue.jsonl`
+`ab2f817541f4`, `pavo-balloon-trace.txt` `fafcc081c5b0`): frame 3520 sets `+0x1959 = 60`,
+`+0x19b7 = 1`, `+0x195c = 1`, `+0x19b1 = 0`; the timer drops by 2 every second frame
+(60, 58, … 2 on frames 3520..3579 = 60 active frames) and frame 3580 clears
+`+0x1959`/`+0x19b7` and sets `+0x19b1 = 1`. The DS hold is therefore 30 field updates = 60
+frames = 1 s, the same as the port's 60 fixed steps. After the clear the window returns with
+`*:` typing (`pavo-qes-ds-cleared.png` `8e57fa39c5c7`), then the full page
+`*: You... You are able to see me?` (`pavo-qes-ds-page2.png` `b2e46859bef8`). The port test
+re-rendered into `port/` (`pavo-qes.png` `adebfd7fee6e`, `pavo-qes-last-tick.png`
+`30fd63fac8df`, `pavo-qes-after-60.png` `2a56f440aeb3`; same hashes as before): its `?` is at
+x 120..135, y 37..54 under the synthetic camera aimed at Pavo, with the same `(−12, −62)`
+offset rule (only the camera differs) and the same one-frame sheets (`port/balloon-sheets.txt`
+`dfd0c5bc8207`).
+
+**DS deviation exposed**: while the balloon is up the DS hides the window (`<WIN_OFF>`) and
+pauses the line. `MsgWin_Update` (`0x020659a0`, `arm9.c:82465`) calls `func_02065758` and runs
+typing/interpreter interpretation only when it returns 0, so `+0x78` parks at 2 (`<WIN_ON>`)
+and no text types during the 60 frames; `<WIN_ON>` and `*: You...` execute after the clear.
+The port ignores `0xFF26`/`0xFF27` in `layout.rs` and always steps the dialogue, so it draws
+the window and types under the `?` (`pavo-qes.png` shows `*: You... You are ab` while the
+balloon is up). Report only (outside this batch's `owns`): hide the window on `0xFF27` and
+restore on `0xFF26`, and hold the dialogue's next step while `Talk::balloon` is set.
 
 **The save path now carries the character table.** The capture exposed that the application's
 trigger world had no characters for a save-loaded session: `load::trigger_state`
@@ -563,7 +615,7 @@ once (no smooth scrolling).
 | `0xFF1E` `<PAD_T=n>` | no state: the counter `+0x186c + 4 × slot` drops once per update and the code stays current until a key is pressed or it reaches zero: `2n` steps. `Op::Timeout(2n)` + `Op::Wait` |
 | `0xFF04`–`0xFF07`, `0xFF08` | state 6: choice; `0xFF05` (`<NOYES>`) places the cursor on No; answer in `+0x954` (up/down move, A confirms, B cancels = −2) |
 | `0xFF14`–`0xFF17` | **no handler** in the interpreter: plain markers |
-| `0xFF26`/`0xFF27`, `0xFF28`/`0xFF29` | `+0x19b1` (frame) and `+0x19b8` (centering) |
+| `0xFF26`/`0xFF27` (`<WIN_ON>`/`<WIN_OFF>`), `0xFF28`/`0xFF29` | `+0x19b1 = 1`/`0`: the whole message window is shown/hidden (`MsgWin_DrawGlyphs` draws its frame and text only while it is non-zero; observed on the DS, `pavo-qes-ds-cleared.png` `8e57fa39c5c7`); `+0x19b8` is centering. `MsgWin_Update` (`0x020659a0`) also skips the interpreter while a balloon is active (`func_02065758` non-zero), so `<WIN_ON>` and the text after `<QES>` wait for the 60 ticks |
 | `0xFF2E`, `0xFF2F` | `<EXC>`, `<QES>`: the balloon over the speaker and its sound (`Op::Balloon`, § Balloons) |
 | `0xFF2A`, `0xFF2B`/`0xFF2C`/`0xFF02`, `0xFF0E`, `0xFF10`–`0xFF13`, `0xFF34`–`0xFF48`, `0xFF4B`… | NPC turns (executed, § Turned), shake, quests, sounds: **not modeled** |
 
@@ -767,9 +819,14 @@ played by `Dialogue`.
 
 - Balloons `<EXC>`/`<QES>` are drawn (§ "Turned to the hero"): the two real lines are captured
   (Pavo's `<QES>` at 19.2.1, Bumbles's `<EXC>`), the 60-step hold is measured and the two sheets
-  have one frame each; the DS capture, the pixel-exact `(−12, −62)` offset and the
-  leading-tag order stay open. The save path seeds the trigger world's character table and
-  pins record 24/context 222 (down: 21/221); the map preview keeps its map-only start.
+  have one frame each; the DS capture of Pavo's `<QES>` (`build/evidence/balloon-ds-capture/`)
+  confirms the 60-frame / 30-update hold and exposes the `<WIN_OFF>` window hiding and
+  balloon-paused interpreter (port deviation, needs code). Still open: the pixel-exact
+  `(−12, −62)` offset measured against the DS projected point, the leading-tag order, the
+  third `<EXC>` (`M02Q0/026` record 4, context 195; only a state on map 1200 is missing) and a
+  moving speaker under a balloon for the `func_020406f8` deviation. The save path seeds the
+  trigger world's character table and pins record 24/context 222 (down: 21/221); the map
+  preview keeps its map-only start.
   **`--screenshot`'s preview feeds the same camera**: `native.rs::write_png` calls `talk.set_view(camera,
   cli.layout.is_reactive())` before the `render_to_rgba_with` closure, as `present_frame` does
   for the window and the Web, so a preview capture carries the balloon; without a balloon the
