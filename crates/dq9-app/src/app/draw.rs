@@ -316,6 +316,18 @@ impl App {
             self.draw_placeholder(quads, "title");
             return;
         }
+        // The ending's staff roll takes the screen the field would use, with the port's
+        // quads (`app/credits.rs`); the world keeps stepping behind it.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.credits.is_some() {
+            let quads = self.talk.with_ui(|atlas, font| {
+                self.credits
+                    .as_ref()
+                    .map(|credits| credits.quads(atlas, font))
+            });
+            self.draw_placeholder(quads.flatten(), "credits");
+            return;
+        }
         if self.battle().is_some() {
             let camera = self.draw_battle();
             self.present_frame(&camera, false, false);

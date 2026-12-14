@@ -20,6 +20,18 @@ use crate::trigger::{State, TRACKS};
 /// `data/event/eventbattle.bin`: one record per scripted battle (`docs/re/trigger.md`).
 pub const BATTLE_LIST: &str = "data/event/eventbattle.bin";
 
+/// `data/evspt_lv5/ev29350`: the ending's credits event. Its script starts the roll (native
+/// 811, `docs/re/stb-natives.md` § 811; `tools/wiki/Staff-Roll.md`), and the ending chains it
+/// from the last set battle's `ev29300` through the engine's native 538
+/// (`docs/re/stb.md`, § "Prologue chaining" for the mechanism).
+pub const CREDITS_EVENT: u16 = 29350;
+
+/// Whether a started event is the credits': the application enters the roll when the scenario
+/// starts it (`docs/app/credits.md`).
+pub fn starts_credits(event: u16) -> bool {
+    event == CREDITS_EVENT
+}
+
 /// A scripted battle as `eventbattle.bin` lists it: the record whose first value is the number
 /// action 0x78 names. Values: `[number, monster, count, monster, count, monster, count, track,
 /// stage]`; an empty slot has monster `0xffffffff`.
@@ -228,6 +240,13 @@ impl fmt::Display for Journal {
 mod tests {
     use super::*;
     use crate::trigger::Track;
+
+    #[test]
+    fn the_credits_event_is_the_staff_rolls_trigger() {
+        assert!(starts_credits(CREDITS_EVENT));
+        assert!(!starts_credits(CREDITS_EVENT + 1));
+        assert!(!starts_credits(0));
+    }
 
     #[test]
     fn progress_is_noted_once_the_start_is_known() {

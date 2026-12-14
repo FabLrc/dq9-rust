@@ -63,6 +63,8 @@ pub use self::fight::BattlePlay;
 pub(crate) use self::fight::regions as fight_regions;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use self::fight::run_to_phase;
+#[cfg(not(target_arch = "wasm32"))]
+mod credits;
 mod flow;
 // The checkpoint writer of the pilot lives here: the Web session records the same JSONL the
 // native `--checkpoints` writes. The native-only drivers (`--walk`, `--replay`, the
@@ -164,6 +166,12 @@ pub struct App {
     /// A Quick Save's 4702 notice returns to the title once it closes (`App::after_service`).
     #[cfg(not(target_arch = "wasm32"))]
     title_pending: bool,
+    /// See [`credits::Credits`]: the staff roll the scenario's credits event starts.
+    #[cfg(not(target_arch = "wasm32"))]
+    credits: Option<credits::Credits>,
+    /// The credits' event was seen in this session: the roll plays once (`docs/app/credits.md`).
+    #[cfg(not(target_arch = "wasm32"))]
+    credits_played: bool,
     /// The field menu and the facility screens (`app/services.rs`).
     services: Services,
     /// The current map's treasure containers (`app/services/containers.rs`).
@@ -296,6 +304,10 @@ impl App {
             creation: None,
             #[cfg(not(target_arch = "wasm32"))]
             title_pending: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            credits: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            credits_played: false,
             services: Services::default(),
             containers: Containers::default(),
             events: EventPlayer::new(),
@@ -345,6 +357,8 @@ impl App {
             self.title = None;
             self.creation = None;
             self.title_pending = false;
+            self.credits = None;
+            self.credits_played = false;
         }
     }
 
@@ -489,6 +503,8 @@ impl App {
     /// Runs `due` fixed steps of the game logic.
     fn run_steps(&mut self, due: u32) {
         for _ in 0..due {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.step_credits();
             self.step_begin();
             // `KeyManager::RefreshKeys` (`0x020122ac`): the first frame a button is held
             // raises flag 0x113e. The app's buttons are the d-pad, the action key, the

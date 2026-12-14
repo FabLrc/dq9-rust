@@ -21,7 +21,7 @@ The demo is public, experimental and needs a recent browser with WebGPU or WebGL
 <!-- coverage:start -->
 [![Ported](https://img.shields.io/badge/ported-2.4%25%20of%20functions-orange)](docs/roadmap.md)
 
-**Progress: 2.4%** of game functions ported (291 / 12,056), 2.9% of the code (76 KB / 2,505 KB).
+**Progress: 2.4%** of game functions ported (298 / 12,056), 3.0% of the code (77 KB / 2,505 KB).
 Computed by `cargo dq9re coverage` from the `port:` markers in the code (definition in `docs/roadmap.md`).
 
 <details><summary>Per-module detail</summary>
@@ -54,7 +54,7 @@ Computed by `cargo dq9re coverage` from the `port:` markers in the code (definit
 | ov_025 | 0 / 304 (0.0%) | 0 KB / 90 KB (0.0%) |
 | ov_026 | 0 / 24 (0.0%) | 0 KB / 24 KB (0.0%) |
 | ov_027 | 0 / 87 (0.0%) | 0 KB / 20 KB (0.0%) |
-| ov_028 | 0 / 34 (0.0%) | 0 KB / 5 KB (0.0%) |
+| ov_028 | 7 / 34 (20.5%) | 2 KB / 5 KB (26.3%) |
 | ov_033 | 0 / 5 (0.0%) | 0 KB / 3 KB (0.0%) |
 | ov_034 | 0 / 5 (0.0%) | 0 KB / 3 KB (0.0%) |
 
