@@ -24,9 +24,9 @@ native 571), the field's confirmed loader-0 map screen, the DS shop purchase/sal
 the field formation/alpha wiring and the battle's live-status write-back, the Confession's trigger/jingle,
 the ending credits roll, the real `<QES>`/`<EXC>` balloon lines and the save-loaded trigger table, the
 Confession screen's three DS-measured defects, the next shop (Stornway's weapon shop, `shop 0`), a refreshed
-unknown-marker index, Zoom (`92e3b44`), the DS capture of the real balloon line (`daf8526`), the REA/Linux
-raw-ARM notes, and the NitroSDK classification. **Model policy: DeepSeek only** (user decision 2026-12-13;
-no Anthropic models).
+unknown-marker index, Zoom (`92e3b44`), the quests/accolades tables and Quest List (`d2b0d7b`), the DS
+capture of the real balloon line (`daf8526`), the REA/Linux raw-ARM notes, and the NitroSDK classification.
+**Model policy: DeepSeek only** (user decision 2026-12-13; no Anthropic models).
 
 ## Integrated on main (every batch passed `verify.ps1 -RequireRom`)
 
@@ -34,7 +34,7 @@ no Anthropic models).
 |---|---|
 | Title, creation, saving | title 7ab28ae; creation b13104c + e834c4f; suspend 4f084cb + 0752ab0 + 8e357ae; appearance 33694a6 |
 | Battle | `v4-` needle a1e5755, metal 025228f, family d2893c1, buff 71022a0, tension 34d7123, psyche 3971480, gone targets 4e6d99d; damage handlers 2d83815; party tactics fede384; companions ed9b711; needle rider 20 c84e220; weapon element 92c305d; combo refutation 093cc4c; action 0x61 ed124cf; reach 8 9113d48; status write-back d3b6b1b |
-| J5 field and screens | skill points 470483b + 41bbe75; bank 82e4328; talk pivot e21e6b6; map modes ab3a666; map tab e23ef37; map dots c8abaf0; shop 0 e518b7b; airborne follower 89bd056; formation core 2540e85; vocations 84a8a1c + tag 5a7cab1 + gates f309aa2; Quester's Rest 8b19b44; loader mode 87874ec; shop oracle c8b384d; formation wiring 97a49a2; zoom 92e3b44 |
+| J5 field and screens | skill points 470483b + 41bbe75; bank 82e4328; talk pivot e21e6b6; map modes ab3a666; map tab e23ef37; map dots c8abaf0; shop 0 e518b7b; airborne follower 89bd056; formation core 2540e85; vocations 84a8a1c + tag 5a7cab1 + gates f309aa2; Quester's Rest 8b19b44; loader mode 87874ec; shop oracle c8b384d; formation wiring 97a49a2; zoom 92e3b44; quests d2b0d7b |
 | Render and Web | hero palettes f52f85f; creation preview a8d17c9; hosted title pass 1ec77a3; favicon 71569ec; accessibility 29e0958; Time select 0e94441; live-region announcements ef020aa; credits roll e33d665 |
 | Tooling, CI, docs | `dq9re` gate 0b64d85; cargo-deny ce9422d; macOS job 6c3c89e; docs gate aab4b46; quick start e2d7c16; test stop bf8888e; unknown index 6ffdfe4 + refresh 97bfe4a; DS Confession ef87de5; devcontainer ed23831; map dots bbad32b; REA/Linux 36a7c4e; trigger/stb ch.2 f209d6d; church jingle 4be116b; real balloons f2f0954 + DS capture daf8526 |
 
@@ -93,6 +93,13 @@ no Anthropic models).
 - **Trigger/stb**: chapter 2's Story So Far action (`0xc5`) and the no-blob-shadow native 571 are read
   (`f209d6d`); open and scoped are a reader of `GameState+0x75a8`, the placement bit `0x40` reader, a writer
   for the skip word `+0x40`, and the compiler encoding of `0x16`'s operand.
+- **Quests and accolades**: the quest tables (`questmsg`, `questidtbl`, `questorder3`, `questcancel`) and
+  the accolade names (`ttlname`, 444 entries) are read; `dq9_core::quest` models offer/accept/complete/
+  cancel, the 8-entry log and `offerable`; the save exposes `Slot::quest_log()` and `Slot::accolade(id)`
+  while preserving the blocks; Misc. → Quest List (entry 6) is drawn (`d2b0d7b`). Open: completion grants
+  (event scripts) are not run; `questorder3` field 1 and the room byte stay raw; `QuestTimers` and the
+  log's per-quest values have no layout; accolade conditions/rewards (`medal.stb` + event scripts) are not
+  read and there is no accolade screen; `write_into` leaves the quest log untouched.
 - **Quester's Rest**: Patty's party management is modelled (`8b19b44`): the `<LUIDA>` tag, the
   four-member party, the standby list `min(n+8,12)`, recruit/leave/order and the save counts/order
   round-trip. Recruit a Friend (overlay 9), Part With a Friend, guest lists, the window layout, the
@@ -116,8 +123,8 @@ no Anthropic models).
 ## Next
 
 (1) the user's recorded hand-played run to 2750 and his `--screens original` default test; (2) the J5
-backlog beyond Angel Falls: the remaining chapter-2 trigger/stb readers, quests, grottoes, alchemy, the
-bestiary, bosses, the ship and Starflight; (3) the post-#22 refinements: the per-hit status write, the
+backlog beyond Angel Falls: the remaining chapter-2 trigger/stb readers, quest grants/accolade conditions,
+grottoes, alchemy, the bestiary, bosses, the ship and Starflight; (3) the post-#22 refinements: the per-hit status write, the
 type-9 walk vectors, and the dead `Save_Warp+0x6c` door-arrival branch; (4) the credits' `<CEN>` cards and
 3D ending, the balloon `<WIN_OFF>`/interpreter-suspend deviation, Zoom's trigger action `0xa6`, and the
 remaining `re/*.md` unknowns.

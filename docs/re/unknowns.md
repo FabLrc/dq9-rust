@@ -14,7 +14,7 @@ anchor locates no marker or several, when a marker has no row, when a row has no
 when a per-note count or the total drifts from the notes. The index is the one file of
 `docs/re/` the script does not scan for markers.
 
-**Total: 380 markers in 32 notes.** (191 `[unknown]`, 189 `[hypothesis]`.)
+**Total: 382 markers in 33 notes.** (193 `[unknown]`, 189 `[hypothesis]`.)
 
 ## [battle-data.md](battle-data.md) — 6 markers
 
@@ -420,6 +420,13 @@ when a per-note count or the total drifts from the notes. The index is the one f
 | `[hypothesis]` | \| name \| empty [hypothesis] | name \| empty [hypothesis] \| the name is typed on the creation screen (`ov_009` step 8);… | a DS creation save with a typed name, or the creation screen's stored name |
 | `[hypothesis]` | dq9_formats::hero::HeroLook::new_game still says item 12805 (the halo) there; that is a [hypothesis] of hero.rs, not of the record — the record is the evidence used here. | …`dq9_formats::hero::HeroLook::new_game` still says item 12805 (the halo) there; that is a [hypothesis] of `hero.rs`, not of the record — the record is the evidence used here. | a real new-game save's head slot (`pro1.ml1` has `0xffff`), then fix `hero.rs` |
 | `[unknown]` | [unknown]: what bit 0 of live + 0xA8 is. | …experience). The wiki's reading of the call site as "turns spent alive" is refuted by the missing HP test. [unknown]: what bit 0 of `live + 0xA8` is. | decompile the reward loop's test of `live+0xA8` bit 0 |
+
+## [quests.md](quests.md) — 2 markers
+
+| Marker | Anchor in the note | What the note says | What would settle it |
+|---|---|---|---|
+| `[unknown]` | [unknown] halfword copied verbatim | …\| 1 \| word 0 \| **[unknown]** halfword copied verbatim \| | read the consumer of the quest order record's field 1 (`word 0`) |
+| `[unknown]` | the condition/reward side stays [unknown] | …What awards each accolade is a script, not a table in the ROM files read here: the screen's script is `data/menu/medal.stb` … **the condition/reward side stays [unknown]** (the port reads the table and the save bits, no screen). | read `medal.stb` and the event scripts for each accolade's condition/reward |
 
 ## [rom-layout.md](rom-layout.md) — 7 markers
 
