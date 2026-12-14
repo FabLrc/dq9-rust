@@ -87,7 +87,7 @@ pub(crate) mod services;
 mod title;
 mod window;
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod test_support;
 pub use self::window::UserEvent;
 
