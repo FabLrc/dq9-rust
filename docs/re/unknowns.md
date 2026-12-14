@@ -14,7 +14,7 @@ anchor locates no marker or several, when a marker has no row, when a row has no
 when a per-note count or the total drifts from the notes. The index is the one file of
 `docs/re/` the script does not scan for markers.
 
-**Total: 378 markers in 31 notes.** (188 `[unknown]`, 190 `[hypothesis]`.)
+**Total: 377 markers in 31 notes.** (188 `[unknown]`, 189 `[hypothesis]`.)
 
 ## [battle-data.md](battle-data.md) — 6 markers
 
@@ -167,16 +167,15 @@ when a per-note count or the total drifts from the notes. The index is the one f
 | `[unknown]` | position is [unknown] and not fixed | …The cause of that offset between `present`'s snapshot and the hero position is [unknown] and not fixed here;… | trace the snapshot ordering in `app/draw.rs::present_frame` |
 | `[unknown]` | both rings is [unknown]. | …whether the original draws both rings is [unknown]. | a DS capture of the two rings during the flight |
 
-## [dialogue.md](dialogue.md) — 7 markers
+## [dialogue.md](dialogue.md) — 6 markers
 
 | Marker | Anchor in the note | What the note says | What would settle it |
 |---|---|---|---|
 | `[hypothesis]` | proportionally [hypothesis]. | …the enhanced canvas has no DS viewport and maps proportionally [hypothesis]. The sheet's corner is `(−12, −62)` DS pixels from that point, one texel being one DS pixel at 192 lines (so the enhanced HUD… | a hosted-page capture comparing the HUD's position with the DS's |
-| `[hypothesis]` | [Hypothesis], not read from a capture: | [Hypothesis], not read from a capture: the 60 ticks are counted one per 60 Hz step (the original counts `GetTickCount` deltas and 2 per 30 Hz update in the window);… | a frame capture of a tagged line's 60 ticks in the original |
+| `[hypothesis]` | [Hypothesis] both tags leading keeps <EXC> | **[Hypothesis]** both tags leading keeps `<EXC>` (not in the text: 1 leading `<EXC>`, 0 `<QES>`). | a DS/port capture of a line with both tags, or the tag-order consumer |
 | `[hypothesis]` | <END> / <END_R_TURN> or no tag at all (the stream buffer is filled with 0xFF01, [hypothesis] for "no tag") | `<END>` / `<END_R_TURN>` or no tag at all (the stream buffer is filled with `0xFF01`, [hypothesis] for "no tag") \| 0 \| the key \| `+0x1958 = 5`, minus 2 per update: closes (`0x02043214`, `+0x19bd` = 0) 6… | read the stream filler/writer, or capture a line with no closing tag |
 | `[hypothesis]` | The port's View::arrow follows the states and the blink; the sprite (arrow2.spr) and the corner position of dq9-app stay [hypothesis] (a bigger triangle at the window's right, where the original's is small and centred). | …the sprite (`arrow2.spr`) and the corner position of `dq9-app` stay [hypothesis] (a bigger triangle at the window's right, where the original's is small and centred).… | a DS capture of `arrow2.spr` and its corner position |
 | `[hypothesis]` | The key no longer skips a page (it used to type up to the next wait, wrong: a second press while a page types showed the page at once, [hypothesis] the most likely cause of "too fast"). | …a second press while a page types showed the page at once, [hypothesis] the most likely cause of "too fast").… | a DS capture of a second press while a page types |
-| `[hypothesis]` | single frame are [hypothesis]. | …a tagged line the cast places), and the 60 ticks counted per 60 Hz step and the sheets' single frame are [hypothesis]. `--screenshot`'s preview feeds the same camera: `native.rs::write_png` calls… | a capture of a tagged line's ticks and sheet frames in the original |
 | `[unknown]` | An open conversation cut by a map load does give the pivot back (Talk::enter_map, then the next face_partner); App::load_map builds a new scene, so which load path keeps the scene is [unknown]. | …`App::load_map` builds a new scene, so which load path keeps the scene is [unknown]. | a capture of an open conversation cut by a map load; compare `App::load_map` with the original's path |
 
 ## [dq9recompiled.md](dq9recompiled.md) — 5 markers

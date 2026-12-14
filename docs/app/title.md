@@ -60,7 +60,10 @@ route and the pilots take.
 - **The field menu's Misc. → Quick Save (4702)** — once the notice closes, the interactive app
   returns to the title (`App::after_service`, the `title_pending` flag), as `ov_002::02169efc`
   does. A headless run keeps the field menu.
-- **Credits**: the port has no credits, so none returns here.
+- **Credits**: the ending credits play from the scenario's `ev29350` (`data/evspt_lv5/staffroll.bin`,
+  470 lines, 0.86 px/frame, 30-frame fade; `docs/app/credits.md`), and the interactive app returns to the
+  title once the roll stands. The five `<CEN>` cards, the 3D ending scene and the `s7` heading font are not
+  modelled; the roll starts at the event's start because the cutscene layer does not surface native 811.
 
 ## Input and drawing
 

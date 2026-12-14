@@ -79,14 +79,15 @@ function counts from the USA decompilation.
 | 20 / 21 / 9 | title / charamake / charamake2 | 18 / 5 / 43 | title, character creation | J5 |
 | 13 | skillup | 40 | skill points | J5 |
 | 33 / 34 | bgload1 / bgload2 | 5 / 5 | background loading | J1 |
-| 27 | sub_staffroll | 87 | end credits | J6 |
+| 27 | sub_staffroll | 87 | ending scene/actors; the text roll's code is in overlay 28 | J6 |
 | 6 | renkin | 132 | alchemy | J7 |
 | 8 / 14 / 12 / 15 | jourecode / subjugation / prof / charaview | 63 / 69 / 71 / 103 | records, bestiary, profile, viewer | J7 |
 | 16 | movieview | 87 | Mobiclip videos | J9 |
 | 31 / 30 | wifi / sub_libmb | 1,962 / 11 | Nintendo Wi-Fi, DS download | J8 (replaced) |
 | 7, 22, 19, 29 | debug, sub_debug, readerror, sub_makescn | — | out of game | excluded |
 
-Overlays 10, 28 and 32 (`pitfall`, `sub_hoge`, `sound`) remain to be identified.
+Overlays 10 and 32 (`pitfall`, `sound`) remain to be identified; overlay 28 carries the staff-roll text
+code (`ov_028::021d97b0` etc., 7/34 ported; its name is not established).
 
 ## Done
 

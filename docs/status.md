@@ -21,10 +21,11 @@ combo gate refutation, Alltrades Abbey's change/revocation and its `<DAMA>` tag,
 at Quester's Rest (recruit, leave, order, save counts), the reach-8 actions (Egg On, `0xDB`), the Abbey's
 three story gates and `<DAMA_SATORI>`, the chapter-2 trigger/stb unknowns (Story So Far, the no-blob-shadow
 native 571), the field's confirmed loader-0 map screen, the DS shop purchase/sale oracle (buy 150, sell 4),
-the field formation/alpha wiring and the battle's live-status write-back, the Confession screen's three
-DS-measured defects, the next shop (Stornway's weapon shop, `shop 0`), a refreshed unknown-marker index,
-the REA/Linux raw-ARM notes, and the NitroSDK classification. **Model policy: DeepSeek only** (user
-decision 2026-12-13; no Anthropic models).
+the field formation/alpha wiring and the battle's live-status write-back, the Confession's trigger/jingle,
+the ending credits roll, the real `<QES>`/`<EXC>` balloon lines and the save-loaded trigger table, the
+Confession screen's three DS-measured defects, the next shop (Stornway's weapon shop, `shop 0`), a refreshed
+unknown-marker index, the REA/Linux raw-ARM notes, and the NitroSDK classification. **Model policy:
+DeepSeek only** (user decision 2026-12-13; no Anthropic models).
 
 ## Integrated on main (every batch passed `verify.ps1 -RequireRom`)
 
@@ -33,8 +34,8 @@ decision 2026-12-13; no Anthropic models).
 | Title, creation, saving | title 7ab28ae; creation b13104c + e834c4f; suspend 4f084cb + 0752ab0 + 8e357ae; appearance 33694a6 |
 | Battle | `v4-` needle a1e5755, metal 025228f, family d2893c1, buff 71022a0, tension 34d7123, psyche 3971480, gone targets 4e6d99d; damage handlers 2d83815; party tactics fede384; companions ed9b711; needle rider 20 c84e220; weapon element 92c305d; combo refutation 093cc4c; action 0x61 ed124cf; reach 8 9113d48; status write-back d3b6b1b |
 | J5 field and screens | skill points 470483b + 41bbe75; bank 82e4328; talk pivot e21e6b6; map modes ab3a666; map tab e23ef37; map dots c8abaf0; shop 0 e518b7b; airborne follower 89bd056; formation core 2540e85; vocations 84a8a1c + tag 5a7cab1 + gates f309aa2; Quester's Rest 8b19b44; loader mode 87874ec; shop oracle c8b384d; formation wiring 97a49a2 |
-| Render and Web | hero palettes f52f85f; creation preview a8d17c9; hosted title pass 1ec77a3; favicon 71569ec; accessibility 29e0958; Time select 0e94441; live-region announcements ef020aa |
-| Tooling, CI, docs | `dq9re` gate 0b64d85; cargo-deny ce9422d; macOS job 6c3c89e; docs gate aab4b46; quick start e2d7c16; test stop bf8888e; unknown index 6ffdfe4 + refresh 97bfe4a; DS Confession ef87de5; devcontainer ed23831; map dots bbad32b; REA/Linux 36a7c4e; trigger/stb ch.2 f209d6d |
+| Render and Web | hero palettes f52f85f; creation preview a8d17c9; hosted title pass 1ec77a3; favicon 71569ec; accessibility 29e0958; Time select 0e94441; live-region announcements ef020aa; credits roll e33d665 |
+| Tooling, CI, docs | `dq9re` gate 0b64d85; cargo-deny ce9422d; macOS job 6c3c89e; docs gate aab4b46; quick start e2d7c16; test stop bf8888e; unknown index 6ffdfe4 + refresh 97bfe4a; DS Confession ef87de5; devcontainer ed23831; map dots bbad32b; REA/Linux 36a7c4e; trigger/stb ch.2 f209d6d; church jingle 4be116b; real balloons f2f0954 |
 
 ## Limits recorded, not hidden
 
@@ -64,9 +65,20 @@ decision 2026-12-13; no Anthropic models).
   name strips still come from the loose `obj_minimap` panel.
 - **Hero**: no melonDS capture for the remaining palette difference; `+0x16` for other armours, and the
   default records 1000/994 as their own models, stay open.
-- **Confession**: the three #64 defects are fixed (`cd8733f`); the answer fill's 10% show-through, a list
-  label cut at the window edge, a page taller than three rows showing its last three (no typing animation)
-  and the pre-existing 100-before-write ordering remain documented.
+- **Confession**: the three #64 defects are fixed (`cd8733f`); the trigger `0xC` fires on the Yes step and
+  has no consumer on the EU build (0 event-12 rules in the 76 `trigger*.bin`), jingle 60 plays before the
+  write (`4be116b`). The answer fill's 10% show-through, a list label cut at the window edge, a page taller
+  than three rows showing its last three, the 60-frame hold, the link-session variants and the cures'
+  jingle 59 remain documented.
+- **Credits**: the text roll plays from `ev29350` (`staffroll.bin`, 470 lines, 0.86 px/frame, 30-frame fade)
+  and the interactive app returns to the title once it stands (`e33d665`). The five `<CEN>` cards, the 3D
+  ending scene and the `s7` heading font are not modelled; the roll enters at the event's start because
+  the cutscene layer does not surface native 811; no window capture (the test rasterises the quads).
+- **Balloons**: real `<QES>` (`R01Q0` record 24) and `<EXC>` (`M11Q0` record 3) lines render with their
+  sheets; both sheets have one frame and the hold is 60 fixed steps; the save-loaded trigger table now
+  carries the party/characters so record 24/context 222 is reached (`f2f0954`). Open: a DS capture of the
+  real line, the third `<EXC>` (`M02Q0` record 26), and the projected-point deviation during a scripted
+  move.
 - **Shop**: Stornway's weapon shop is modelled as `shop 0`; the DS oracle is captured (`c8b384d`): the day
   line opens it from the counter's north zone, buying a copper sword costs 150 (38,754 → 38,604) and
   selling a herb gives 4; item 20003 is **Rapier**. Open: which bag copy the shop fills/debits (the
@@ -91,14 +103,14 @@ decision 2026-12-13; no Anthropic models).
   (`d3b6b1b`). Open: the word is synced at the exit, not per hit; record bits 1/2 are a `[hypothesis]`; the
   type-9 trigger substitutes the leader's facing and can restart while the leader stays in the zone; the
   walk destination fields and `+0x31`'s extras are not carried; `Object_Place`'s `Save_Warp+0x6c` branch is
-  dead on the EU build. The Confession's trigger `0xC` and a real balloon line stay open.
+  dead on the EU build.
 - **CI**: `lint`, `test`, `wasm`, `coverage`, `deny`, `docs` and `test-macos` are required.
 
 ## Next
 
 (1) the user's recorded hand-played run to 2750 and his `--screens original` default test; (2) the J5
-backlog beyond Angel Falls: the church trigger (#37), the remaining chapter-2 trigger/stb readers, quests,
-grottoes, alchemy, the bestiary, bosses, zoom, the ship and Starflight; (3) the post-#22 refinements: the
-per-hit status write, the type-9 walk vectors, and the dead `Save_Warp+0x6c` door-arrival branch; (4) the
-remaining `re/*.md` unknowns and the `re/symbols.txt` names.
+backlog beyond Angel Falls: the remaining chapter-2 trigger/stb readers, quests, grottoes, alchemy, the
+bestiary, bosses, zoom, the ship and Starflight; (3) the post-#22 refinements: the per-hit status write,
+the type-9 walk vectors, and the dead `Save_Warp+0x6c` door-arrival branch; (4) the credits' `<CEN>` cards
+and 3D ending, the balloons' DS capture and third `<EXC>`, and the remaining `re/*.md` unknowns.
 Pages deploys on each push to `main`; evidence stays local under `build/evidence/<batch>/`.
