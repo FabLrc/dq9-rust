@@ -14,7 +14,7 @@ anchor locates no marker or several, when a marker has no row, when a row has no
 when a per-note count or the total drifts from the notes. The index is the one file of
 `docs/re/` the script does not scan for markers.
 
-**Total: 382 markers in 33 notes.** (193 `[unknown]`, 189 `[hypothesis]`.)
+**Total: 381 markers in 33 notes.** (193 `[unknown]`, 188 `[hypothesis]`.)
 
 ## [battle-data.md](battle-data.md) — 6 markers
 
@@ -478,12 +478,11 @@ when a per-note count or the total drifts from the notes. The index is the one f
 | `[hypothesis]` | BG_100 and BG_101 only make sense that way (note 30 7f 00 followed by C4 sweeping the pitch); the SDK semantics for a length of 0 have not been re-read in its code [hypothesis]. | …the SDK semantics for a length of 0 have not been re-read in its code [hypothesis]. | read the SDK driver's length-0 handling |
 | `[hypothesis]` | - Portamento and sweep: durations taken from the note length when the duration is 0; the SDK's exact formula in driver steps is not verified [hypothesis]. | …the SDK's exact formula in driver steps is not verified [hypothesis]. | read the SDK driver's sweep and portamento formula |
 
-## [stb-natives.md](stb-natives.md) — 26 markers
+## [stb-natives.md](stb-natives.md) — 25 markers
 
 | Marker | Anchor in the note | What the note says | What would settle it |
 |---|---|---|---|
 | `[hypothesis]` | That currentNumTicks_ (+0x3c8) counts VBlanks is a [hypothesis], consistent with these values. | …That `currentNumTicks_` (`+0x3c8`) counts VBlanks is a [hypothesis], consistent with these values. | read the reader/writer of `+0x3c8` in the window code |
-| `[hypothesis]` | reader not found in 020439c0/0204501c; wiki: selection of the "voice" sound [hypothesis] | …wiki: selection of the "voice" sound [hypothesis] | find the reader of `W+0x99c` in `020439c0`/`0204501c` |
 | `[hypothesis]` | Executed: text/window alpha (60-tick fade, hold n ticks, 60 fade), vertical centring with 410, beep suppression (Talk); stopping the message counter during the caption is not modelled [hypothesis] | …stopping the message counter during the caption is not modelled [hypothesis] | a capture of a caption's message counter, and its code path |
 | `[hypothesis]` | [hypothesis]: 0208f88c draws the NPCs' shadow; the engine here draws none, so 581/582 have no visible effect | …Bit 0 of `+0x98` instead cuts sprite drawing (`0203dda4`, `0203ddf0`) \| [hypothesis]: `0208f88c` draws the NPCs' shadow;… | identify `0208f88c`'s shadow draw; a capture of an NPC shadow |
 | `[hypothesis]` | Executed (Event::CameraToField): eye and target of the field camera relative to the hero, as at the start of the event [hypothesis] | …eye and target of the field camera relative to the hero, as at the start of the event [hypothesis] \| the game recomputes the pose from its camera state, which we do not port | a capture of the camera pose after native 328 |
