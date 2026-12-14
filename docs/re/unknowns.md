@@ -14,7 +14,7 @@ anchor locates no marker or several, when a marker has no row, when a row has no
 when a per-note count or the total drifts from the notes. The index is the one file of
 `docs/re/` the script does not scan for markers.
 
-**Total: 379 markers in 31 notes.** (189 `[unknown]`, 190 `[hypothesis]`.)
+**Total: 378 markers in 31 notes.** (188 `[unknown]`, 190 `[hypothesis]`.)
 
 ## [battle-data.md](battle-data.md) — 6 markers
 
@@ -237,7 +237,7 @@ when a per-note count or the total drifts from the notes. The index is the one f
 | `[unknown]` | - The company's draw accounting against the Hoimi table (R15, [unknown]). | …- The company's draw accounting against the Hoimi table (R15, [unknown]). | a capture's Hoimi accounting (same as line 102) |
 | `[hypothesis]` | - The battle memory's size for chapter-2 species (R12, [hypothesis] no effect). | …- The battle memory's size for chapter-2 species (R12, [hypothesis] no effect). | measure the chapter-2 companies' memory (as R12) |
 
-## [facility.md](facility.md) — 21 markers
+## [facility.md](facility.md) — 20 markers
 
 | Marker | Anchor in the note | What the note says | What would settle it |
 |---|---|---|---|
@@ -246,7 +246,6 @@ when a per-note count or the total drifts from the notes. The index is the one f
 | `[unknown]` | [unknown] which bag the purchase fills and the sale debits: the save-loaded copy in RAM | …[unknown] which bag the purchase fills and the sale debits: the save-loaded copy in RAM (`GameState_Party+0`, 101 slots used) still counts 0 of item 20004 after the purchase and 74 herbs after the sale, so the shop works on another copy whose address stays open. | find the address/identity of the bag the shop fills and debits |
 | `[hypothesis]` | Purification clears the poisoned bit (its line 1041 says poison; [hypothesis] that this is its whole effect). | …Purification clears the poisoned bit (its line 1041 says poison; [hypothesis] that this is its whole effect).… | read `func_02048150`'s full status clear, or a capture |
 | `[hypothesis]` | 99, [hypothesis] 1023 when the | …with the experience wanted when the next level's row is above the member's experience, 1022 at level 99, [hypothesis] 1023 when the experience for the next level is already held (the level is taken after… | a DS capture of Divination with the experience already held |
-| `[unknown]` | (no consumer of it is known: [unknown]), | …- not modelled: the confession trigger 0xC (no consumer of it is known: [unknown]), the 60-frame hold before the write (the write is synchronous and 100 stays up until a key), the link-session variants… | read the consumer of trigger `0xC` |
 | `[hypothesis]` | [hypothesis] whether the cartridge's own account word can ever exceed that (a save edited above it keeps its value; the port reads it as it is and refuses deposits). | …so the vault can hold at most 999,999,000 after a deposit, and the door at 999,999,000 already refuses. [hypothesis] whether the cartridge's own account word can ever exceed that (a save edited above it… | an edited save above the cap, or the cartridge's own check |
 | `[unknown]` | Which of Up/Down is +1 and whether the cursor wraps round the columns are [unknown] (the widget func_0205bf58/func_0205d794 was not read): the port has Up = +1 and no wrap (dq9_core::facility::bank::Amount). | …Which of Up/Down is +1 and whether the cursor wraps round the columns are [unknown] (the widget `func_0205bf58`/`func_0205d794` was not read): the port has Up = +1 and no wrap… | read `func_0205bf58`/`func_0205d794`'s key handling |
 | `[hypothesis]` | The three-value records have no position: value 2 is the room's cabinet less one in the village ([hypothesis], wiki *Treasure*, § Layout). | …The three-value records have no position: value 2 is the room's cabinet less one in the village ([hypothesis], wiki *Treasure*, § Layout). | a capture or record where the cabinet is opened |

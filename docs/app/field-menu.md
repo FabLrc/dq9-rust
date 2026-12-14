@@ -63,8 +63,9 @@ vocation restrictions on equipment are not modelled; a field item used at full H
 the copy; the church's coffin line, Benediction's unequipping and the inn's guest lines are not
 modelled; buying or selling is one copy per command and a partial purchase is not offered; a
 sale at the gold cap is the documented **[hypothesis]**; the Confession's 1018 (another's
-world) variant, its trigger 0xC and its jingle 60 are not modelled, and after 110 the session
-ends rather than staying on the line.
+world) variant is not modelled; its trigger 0xC fires but has no consumer on the EU build (0
+event-12 rules), jingle 60 plays at the Yes step, and after 110 the session ends rather than
+staying on the line.
 
 Evidence (`build/evidence/j4-field-services/`, native windows on the European ROM, sha256
 prefixes): menu `field-menu.png` (`6669e1ad98e4`), held-item swap and use `held-swap.png`,
