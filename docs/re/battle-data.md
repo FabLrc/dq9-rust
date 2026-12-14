@@ -153,7 +153,7 @@ least 35, most 160), scaling by magical mending. The medicinal herb is 255: rang
 no scaling).
 
 **[unknown]**: `+0x08` bits 10–13 and 27–28; `+0x1C` bits 14–18; the rest of each record;
-what the 66 damage handlers past slot 0 do; the trait behind `+0x10` bit 16; reach 6 and 8.
+what the 66 damage handlers past slot 0 do; the trait behind `+0x10` bit 16; reach 6 and 7.
 
 ## Spells — `spelltable.bin`
 
