@@ -149,7 +149,7 @@ The first shop beyond Angel Falls is Stornway's weapon shop, **shop 0**, in map 
 (id **104**, `docs/re/maplist.md`). The demo save (`build/sav/demo.sav`, C01M09, chapter 19
 step 2 substep 1, 38,754 gold) stands in the town's church; its area word set to 104 puts the
 party at `C01M04`'s start record, and the room and its counters are the cartridge's
-(melonDS, `build/evidence/j5-next-shop/stornoway-weapon-shop.png`).
+(melonDS, `build/evidence/shop-ds-oracle/run/35-day-front.png`).
 
 The line is `C01Q0` (chapter letter Q) `024_en.bin` record 3, "Welcome to the weapon shop.
 How can I help you?" `<ADD><SHOP=0>`, of **NPC 24** (`n003a`, zone 80, day position
@@ -158,8 +158,10 @@ NPC 136's `136_en.bin` record 1 opens **shop 37** instead, the son's counter: sh
 another record (12 end-game weapons), not this one. The talk zone of the day placement is
 `x −3.94..−2.84, z −0.20..1.00` (record 6 of `C01place.bin`); from there
 `cargo dq9re talk data/scenario/C01Q0.gp2 024_en.bin --step 2 --substep 1 --zone 80` chooses
-record 3. At night the same NPC stands at `(−1.36; 0.13; −8.62)` and says the horse story
-instead (captured: `stornoway-keeper-line.png`), so a visit that opens the shop is a day one.
+record 3. At night NPC 24 moves to the back room `(−1.36; 0.13; −8.62)` (the horse story) and
+**NPC 51** (`n004a`) takes the counter at the same `(−4.33; 0.18; −0.51)`, zone 80; its
+`051_en.bin` record 2 also chooses `<SHOP=0>` (`cargo dq9re talk … 51_en.bin --night --zone 80`),
+so the shop opens by day and by night.
 
 The record, read from `shopdata1.bin`: class 3, **rate 100**, **kind 0**, the 18 weapons in
 stock order — the order the window prints and the order of `shop_rows` in the application.
@@ -172,7 +174,7 @@ The rows, in stock order:
 |---:|---|---|---:|---:|
 | 0 | copper sword | 20004 | 15 | 150 (`0xFFFC`) |
 | 1 | soldier's sword | 20005 | 120 | 240 (`0xFFFF`) |
-| 2 | warrior's sword | 20003 | 240 | 480 (`0xFFFF`) |
+| 2 | Rapier | 20003 | 240 | 480 (`0xFFFF`) |
 | 3 | bamboo lance | 20500 | 8 | 85 (literal) |
 | 4 | iron lance | 20503 | 225 | 450 (`0xFFFF`) |
 | 5 | paring knife | 19050 | 7 | 70 (`0xFFFC`) |
@@ -199,11 +201,50 @@ gold and a full bag each refuse it and change nothing
 (`stornoways_weapon_shop_refuses_a_full_stack_poor_gold_and_a_full_bag`), and the real-ROM
 test pins the record (`stornoways_weapon_shop_sells_its_weapons_at_the_records_prices`).
 
-**[unknown]** the day line could not be made to open the shop in melonDS: the same NPC and
-room answer at night (the horse line), and the day zone was stood in
-(`build/evidence/j5-next-shop/day-zone.png`), but no talk event started — whether the counter
-needs another story flag or the talk is gated elsewhere stays open. The prices above are the
-cartridge's records and the application's, not a purchase capture.
+### The DS capture (buy and sell)
+
+The shop was opened on the console and bought and sold from, on the demo save with two fields
+written by `dq9re save --set` (the setters seal the checksums and mirror slot 1): `area=104`
+and, for the day run, `day_timer=300` (the demo's own 42.649 s is night, `save.md` § "Clock
+and time of day"); `build/evidence/shop-ds-oracle/day104.sav` (`065d02c2e0db`) and
+`night104.sav` (`2e9c29c59a2e`). The ROM boots in the melonDS DS libretro core through
+`scripts/melondsds_host.py`; keys are real presses and no game memory is written (driver:
+`build/evidence/shop-ds-oracle/drive.py`).
+
+Day (phase 2, clock 300, map 104): the party arrives at `C01M04`'s start record,
+`(−1.33; 0.18; 1.97)`. The keeper NPC 24's zone `x −3.94..−2.84, z −0.20..1.00` is reachable
+only in its north half: the counter's diagonal collision stops a hero walking straight west at
+`(−2.805; 0.18; 0.58)`, *outside* the zone, and the action button there keeps no NPC
+(`GameState+0x5724` = `0xffffffff`; `run/41-inside.png` `dec45a8b74e4`) — that is the visit
+the earlier note reported as a gap. Walking north of the counter and then into it (target
+`(−3.5; 0.6)`) reaches `(−2.97; 0.18; 0.81)`, inside the zone; the action button then opens
+"Welcome to the weapon shop." with **Buy / Sell / Cancel** (`run/36-day-talk.png`
+`a6c594b00ecd`, `run/C2-menu.png` `5f3cb5cc5385`).
+
+The buy list prints the record's rows 0 to 5 — copper sword 150G, soldier's sword 240G,
+**Rapier** 480G, bamboo lance 85G, iron lance 450G, paring knife 70G — page 1/3, "Number Held"
+for the copper sword 3 (`run/38-day-next2.png` `f0542a8b21f3`). Buying one copper sword asks
+"That'll be 150 gold coins" (`run/93-price.png` `597e1a17b433`); the **gold goes 38,754 →
+38,604** (−150) and Number Held 3 → **4** (`run/94-bought.png` `b408da734e63`, `run/C1-list.png`
+`6b9cea900a8d`; `run/buysale-day.log` `253d8a4ca7c5`: gold 38754 at frame 3236, 38604 at 5322).
+
+Selling goes Buy/Sell/Cancel → Sell → Items → Who? → Pali → Medicinal herb; its panel reads
+`Buy price 8G`, `Sell price 4G` (`run/D1-herb.png` `4edccb05892d`), the offer is "A medicinal
+herb? I'll give you 4 gold coins for it" (`run/D2-qty.png` `78fdca0eb5af`), and the **gold goes
+38,604 → 38,608** (+4, `run/D4-sold.png` `d048a9489df1`, gold 38608 at frame 5664 in the same
+log).
+
+Night (phase 0, clock 42.649): NPC 51 stands at the counter with zone 80; the same walk and
+press open the same list (copper sword 150G, soldier's sword 240G, Rapier 480G…), i.e. shop 0
+(`run/52-next.png` `e66fc1c4b304`, `run/54-next.png` `d31b07e12291`). NPC 136's counter is in
+the same room: it answers "I quit the soldiering life…" and opens **shop 37** instead.
+
+The asks and gives above are therefore the console's own: 150 for the copper sword, 4 for a
+medicinal herb — the record's words as the shop prints them. **[unknown]** which bag the
+purchase fills and the sale debits: the save-loaded copy in RAM (`GameState_Party+0`,
+capacity 152, 101 slots used) still counts **0** of item 20004 after the purchase and 74
+medicinal herbs after the sale, so the shop works on another copy (the "equipment bag" the
+keeper names) whose address stays open.
 
 ## Inns — `str_in<k>.gp2`
 
