@@ -1705,3 +1705,284 @@ fn closed_vocation_gates(tag: ServiceTag) -> abbey::Gates {
         other => panic!("not the Abbey's tag: {other:?}"),
     }
 }
+
+/// The Zoom menu lists the learned destinations (flags `0x200 + n`) in place order, and a
+/// cast leaves the table's map, position and facing for the application with no MP spent.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn zoom_lists_the_learned_destinations_and_a_cast_arrives_at_the_table() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipped: DQ9_ROM missing");
+        return;
+    };
+    let mut party = party();
+    assert!(dq9_core::spell::learn(
+        &mut party.members[0].record.0,
+        dq9_core::spell::ZOOM_PLACE
+    ));
+    let mut services = Services::default();
+    services.open_menu(rom, &mut party).expect("the menu opens");
+    party.members[0].max_mp = 20;
+    party.members[0].mp = 10;
+    services.set_zoom_world((1 << 0) | (1 << 4), 2);
+    assert_eq!(services.zoom_title(), b"To where?");
+    assert_eq!(
+        services
+            .zoom_row(&party)
+            .map(|(_, cost, usable)| (cost, usable)),
+        Some((0, true)),
+        "Zoom is the table's action 0xca, costing 0 MP"
+    );
+
+    // The field menu's Spells row opens the healing list, then the Zoom list.
+    services.screen = Screen::Spells;
+    services.cursor = services.spells(&party).len();
+    let mut rng = Random::new(1);
+    let mut clock = DayClock::new(0.0, true);
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(services.screen, Screen::Zoom);
+    let rows = services.zoom_rows();
+    assert_eq!(
+        rows.iter()
+            .map(|(name, place)| (name.as_slice(), *place))
+            .collect::<Vec<_>>(),
+        [
+            (b"Angel Falls".as_slice(), 0),
+            (b"Alltrades Abbey".as_slice(), 4)
+        ],
+        "the learned set only, in place order"
+    );
+    assert!(
+        rows.iter().all(|(name, _)| name != b"Zere"),
+        "an unflagged place is not offered"
+    );
+
+    services.cursor = 1;
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert!(!services.is_open(), "the cast closes the menu");
+    let change = services.take_zoom_change().expect("a Zoom map change");
+    assert_eq!(change.destination, 20007);
+    assert_eq!(change.cause, dq9_core::field::Cause::Zoom { place: 4 });
+    let fx = |v: f32| (4096.0 * v) as i32 as f32 / 4096.0;
+    assert_eq!(
+        change.position,
+        Some(glam::Vec3::new(fx(-16.99), fx(1.28), fx(-35.55)))
+    );
+    assert_eq!(change.angle, Some(0.0));
+    assert_eq!(party.members[0].mp, 10, "Zoom spends no MP");
+    assert!(services.zoom_change.is_none());
+}
+
+/// Without the learned spell bit the Spells list has no Zoom row; with it, an empty list,
+/// an unknown place, a ceiling map and an unusable map refuse without a map change.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn zoom_refuses_the_failures_and_the_default_spells_list_is_unchanged() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipped: DQ9_ROM missing");
+        return;
+    };
+    let mut party = party();
+    let mut services = Services::default();
+    services.open_menu(rom, &mut party).expect("the menu opens");
+    let mut rng = Random::new(1);
+    let mut clock = DayClock::new(0.0, true);
+    assert!(
+        services.zoom_row(&party).is_none(),
+        "no Zoom row before the Hero knows the spell"
+    );
+    services.screen = Screen::Spells;
+    services.cursor = 0;
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(
+        services.screen,
+        Screen::Spells,
+        "the default Spells path is unchanged"
+    );
+
+    assert!(dq9_core::spell::learn(
+        &mut party.members[0].record.0,
+        dq9_core::spell::ZOOM_PLACE
+    ));
+    assert!(services.zoom_row(&party).is_some());
+    let zoom_cursor = services.spells(&party).len();
+
+    // Empty list: "But the spell fails." (str_tm 9016).
+    services.set_zoom_world(0, 2);
+    services.screen = Screen::Spells;
+    services.cursor = zoom_cursor;
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(services.screen, Screen::Notice);
+    assert_eq!(
+        services.notice.as_ref().map(|n| n.text.as_slice()),
+        Some(b"But the spell fails.".as_slice())
+    );
+    assert!(services.take_zoom_change().is_none());
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(services.screen, Screen::Spells);
+    assert!(services.notice.is_none());
+
+    // A place known when the list opened but refused when chosen: unknown destination.
+    services.set_zoom_world(1, 2);
+    services.screen = Screen::Spells;
+    services.cursor = zoom_cursor;
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(services.screen, Screen::Zoom);
+    services.set_zoom_world(0, 2);
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(services.screen, Screen::Notice);
+    assert_eq!(
+        services.notice.as_ref().map(|n| n.text.as_slice()),
+        Some(b"But the spell fails.".as_slice())
+    );
+    assert!(services.take_zoom_change().is_none());
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(services.screen, Screen::Spells);
+
+    // Under a roof (kind 1): the strstd 57 ceiling line, nothing spent.
+    services.set_zoom_world(1, 1);
+    services.screen = Screen::Zoom;
+    services.cursor = 0;
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(services.screen, Screen::Notice);
+    assert!(
+        services
+            .notice
+            .as_ref()
+            .unwrap()
+            .text
+            .windows(b"ceiling".len())
+            .any(|window| window == b"ceiling"),
+        "strstd 57 names the ceiling"
+    );
+    assert!(services.take_zoom_change().is_none());
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(services.screen, Screen::Spells);
+
+    // Map kind 0 (or flag 0x113a): the spell fails.
+    services.set_zoom_world(1, 0);
+    services.screen = Screen::Zoom;
+    services.cursor = 0;
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(services.screen, Screen::Notice);
+    assert_eq!(
+        services.notice.as_ref().map(|n| n.text.as_slice()),
+        Some(b"But the spell fails.".as_slice())
+    );
+    assert!(services.take_zoom_change().is_none());
+}
+
+/// The real field: loading M01 (1100) learns Angel Falls (`0x200`) from overlay 17's table,
+/// and a Zoom cast changes the map and position through `change_map`; the default step path
+/// without a cast keeps the map and pose.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn zoom_cast_changes_the_map_and_position_and_map_load_learns_the_destination() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipped: DQ9_ROM missing");
+        return;
+    };
+    let options = crate::app::test_support::map_options("M01", (1, 1, 1, true));
+    let mut app = crate::app::App::new_headless(options, Some(rom.to_vec()));
+    assert_eq!(app.current.as_ref().map(|(entry, _)| entry.id), Some(1100));
+    assert!(
+        app.state.flags.contains(&0x200),
+        "M01 (1100) sets Angel Falls's flag 0x200 on load"
+    );
+    assert!(
+        !app.state.flags.contains(&0x201),
+        "no other place is learned"
+    );
+    let changes = app.journal.steps.len();
+    app.run_steps(1);
+    assert_eq!(app.current.as_ref().map(|(entry, _)| entry.id), Some(1100));
+    assert!(
+        !app.journal
+            .steps
+            .iter()
+            .skip(changes)
+            .any(|(_, step)| matches!(step, dq9_core::scenario::Step::MapChange { .. })),
+        "the default step path changes no map"
+    );
+
+    assert!(dq9_core::spell::learn(
+        &mut app.party.members[0].record.0,
+        dq9_core::spell::ZOOM_PLACE
+    ));
+    app.sync_services_zoom();
+    assert!(app.open_field_menu());
+    for _ in 0..3 {
+        app.service_button(Button::Down);
+    }
+    app.service_button(Button::Confirm);
+    assert_eq!(app.services.screen, Screen::Spells);
+    app.services.cursor = app.services.spells(&app.party).len();
+    app.service_button(Button::Confirm);
+    assert_eq!(app.services.screen, Screen::Zoom);
+    let rows = app.services.zoom_rows();
+    assert_eq!(
+        rows.iter()
+            .map(|(name, _)| name.as_slice())
+            .collect::<Vec<_>>(),
+        [b"Angel Falls".as_slice()],
+        "the map load learned exactly Angel Falls"
+    );
+    app.service_button(Button::Confirm);
+    assert!(!app.services.is_open());
+    assert!(
+        app.services.zoom_change.is_some(),
+        "the cast left a map change"
+    );
+    app.run_steps(1);
+    assert_eq!(
+        app.current.as_ref().map(|(entry, _)| entry.id),
+        Some(20001),
+        "the cast loaded the table's map"
+    );
+    let fx = |v: f32| (4096.0 * v) as i32 as f32 / 4096.0;
+    let expected = glam::Vec3::new(fx(-67.27), fx(0.17), fx(-10.49));
+    let position = app.hero.expect("the hero").position();
+    assert!(
+        (position - expected).length() < 1e-3,
+        "arrived at {position:?}, expected {expected:?}"
+    );
+    assert!(
+        app.journal.steps.iter().any(|(_, step)| matches!(
+            step,
+            dq9_core::scenario::Step::MapChange { to: 20001, cause, .. }
+                if cause.contains("Zoom")
+        )),
+        "the map change went through the existing path"
+    );
+}
+
+/// A field map outside the landing table learns no destination and its default path (no
+/// cast) neither changes map nor pose.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn a_map_outside_the_landing_table_learns_nothing_and_the_field_path_is_unchanged() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipped: DQ9_ROM missing");
+        return;
+    };
+    let options = crate::app::test_support::map_options("F02", (1, 2, 1, true));
+    let mut app = crate::app::App::new_headless(options, Some(rom.to_vec()));
+    assert_eq!(app.current.as_ref().map(|(entry, _)| entry.id), Some(20002));
+    for place in 0..dq9_formats::zoom::PLACE_COUNT as i32 {
+        assert!(
+            !app.state.flags.contains(&(0x200 + place)),
+            "F02 is not in the landing table"
+        );
+    }
+    let position = app.hero.expect("the hero").position();
+    app.run_steps(1);
+    assert_eq!(app.current.as_ref().map(|(entry, _)| entry.id), Some(20002));
+    assert_eq!(app.hero.unwrap().position(), position);
+    app.sync_services_zoom();
+    assert!(app.open_field_menu());
+    assert!(
+        app.services.zoom_row(&app.party).is_none(),
+        "without the Zoom spell bit the Spells list is the port's healing list"
+    );
+    assert!(app.services.zoom_rows().is_empty());
+}

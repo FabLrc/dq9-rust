@@ -128,6 +128,11 @@ pub struct App {
     /// Item id → compendium index (`itemdt_*.gp2`), for the "item obtained" flags of
     /// [`dq9_core::state::item_obtained_flag`].
     item_table: dq9_formats::item::ItemTable,
+    /// `maplist9.bin` record slot 17 (`MapRecord::space`) of the loaded map: its Zoom kind.
+    map_space: u8,
+    /// Overlay 17's 18 destination map ids (`data_ov017_021d6638`), cached at the first map
+    /// load.
+    zoom_landings: Option<[u16; dq9_formats::zoom::PLACE_COUNT]>,
     /// Map changes chained since the last fixed step (guards against warp loops).
     chain: u8,
     hero: Option<Hero>,
@@ -284,6 +289,8 @@ impl App {
             field: None,
             state,
             item_table: dq9_formats::item::ItemTable::default(),
+            map_space: 0,
+            zoom_landings: None,
             chain: 0,
             hero: None,
             pilot_dir: None,
@@ -372,6 +379,8 @@ impl App {
         }
         // No task or caption from the old session may run over the replacement save.
         self.reset_session();
+        self.map_space = 0;
+        self.zoom_landings = None;
         self.item_table = item_table(&rom);
         self.talk.set_rom(&rom);
         self.rom = Some(rom);
@@ -544,6 +553,11 @@ impl App {
             }
             self.step_doors();
             self.tick += 1;
+            // A Zoom cast recorded by the menu changes map through the map change path; the
+            // services' Zoom world is refreshed from the current flags and map.
+            if self.step_service_changes() {
+                continue;
+            }
             // The DS game updates its field once per two VBlanks (`GameState+0x3c4` delta 2,
             // `docs/re/movement.md`). `tick` is the free-running VBlank counter (reset only by
             // `start_new_game`), so the original's update parity survives map loads and

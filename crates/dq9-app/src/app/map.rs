@@ -80,6 +80,25 @@ impl App {
                 return false;
             }
         };
+        // The map's Zoom kind (map list slot 17) and overlay 17's landing table. Parsed
+        // here while `rom` is at hand; the 18 ids are cached on the first map load.
+        let (zoom_space, zoom_landings) = {
+            let parsed = nds_rom::Rom::parse(rom).ok();
+            let space = parsed
+                .as_ref()
+                .and_then(|parsed| map_space_of(parsed, loaded.entry.id))
+                .unwrap_or(0);
+            let landings = if self.zoom_landings.is_none() {
+                parsed.as_ref().and_then(zoom_landings_of)
+            } else {
+                None
+            };
+            (space, landings)
+        };
+        self.map_space = zoom_space;
+        if let Some(landings) = zoom_landings {
+            self.zoom_landings = Some(landings);
+        }
         let hero_start = loaded.hero.position();
         let summary = loaded.summary();
         self.environment = lighting::environment(loaded.lighting.as_ref(), self.day);
@@ -181,6 +200,18 @@ impl App {
         if let Some(flag) = dq9_core::state::map_visit_flag(loaded.entry.id) {
             self.state.flags.insert(i32::from(flag));
         }
+        // `ov_017::0219e290` (called from the map load `ov_017::0219d250` at `0x0219d7b0`):
+        // a map of overlay 17's 18-halfword table (`data_ov017_021d6638`) sets the flag
+        // `0x200 + n` of its destination, which `func_020a8458` offers in the Zoom list.
+        if let Some(place) = self
+            .zoom_landings
+            .as_ref()
+            .and_then(|landings| dq9_core::spell::landing_place(landings, loaded.entry.id))
+        {
+            self.state
+                .flags
+                .insert(dq9_core::spell::destination_flag(place));
+        }
         // The map's containers (`treasure.nsarc`): its `<map>.bin` and the three tables.
         self.containers = match &self.rom {
             Some(bytes) => match Containers::load(bytes, &loaded.entry.code) {
@@ -242,7 +273,40 @@ impl App {
             }
             self.apply_events(events);
         }
+        self.sync_services_zoom();
         true
+    }
+
+    /// Refreshes the menu's Zoom world from the current state and map, then carries out a
+    /// Zoom cast's pending map change through [`App::change_map`]. Returns whether the map
+    /// changed.
+    pub(super) fn step_service_changes(&mut self) -> bool {
+        self.sync_services_zoom();
+        if let Some(change) = self.services.take_zoom_change() {
+            return self.change_map(&change);
+        }
+        false
+    }
+
+    /// The destinations whose flags `0x200 + n` are set, and the current map's Zoom kind
+    /// (`0` while flag `0x113a` is set), as the field menu's Zoom screen reads them.
+    pub(super) fn sync_services_zoom(&mut self) {
+        let mut known = 0u32;
+        for place in 0..dq9_formats::zoom::PLACE_COUNT as u16 {
+            if self
+                .state
+                .flags
+                .contains(&dq9_core::spell::destination_flag(place))
+            {
+                known |= 1u32 << place;
+            }
+        }
+        let fail_flag = self
+            .state
+            .flags
+            .contains(&i32::from(dq9_core::state::SESSION_HOST_FLAG));
+        let kind = dq9_core::spell::zoom_kind(self.map_space, fail_flag);
+        self.services.set_zoom_world(known, kind);
     }
 
     pub(super) fn change_map(&mut self, change: &MapChange) -> bool {
@@ -494,6 +558,24 @@ impl App {
         }
         changed
     }
+}
+
+/// `maplist9.bin` slot 17 (`MapRecord::space`) of map `id`.
+fn map_space_of(rom: &nds_rom::Rom<'_>, id: u16) -> Option<u8> {
+    let bytes = rom.file_by_path(dq9_formats::maplist::PATH).ok()?;
+    let table = dq9_formats::Table::parse(bytes).ok()?;
+    let list = dq9_formats::maplist::MapList::parse(&table).ok()?;
+    Some(list.find(id)?.space())
+}
+
+/// Overlay 17's 18 destination map ids (`data_ov017_021d6638`).
+fn zoom_landings_of(rom: &nds_rom::Rom<'_>) -> Option<[u16; dq9_formats::zoom::PLACE_COUNT]> {
+    let overlays = rom.overlays().ok()?;
+    let overlay = overlays
+        .iter()
+        .find(|overlay| overlay.id == dq9_formats::zoom::OVERLAY_ID)?;
+    let bytes = rom.overlay_data(overlay).ok()?;
+    dq9_formats::zoom::landings(&bytes, overlay.ram_addr)
 }
 
 #[cfg(all(test, windows))]

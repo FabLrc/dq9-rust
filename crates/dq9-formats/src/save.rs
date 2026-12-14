@@ -895,8 +895,8 @@ impl<'a> Character<'a> {
         (tree < SKILL_TREE_COUNT).then(|| self.0[SKILL_TREES + tree])
     }
 
-    /// 36 bytes of proficiency flags (`+282`); also holds the Zoom and Egg On bits
-    /// **[hypothesis]** per the editor.
+    /// 36 bytes of learned skill panels (`+282`, `+0x11A`). The learned **spells** are the
+    /// nine bytes at `+0x111` (bit `place`; `docs/re/spells.md`), not these flags.
     pub fn proficiency_flags(&self) -> &'a [u8] {
         &self.0[PROFICIENCY_FLAGS..PROFICIENCY_FLAGS + 36]
     }

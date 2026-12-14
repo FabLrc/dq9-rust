@@ -27,6 +27,22 @@ title screen after 4702; the port logs 4701, and once 4702 is dismissed the inte
 shows the title (a headless run keeps the field menu), the way `ov_002::02169efc` returns
 ([`app/title.md`](title.md); [`re/save.md`](../re/save.md), § "The suspend slot").
 
+**Spells → Zoom.** The leader's Spells screen keeps the healing spells described below and
+adds a **Zoom** row when the Hero's learned-spell bit for place 60 is set in the character
+record (`+0x111`, 9 bytes; `docs/re/spells.md`). Choosing it opens the **To where?** list:
+the places of `data/map/loola.gp2` whose game-wide flag `0x200 + n` is set (learned when a
+map of overlay 17's 18-halfword table loads), in ascending place order, as a snapshot taken
+when the list opens. Confirming a place casts through `dq9_core::spell::cast_zoom`: on a
+map of Zoom kind 2 the menu closes with the table's map, position and facing left as a
+`MapChange { cause: Cause::Zoom { place } }`, which `App::step_service_changes` carries out
+on the next fixed step through `change_map`; MP spent is the action's cost (0 for Zoom).
+Under a roof (kind 1) it shows `strstd` 57 (the ceiling line), on a kind-0 map or with flag
+`0x113a` set it shows `str_tm` 9016 ("But the spell fails."), an unknown place or an empty
+list is refused with 9016, and a fallen leader is refused. The original's six-names-a-page
+window with `n/m`, the fly-off/fade animation, the ceiling bump and the ship move are not
+modelled; trigger action 166 (`0xa6`, which grants the spell bit) is not wired, so the row
+appears only when the record already has the bit (a save or a direct `spell::learn`).
+
 The rules live in `dq9_core::facility` and `dq9_core::party`;
 `crates/dq9-app/src/app/services.rs` adds the ROM tables, the cursors and the transfer into
 `Party`, and [`re/facility.md`](../re/facility.md) records what was read. A transfer moves **one**
@@ -54,7 +70,10 @@ sets `session_over`). Without `--save`
 there is no container: the entry says so in its own words and nothing is written. The lines, their
 initial rows and their order are in [`re/facility.md`](../re/facility.md), § "The Confession".
 
-Known limits: every facility screen except the Confession is drawn in one window 248×184 at
+Known limits: the Spells → Zoom destination list uses the port's seven-row window (the
+original shows six names a page with `n/m`) and its cast has no flight or ceiling animation;
+the 9005 "casts Zoom." line is not drawn (the cast is logged in the status output), and
+the destination's ship move is not modelled; every facility screen except the Confession is drawn in one window 248×184 at
 (4, 4) of the screen the field does not use (`WINDOW`, `MARGIN` [12, 10], seven 18 px rows); the
 DS keeps the field's own message window on the lower screen and the list beside it, and the
 Confession now does the same (§ "The Confession's screen" measures both); the colours and the

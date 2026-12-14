@@ -41,6 +41,7 @@ mod tables;
 mod tactics;
 mod transfer;
 mod vocation;
+mod zoom;
 use self::actions::{heal_targets, step_living};
 use self::open::inn_labels;
 use self::tables::{equipment_messages, item_rules};
@@ -99,6 +100,8 @@ enum Screen {
     EquipChoice(EquipSlot),
     Stats,
     Spells,
+    /// The Zoom destination list (`ov_002::0215f224`, "To where?"): the learned places.
+    Zoom,
     /// The field menu's Misc. list (`ov_002::02166168`): the nine entries of the original,
     /// of which only Tactics, Allocate Skill Points and Quick Save are modelled.
     Misc,
@@ -406,6 +409,17 @@ pub struct Services {
     equipment_messages: Option<BTreeMap<u16, Vec<u8>>>,
     /// The field menu's Misc. words (`data/bin/menu/str_tm.gp2`), by message number.
     misc: Option<BTreeMap<u16, Vec<u8>>>,
+    /// The Zoom place table and ceiling line (`data/map/loola.gp2`), and its world while
+    /// the field menu is open ([`zoom`]).
+    zoom: Option<zoom::ZoomState>,
+    /// The known Zoom destinations: bit `n` is game-wide flag `0x200 + n`.
+    zoom_known: u32,
+    /// The current map's Zoom kind (`0` unusable, `1` ceiling, `2` travel).
+    zoom_kind: u8,
+    /// A Zoom cast's map change waiting for the application's next step.
+    zoom_change: Option<dq9_core::field::MapChange>,
+    /// The destination list the Zoom screen opened on: the known places at that moment.
+    zoom_list: Vec<(Vec<u8>, u16)>,
     /// The words and vocation table of the skill-point screen, and its state while it is open.
     skillup_words: Option<Box<skillup::Words>>,
     skillup: Option<skillup::State>,
@@ -468,6 +482,7 @@ impl Services {
         self.partners = None;
         self.pending = None;
         self.held_item = None;
+        self.zoom_list.clear();
         self.cursor = 0;
         self.cursor_reset();
     }
@@ -876,7 +891,9 @@ impl Services {
                 Effect::None
             }
             Screen::Spells => {
-                let rows = self.spells(party).len().max(1);
+                let healing = self.spells(party);
+                let zoom = self.zoom_row(party);
+                let rows = (healing.len() + usize::from(zoom.is_some())).max(1);
                 match button {
                     Button::Up => self.cursor = (self.cursor + rows - 1) % rows,
                     Button::Down => self.cursor = (self.cursor + 1) % rows,
@@ -887,9 +904,10 @@ impl Services {
                             return Effect::None;
                         }
                         let spells = self.spells(party);
-                        if let Some((action, cost, enabled)) = spells.get(self.cursor)
-                            && *enabled
-                        {
+                        if let Some((action, cost, enabled)) = spells.get(self.cursor) {
+                            if !*enabled {
+                                return Effect::None;
+                            }
                             let reach = self.action_reach(*action).unwrap_or(Reach::One);
                             if heal_targets(reach, 0, party).is_empty() {
                                 self.show_text("No one can be healed.");
@@ -909,11 +927,20 @@ impl Services {
                                     self.screen = Screen::Targets;
                                 }
                             }
+                        } else if let Some((_, _, enabled)) = zoom
+                            && self.cursor >= spells.len()
+                        {
+                            if enabled {
+                                self.start_zoom();
+                            } else {
+                                self.zoom_not_enough_mp();
+                            }
                         }
                     }
                 }
                 Effect::None
             }
+            Screen::Zoom => self.press_zoom(button, party),
             Screen::Targets => {
                 match button {
                     Button::Up => self.cursor = step_living(party, self.cursor, -1),

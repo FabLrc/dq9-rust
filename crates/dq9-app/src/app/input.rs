@@ -174,6 +174,7 @@ impl App {
             return false;
         }
         if self.services.is_open() {
+            self.sync_services_zoom();
             match code {
                 KeyCode::KeyM => self.audio.toggle_mute(),
                 KeyCode::KeyR => self.set_layout(self.options.layout.next()),
@@ -192,6 +193,9 @@ impl App {
                 _ => {}
             }
             return false;
+        }
+        if code == KeyCode::KeyI {
+            self.sync_services_zoom();
         }
         if code == KeyCode::KeyI
             && !self.talk.is_active()

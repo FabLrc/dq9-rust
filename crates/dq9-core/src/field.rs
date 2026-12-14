@@ -349,6 +349,9 @@ pub enum Cause {
     Doorway { class: u8, number: u8 },
     /// A trigger action asked for it.
     Trigger,
+    /// A Zoom cast (`ov_002::02165b44`): the place whose table row chose the map, position
+    /// and facing.
+    Zoom { place: u16 },
 }
 
 /// Leave for another map.

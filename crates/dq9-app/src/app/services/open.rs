@@ -67,6 +67,7 @@ impl Services {
         self.ensure_data(rom)?;
         self.ensure_rules(rom)?;
         self.ensure_misc(rom)?;
+        self.ensure_zoom(rom)?;
         self.ensure_skillup(rom)?;
         self.apply_levels(party);
         self.screen = Screen::Menu;

@@ -530,9 +530,14 @@ impl Services {
                 footer.extend_from_slice(b"Up/Down: member   X: back");
             }
             Screen::Spells => {
-                title.extend_from_slice(b"Healing spells");
                 let spells = self.spells(party);
-                if spells.is_empty() {
+                let zoom = self.zoom_row(party);
+                title.extend_from_slice(if zoom.is_some() {
+                    b"Spells".as_slice()
+                } else {
+                    b"Healing spells".as_slice()
+                });
+                if spells.is_empty() && zoom.is_none() {
                     rows.push((b"(none learned)".to_vec(), false));
                 }
                 for (action, cost, usable) in spells {
@@ -544,6 +549,24 @@ impl Services {
                         .unwrap_or_else(|| format!("#{action}").into_bytes());
                     label.extend_from_slice(format!("  MP {cost}").as_bytes());
                     rows.push((label, usable));
+                }
+                if let Some((action, cost, usable)) = zoom {
+                    let mut label = self
+                        .data
+                        .as_ref()
+                        .and_then(|data| data.lines.get(&action))
+                        .map(|lines| lines.name.clone())
+                        .unwrap_or_else(|| b"Zoom".to_vec());
+                    label.extend_from_slice(format!("  MP {cost}").as_bytes());
+                    rows.push((label, usable));
+                }
+                cursor = Some(self.cursor);
+                footer.extend_from_slice(b"Enter: cast   X: back");
+            }
+            Screen::Zoom => {
+                title = self.zoom_title();
+                for (label, _) in &self.zoom_list {
+                    rows.push((label.clone(), true));
                 }
                 cursor = Some(self.cursor);
                 footer.extend_from_slice(b"Enter: cast   X: back");

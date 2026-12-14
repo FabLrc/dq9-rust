@@ -28,6 +28,7 @@ pub mod staffroll;
 pub mod stb;
 pub mod table;
 pub mod trigger;
+pub mod zoom;
 
 #[cfg(test)]
 pub(crate) mod test_util;
