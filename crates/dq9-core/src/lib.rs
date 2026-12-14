@@ -11,6 +11,7 @@ pub mod fx;
 pub mod lighting;
 pub mod movement;
 pub mod party;
+pub mod quest;
 pub mod scenario;
 pub mod script;
 pub mod skillup;

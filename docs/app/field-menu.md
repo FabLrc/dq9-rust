@@ -43,6 +43,23 @@ window with `n/m`, the fly-off/fade animation, the ceiling bump and the ship mov
 modelled; trigger action 166 (`0xa6`, which grants the spell bit) is not wired, so the row
 appears only when the record already has the bit (a save or a direct `spell::learn`).
 
+**Misc. → Quest List.** Entry code 6 (label 4007 of `str_tm`) opens the list built by
+`ov_004::02166198` ([`re/quests.md`](../re/quests.md), § "The screen"). The port reads
+`data/scenario/questmsg.gp2` (`questmsg_en.bin`, 185 quests), `questidtbl.bin` (the display
+order) and `questorder3.bin` (chapter/step requirement) once with the field menu
+(`quest_list::Data`). Rows are the quests whose save nibble (`+0x2cc`, snapshot taken by the
+input handler from the trigger state before each key) is not state 0, in the order table's
+slot order: the row reads `NNN  Title  [State]` with the port's labels `Available`, `Accepted`
+and `Completed`, and the footer is the selected quest's description, or its completion text
+once completed, with the chapter/step requirement appended when the offer names one. `Up`/
+`Down` move, `X` returns to the Misc. list on row 6, and `Enter` does nothing. The original's
+date lines (`str_que` 0/2, "Date Accepted:"/"Date Completed:") and month names (5-16) are not
+drawn: the log's date halfwords have no established layout, and the port's labels are its own
+words (the ROM's quest file carries none). No accolades screen: the accolade table
+(`ttlname_<lg>.bin`, 444 titles, ids 2-454) and the save's 480-bit block are read
+(`dq9_formats::quest::AccoladeTable`, `Slot::accolade`), but what awards each badge is the
+`medal.stb` script, not read yet.
+
 The rules live in `dq9_core::facility` and `dq9_core::party`;
 `crates/dq9-app/src/app/services.rs` adds the ROM tables, the cursors and the transfer into
 `Party`, and [`re/facility.md`](../re/facility.md) records what was read. A transfer moves **one**

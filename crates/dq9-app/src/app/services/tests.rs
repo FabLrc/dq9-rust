@@ -166,11 +166,14 @@ fn the_misc_list_reads_the_roms_own_rows() {
             .map(|code| {
                 matches!(
                     code,
-                    misc_line::TACTICS_ROW | misc_line::ALLOCATE_ROW | misc_line::QUICK_SAVE_ROW
+                    misc_line::TACTICS_ROW
+                        | misc_line::ALLOCATE_ROW
+                        | misc_line::QUEST_LIST_ROW
+                        | misc_line::QUICK_SAVE_ROW
                 )
             })
             .collect::<Vec<_>>(),
-        "Tactics and Allocate Skill Points open a screen, Quick Save writes; the other six stay disabled"
+        "Tactics, Allocate Skill Points and Quest List open a screen, Quick Save writes; the rest stay disabled"
     );
     assert!(
         String::from_utf8_lossy(&rows[misc_line::QUICK_SAVE_ROW].2).contains("suspends"),
@@ -1985,4 +1988,84 @@ fn a_map_outside_the_landing_table_learns_nothing_and_the_field_path_is_unchange
         "without the Zoom spell bit the Spells list is the port's healing list"
     );
     assert!(app.services.zoom_rows().is_empty());
+}
+
+/// Misc. → Quest List (entry code 6): the screen lists every quest whose save nibble is not
+/// state 0, in `questidtbl.bin`'s order, with its state; the completed quest's footer is its
+/// completion text (`str_que`'s date lines stay unread, the log's date halfwords being
+/// unknown).
+#[test]
+fn the_quest_list_lists_the_saved_states() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipped: no ROM");
+        return;
+    };
+    let mut services = Services::default();
+    let mut party = party();
+    services.open_menu(rom, &mut party).unwrap();
+    // Slots 1, 2 and 3 of `questidtbl.bin` name quests 1, 3 and 4.
+    let states = [(1, 2), (3, 3), (4, 1)].into_iter().collect();
+    services.set_quests(&states);
+
+    let rows = services.quest_rows();
+    assert_eq!(rows.len(), 3, "only the three quests in a state are listed");
+    let label = |index: usize| String::from_utf8_lossy(&rows[index].0).into_owned();
+    assert!(label(0).contains("One Good Turn") && label(0).contains("[Accepted]"));
+    assert!(label(1).contains("We Like to Party") && label(1).contains("[Completed]"));
+    assert!(label(2).contains("Pick Me Up a Panacea") && label(2).contains("[Available]"));
+    assert!(
+        String::from_utf8_lossy(&rows[1].2).contains("taught you the"),
+        "the completed quest's footer is its completion text"
+    );
+
+    services.cursor = MENU
+        .iter()
+        .position(|(_, screen)| *screen == Screen::Misc)
+        .unwrap();
+    let mut key = |services: &mut Services, button| {
+        services.press(
+            button,
+            &mut party,
+            &mut Random::new(1),
+            &mut DayClock::new(0.0, true),
+        );
+    };
+    key(&mut services, Button::Confirm); // Menu -> Misc.
+    assert_eq!(services.screen, Screen::Misc);
+    for _ in 0..misc_line::QUEST_LIST_ROW {
+        key(&mut services, Button::Down);
+    }
+    assert_eq!(services.cursor, misc_line::QUEST_LIST_ROW);
+    key(&mut services, Button::Confirm);
+    assert_eq!(services.screen, Screen::QuestList);
+    key(&mut services, Button::Cancel);
+    assert_eq!(services.screen, Screen::Misc);
+    assert_eq!(services.cursor, misc_line::QUEST_LIST_ROW);
+}
+
+/// The Quest List draws through the facility window: the selected row's highlight sits at
+/// the row's geometry (`WINDOW` + margin + title row + `cursor` × `ROW`) and the screen has
+/// its window and glyph quads.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_quest_list_draws_its_rows() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipped: no ROM");
+        return;
+    };
+    let mut services = Services::default();
+    let mut party = party();
+    services.open_menu(rom, &mut party).unwrap();
+    services.set_quests(&[(1, 2), (3, 3), (4, 1)].into_iter().collect());
+    services.screen = Screen::QuestList;
+    services.cursor = 1;
+    let (font, atlas) = ui(rom);
+    let quads = services.quads(&atlas, &font, &party).expect("the screen");
+    let y = WINDOW[1] + MARGIN[1] + 20 + ROW - 2;
+    assert!(
+        quads.iter().any(|quad| quad.color == crate::talk::SELECTED
+            && quad.dst == [10.0, y as f32, 236.0, (ROW - 2) as f32]),
+        "the second row is highlighted"
+    );
+    assert!(quads.len() > 20, "the window and the texts have quads");
 }

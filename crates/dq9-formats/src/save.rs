@@ -52,6 +52,13 @@ const QUEST_STATES: usize = 0x2cc;
 /// Number of quests in the event block (`+0x2cc`, two quartets per byte).
 pub const QUEST_COUNT: usize = 0xcc;
 
+/// The quest log's serialized block (`Save_Serialize`: 160 bytes from `g_QuestLog`).
+pub const QUEST_LOG_SIZE: usize = 0xa0;
+/// Entries the log holds (`QuestLog_Accept` refuses the ninth).
+pub const QUEST_LOG_CAPACITY: usize = 8;
+/// Size of one log entry (`QuestLog_Find` strides by `0x10`).
+pub const QUEST_LOG_ENTRY_SIZE: usize = 0x10;
+
 /// Characters stored per slot (hero, standby and party members, 8 at the inn + 4 in party
 /// + 1 spare in the editor's reading).
 pub const CHARACTER_COUNT: usize = 13;
@@ -639,6 +646,14 @@ impl<'a> Slot<'a> {
         EventFlags(&self.0[EVENT_FLAGS..EVENT_FLAGS + EVENT_FLAGS_SIZE])
     }
 
+    /// The accepted quests (`Block::QuestLog`, `QuestLog_Get`'s first `0xa0` bytes): a count
+    /// and up to eight 16-byte entries (`docs/re/quests.md`, § "The save"). The block's last
+    /// 28 bytes are not read by any function found in the corpus and stay opaque.
+    pub fn quest_log(&self) -> QuestLogView<'a> {
+        let start = Block::QuestLog.start();
+        QuestLogView(&self.0[start..start + QUEST_LOG_SIZE])
+    }
+
     /// Raw bytes of one serializer block (`Save_Serialize`).
     pub fn block(&self, block: Block) -> &'a [u8] {
         &self.0[block.range()]
@@ -695,6 +710,14 @@ impl<'a> Slot<'a> {
     /// Mini medals handed in.
     pub fn mini_medals(&self) -> u32 {
         u32_at(self.0, MINI_MEDALS)
+    }
+
+    /// Whether accolade `id` is earned: bit `id` of the `Accolades` block's first 60 bytes
+    /// (`func_020ac3c8` sets it through the 480-bit array at `GameState+0x7504`; the block's
+    /// remaining 176 bytes are play time and records, `docs/re/quests.md`).
+    pub fn accolade(&self, id: u16) -> bool {
+        let start = Block::Accolades.start();
+        usize::from(id) < 60 * 8 && self.0[start + usize::from(id) / 8] & (1 << (id % 8)) != 0
     }
 
     /// `(hours, minutes, seconds)` of play time.
@@ -1197,6 +1220,56 @@ impl SlotMut<'_> {
             let at = which.stored_at();
             self.0[at..at + 4].copy_from_slice(&crc.to_le_bytes());
         }
+    }
+}
+
+/// One accepted quest (`QuestLog_Find`'s 16-byte entry).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QuestLogEntry {
+    /// Word 0: quest id in bits 0-8; bit 11 is set by `QuestLog_Accept`; bits 9, 10 and 12-15
+    /// come from the offer record and are **[unknown]** beyond condition 0x5c/0x33/0x46's
+    /// bits (`docs/re/quests.md`).
+    pub word: u32,
+    /// Halfwords `+4` to `+0xe`: values condition 0x4e compares (`<val_n>` progress).
+    pub values: [u16; 6],
+}
+
+/// A view of the save's quest log (`QuestLog_Get`, `0x02094d7c`).
+#[derive(Debug, Clone, Copy)]
+pub struct QuestLogView<'a>(&'a [u8]);
+
+impl<'a> QuestLogView<'a> {
+    /// Number of entries the count byte declares, clamped to the eight slots.
+    pub fn count(&self) -> usize {
+        usize::from(self.0[0]).min(QUEST_LOG_CAPACITY)
+    }
+
+    /// Entry `index` (0..[`Self::count`]).
+    pub fn entry(&self, index: usize) -> Option<QuestLogEntry> {
+        if index >= self.count() {
+            return None;
+        }
+        let at = 4 + index * QUEST_LOG_ENTRY_SIZE;
+        let bytes = self.0.get(at..at + QUEST_LOG_ENTRY_SIZE)?;
+        Some(QuestLogEntry {
+            word: u32_at(bytes, 0),
+            values: core::array::from_fn(|i| u16_at(bytes, 4 + 2 * i)),
+        })
+    }
+
+    /// The entries the count declares, in the log's sorted order.
+    pub fn entries(&self) -> impl Iterator<Item = QuestLogEntry> + '_ {
+        (0..self.count()).filter_map(|index| self.entry(index))
+    }
+
+    /// The quest id of entry `index` (`word & 0x1ff`).
+    pub fn quest(&self, index: usize) -> Option<u16> {
+        self.entry(index).map(|entry| (entry.word & 0x1ff) as u16)
+    }
+
+    /// Bytes after the eight entry slots: no reader found in the corpus.
+    pub fn trailing(&self) -> &'a [u8] {
+        &self.0[4 + QUEST_LOG_CAPACITY * QUEST_LOG_ENTRY_SIZE..]
     }
 }
 
@@ -2235,5 +2308,46 @@ mod tests {
     fn last_character_stays_inside_the_checksummed_block() {
         let end = CHARACTER_OFFSET + CHARACTER_COUNT * CHARACTER_SIZE;
         assert!(end <= Checksum::B.range().end);
+    }
+
+    #[test]
+    fn the_quest_log_reads_its_count_and_sixteen_byte_entries() {
+        let mut data = blank();
+        let start = Block::QuestLog.start();
+        data[start] = 3;
+        for (index, quest) in [7u16, 11, 0xcb].into_iter().enumerate() {
+            let at = start + 4 + index * QUEST_LOG_ENTRY_SIZE;
+            data[at..at + 4].copy_from_slice(&(u32::from(quest) | 0x800).to_le_bytes());
+            data[at + 4..at + 6].copy_from_slice(&(index as u16 + 1).to_le_bytes());
+        }
+        // The trailing 28 bytes are opaque and must not be read as an entry.
+        data[start + 0x84] = 0xa5;
+        let save = Save::parse(&data).unwrap();
+        let log = save.slot(0).unwrap().quest_log();
+        assert_eq!(log.count(), 3);
+        assert_eq!(
+            log.entries().map(|e| e.word & 0x1ff).collect::<Vec<_>>(),
+            [7, 11, 0xcb]
+        );
+        assert_eq!(log.entry(1).unwrap().values[0], 2);
+        assert_eq!(
+            log.trailing().len(),
+            QUEST_LOG_SIZE - 4 - 8 * QUEST_LOG_ENTRY_SIZE
+        );
+        assert_eq!(log.trailing()[0], 0xa5);
+    }
+
+    #[test]
+    fn an_accolade_reads_its_bit_and_ignores_the_play_time_block() {
+        let mut data = blank();
+        let start = Block::Accolades.start();
+        data[start + 2] = 0b0000_0100; // accolade 18
+        data[start + 0x3c + 1] = 0xff; // play-time block, not an accolade
+        let save = Save::parse(&data).unwrap();
+        let slot = save.slot(0).unwrap();
+        assert!(slot.accolade(18));
+        assert!(!slot.accolade(17));
+        assert!(!slot.accolade(480));
+        assert!(!slot.accolade(0x1c6), "the block ends at 480 bits");
     }
 }

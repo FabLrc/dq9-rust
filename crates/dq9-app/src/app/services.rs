@@ -36,6 +36,7 @@ pub(crate) mod containers;
 mod draw;
 mod open;
 mod partners;
+mod quest_list;
 mod skillup;
 mod tables;
 mod tactics;
@@ -111,6 +112,9 @@ enum Screen {
     /// Misc. → Tactics (`ov_002::02166168`, entry code 1): the members, then the six tactics of
     /// one ([`tactics`]).
     Tactics,
+    /// Misc. → Quest List (`ov_002::02166168`, entry code 6, `ov_004::02166198`): the quests
+    /// the save has in a state, in `questidtbl.bin`'s order, with the selected description.
+    QuestList,
     Targets,
     Shop,
     Inn,
@@ -452,6 +456,13 @@ pub struct Services {
     look_dirty: bool,
     /// The party members' names as the font draws them, set by the application.
     names: Vec<Vec<u8>>,
+    /// The quest list's ROM tables, loaded once by [`Services::open_menu`]: `questmsg`'s
+    /// titles and descriptions plus `questorder3`'s chapter/step requirement, in
+    /// `questidtbl`'s display order.
+    quest_data: Option<quest_list::Data>,
+    /// The live quest nibbles, set by the application before a key or a draw; the screen
+    /// reads the states from this snapshot.
+    quests: BTreeMap<i32, u8>,
 }
 
 impl Services {
@@ -731,6 +742,11 @@ impl Services {
                     self.open_skillup(party);
                     return Effect::None;
                 }
+                if self.cursor == misc_line::QUEST_LIST_ROW && matches!(button, Button::Confirm) {
+                    self.cursor = 0;
+                    self.screen = Screen::QuestList;
+                    return Effect::None;
+                }
                 if self.cursor == misc_line::QUICK_SAVE_ROW && matches!(button, Button::Confirm) {
                     let text = self.misc_message(misc_line::ASK);
                     self.notice = Some(Notice {
@@ -756,6 +772,20 @@ impl Services {
                     }
                     // The other six entries have no handler in this build: they draw greyed
                     // and a key on them changes nothing.
+                    Button::Confirm => {}
+                }
+                Effect::None
+            }
+            Screen::QuestList => {
+                let rows = self.quest_rows().len().max(1);
+                match button {
+                    Button::Up => self.cursor = (self.cursor + rows - 1) % rows,
+                    Button::Down => self.cursor = (self.cursor + 1) % rows,
+                    Button::Cancel => {
+                        // Back to the Misc. list on its Quest List row.
+                        self.cursor = misc_line::QUEST_LIST_ROW;
+                        self.screen = Screen::Misc;
+                    }
                     Button::Confirm => {}
                 }
                 Effect::None
@@ -1504,6 +1534,24 @@ impl Services {
             })
     }
 
+    /// The live quest nibbles the Quest List screen reads (`App::service_button` sets this
+    /// from the trigger state before each key; states do not change while the menu is open).
+    pub(crate) fn set_quests(&mut self, quests: &BTreeMap<i32, u8>) {
+        if self.quests != *quests {
+            self.quests = quests.clone();
+        }
+    }
+
+    /// The quests the list shows: every quest whose nibble is not state 0, in the table's
+    /// display order. Each row is `(label, enabled, footer)`, the selected row's description
+    /// standing in the footer like the Misc. list's.
+    pub(super) fn quest_rows(&self) -> Vec<(Vec<u8>, bool, Vec<u8>)> {
+        self.quest_data
+            .as_ref()
+            .map(|data| data.rows(&self.quests))
+            .unwrap_or_default()
+    }
+
     /// One line of the Misc. file, empty when the ROM table has no such message.
     pub(crate) fn misc_message(&self, id: u16) -> Vec<u8> {
         self.misc
@@ -1524,7 +1572,8 @@ impl Services {
                     self.misc_message(misc_line::LABEL_BASE + code),
                     code as usize == misc_line::QUICK_SAVE_ROW
                         || code as usize == misc_line::ALLOCATE_ROW
-                        || code as usize == misc_line::TACTICS_ROW,
+                        || code as usize == misc_line::TACTICS_ROW
+                        || code as usize == misc_line::QUEST_LIST_ROW,
                     self.misc_message(misc_line::DESCRIPTION_BASE + code),
                 )
             })
@@ -1687,7 +1736,8 @@ const MENU: [(&[u8], Screen); 6] = [
 /// chosen entry code, 0 to 8, and the labels are messages 4001..=4009 of
 /// `data/bin/menu/str_tm.gp2` (4000 is the list's title). Code 7, **Quick Save**, has a write
 /// handler in this build, code 2, **Allocate Skill Points**, opens the screen of [`skillup`] and
-/// code 1, **Tactics**, the one of [`tactics`]; the others draw greyed.
+/// code 1, **Tactics**, the one of [`tactics`], and code 6, **Quest List**, the one of
+/// `ov_004::02166198`; the others draw greyed.
 const MISC_ROWS: usize = 9;
 
 /// The Misc. file's message numbers (`data/bin/menu/str_tm.gp2`, `str_tm_en.nat`).
@@ -1703,6 +1753,8 @@ pub(crate) mod misc_line {
     pub const ALLOCATE_ROW: usize = 2;
     /// Entry code of Tactics: 1, label 4002, description 4021.
     pub const TACTICS_ROW: usize = 1;
+    /// Entry code of Quest List: 6, label 4007; the file skips its 4026 description.
+    pub const QUEST_LIST_ROW: usize = 6;
     /// Entry code of Quick Save: 7, label 4008, description 4027.
     pub const QUICK_SAVE_ROW: usize = 7;
     /// The question the entry asks (`ov_002::02169efc`, sub-state 0).

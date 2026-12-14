@@ -369,6 +369,26 @@ impl Services {
                 cursor = Some(view.cursor);
                 footer = view.footer;
             }
+            Screen::QuestList => {
+                title.extend_from_slice(b"Quest List");
+                let quests = self.quest_rows();
+                if quests.is_empty() {
+                    rows.push((
+                        b"(no offered, accepted or completed quests)".to_vec(),
+                        false,
+                    ));
+                } else {
+                    footer = quests
+                        .get(self.cursor)
+                        .map(|(_, _, footer)| footer.clone())
+                        .unwrap_or_default();
+                    rows = quests
+                        .into_iter()
+                        .map(|(label, enabled, _)| (label, enabled))
+                        .collect();
+                    cursor = Some(self.cursor);
+                }
+            }
             Screen::Vocation => {
                 let view = self.vocation_view(party);
                 title = view.title;

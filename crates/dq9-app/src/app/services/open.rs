@@ -62,11 +62,21 @@ pub(super) fn inn_labels(messages: &BTreeMap<u16, Vec<u8>>, choices: &[InnChoice
 }
 
 impl Services {
+    /// Loads the Quest List's tables (`questmsg`, `questidtbl`, `questorder3`) once
+    /// (`ov_004::02166198`; the message table's language member is the English one).
+    fn ensure_quests(&mut self, rom: &[u8]) -> Result<()> {
+        if self.quest_data.is_none() {
+            self.quest_data = Some(super::quest_list::Data::load(rom)?);
+        }
+        Ok(())
+    }
+
     /// Opens the field menu (`I`). The ROM tables load once and are kept for later screens.
     pub fn open_menu(&mut self, rom: &[u8], party: &mut Party) -> Result<()> {
         self.ensure_data(rom)?;
         self.ensure_rules(rom)?;
         self.ensure_misc(rom)?;
+        self.ensure_quests(rom)?;
         self.ensure_zoom(rom)?;
         self.ensure_skillup(rom)?;
         self.apply_levels(party);
