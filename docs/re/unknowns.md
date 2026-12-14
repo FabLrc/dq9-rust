@@ -14,7 +14,7 @@ anchor locates no marker or several, when a marker has no row, when a row has no
 when a per-note count or the total drifts from the notes. The index is the one file of
 `docs/re/` the script does not scan for markers.
 
-**Total: 379 markers in 34 notes.** (194 `[unknown]`, 185 `[hypothesis]`.)
+**Total: 381 markers in 35 notes.** (195 `[unknown]`, 186 `[hypothesis]`.)
 
 ## [battle-data.md](battle-data.md) — 6 markers
 
@@ -480,6 +480,13 @@ when a per-note count or the total drifts from the notes. The index is the one f
 | `[unknown]` | Neither the format of this list nor each character's archive is read [unknown]: footsteps are not reproduced. | …Neither the format of this list nor each character's archive is read [unknown]: footsteps are not reproduced. | decode the animation sound list; a capture of footsteps |
 | `[hypothesis]` | BG_100 and BG_101 only make sense that way (note 30 7f 00 followed by C4 sweeping the pitch); the SDK semantics for a length of 0 have not been re-read in its code [hypothesis]. | …the SDK semantics for a length of 0 have not been re-read in its code [hypothesis]. | read the SDK driver's length-0 handling |
 | `[hypothesis]` | - Portamento and sweep: durations taken from the note length when the duration is 0; the SDK's exact formula in driver steps is not verified [hypothesis]. | …the SDK's exact formula in driver steps is not verified [hypothesis]. | read the SDK driver's sweep and portamento formula |
+
+## [starflight.md](starflight.md) — 2 markers
+
+| Marker | Anchor in the note | What the note says | What would settle it |
+|---|---|---|---|
+| `[hypothesis]` | [hypothesis] The stop-table point is the intended final standing point of a ride as well as the same-stop warp | …[hypothesis] The stop-table point is the intended final standing point of a ride as well as the same-stop warp: it lies within 1 unit of the arrival scenes' `Save_Warp`/event starts; the cutscene's own actor movements end elsewhere and were not compared with a DS state. | a DS state comparing the ride's final standing point with the stop table |
+| `[unknown]` | how the party reboards at the two field stops is [unknown] | …how the party reboards at the two field stops is **[unknown]** (the late-game whistle, item 22256, is not read here). | find the reboarding cause at 20007/20034 (the whistle item is a lead) |
 
 ## [stb-natives.md](stb-natives.md) — 25 markers
 
