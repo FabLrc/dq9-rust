@@ -5,11 +5,11 @@
 #   rustc/cargo            installed, and the version matches rust-toolchain.toml
 #   wasm target            wasm32-unknown-unknown installed through rustup
 #   components             rustfmt and clippy installed
+#   build tools            cc; on Linux pkg-config and the ALSA headers (cpal/alsa-sys)
 #   ROM                    found with DQ9_ROM / rom/*.nds / ./*.nds and the game code is YDQP
 #                          (without -RequireRom a missing ROM is reported, not a failure)
 # Optional checks (informational, never fail):
-#   PowerShell version, MinGW-w64 on the Windows GNU host, libasound2-dev on Linux,
-#   Ghidra, JDK, melonDS, Node (the Web driver).
+#   MinGW-w64 on the Windows GNU host, Ghidra, JDK, melonDS, Node (the Web driver).
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts/doctor.ps1
@@ -113,8 +113,10 @@ if ($rustup) {
 # --- ROM ---------------------------------------------------------------------
 $rom = $null
 $romCandidates = @()
+$romEnvMissing = $false
 if ($env:DQ9_ROM) {
     if (Test-Path -LiteralPath $env:DQ9_ROM -PathType Leaf) { $rom = (Resolve-Path -LiteralPath $env:DQ9_ROM).Path }
+    else { $romEnvMissing = $true }
 } else {
     $romDir = Join-Path $Root 'rom'
     if (Test-Path -LiteralPath $romDir) { $romCandidates += @(Get-ChildItem -LiteralPath $romDir -Filter '*.nds' -File -ErrorAction SilentlyContinue) }
@@ -132,6 +134,10 @@ if ($romCandidates.Count -gt 1) {
         $detail = "{0}: game code '{1}', expected 'YDQP' (European release)" -f $rom, $gameCode
         if ($RequireRom) { Add-Required $false 'ROM' $detail } else { Add-Optional $false 'ROM' $detail $detail }
     }
+} elseif ($romEnvMissing) {
+    # Same distinction as verify.ps1: a set but wrong DQ9_ROM is a mistake, not "no ROM".
+    $detail = "DQ9_ROM points to a missing file: {0}" -f $env:DQ9_ROM
+    if ($RequireRom) { Add-Required $false 'ROM' $detail } else { Add-Optional $false 'ROM' $detail $detail }
 } elseif ($RequireRom) {
     Add-Required $false 'ROM' 'not found: put the European ROM in rom/, or set DQ9_ROM'
 } else {
@@ -148,15 +154,23 @@ if ($hostInfo -and $hostInfo -match 'host: (\S+)') {
         else { $script:Warnings++; Write-Check 'warn' 'MinGW-w64' 'gcc not found in PATH: install WinLibs (see README Setup)' }
     }
 }
+if (-not $onWindows) {
+    $cc = Get-Command 'cc' -ErrorAction SilentlyContinue
+    Add-Required ([bool] $cc) 'cc' `
+        ($(if ($cc) { 'C compiler and linker found' } else { 'not found: sudo apt-get install -y build-essential (or the Xcode command line tools)' }))
+}
 if (-not $onWindows -and -not $onMac) {
     $pkgConfig = Get-Command 'pkg-config' -ErrorAction SilentlyContinue
+    Add-Required ([bool] $pkgConfig) 'pkg-config' `
+        ($(if ($pkgConfig) { 'found' } else { 'not found: sudo apt-get install -y pkg-config' }))
+    # cpal's alsa-sys needs alsa.pc at build time (CI installs libasound2-dev too).
+    $hasAlsa = $false
     if ($pkgConfig) {
         & $pkgConfig.Source --exists alsa 2>$null
-        if ($LASTEXITCODE -eq 0) { Write-Check 'ok' 'ALSA headers' 'pkg-config finds alsa' }
-        else { $script:Warnings++; Write-Check 'warn' 'ALSA headers' 'missing: sudo apt-get install -y libasound2-dev (needed by cpal)' }
-    } else {
-        $script:Warnings++; Write-Check 'warn' 'ALSA headers' 'pkg-config not found: install pkg-config and libasound2-dev'
+        $hasAlsa = ($LASTEXITCODE -eq 0)
     }
+    Add-Required $hasAlsa 'ALSA headers' `
+        ($(if ($hasAlsa) { 'pkg-config finds alsa' } else { 'missing: sudo apt-get install -y libasound2-dev (needed by cpal)' }))
 }
 
 # --- optional reverse-engineering and Web tools ------------------------------

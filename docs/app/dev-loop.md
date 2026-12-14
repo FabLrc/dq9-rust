@@ -8,11 +8,21 @@ and CI call it. It chains five stages in this order and stops at the first failu
 `wasm32-unknown-unknown`) and `coverage` (`cargo dq9re coverage --readme README.md`).
 
 ```powershell
+# Windows
 powershell -ExecutionPolicy Bypass -File scripts/verify.ps1                    # the five stages
 powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Fast              # fmt + clippy
 powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Only test,wasm    # subset
 powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Only long         # the long route
 powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -RequireRom        # integration gate
+```
+
+```sh
+# macOS / Linux: the interpreter is `pwsh`, there is no `powershell` command
+pwsh ./scripts/verify.ps1                    # the five stages
+pwsh ./scripts/verify.ps1 -Fast              # fmt + clippy
+pwsh ./scripts/verify.ps1 -Only test,wasm    # subset
+pwsh ./scripts/verify.ps1 -Only long         # the long route
+pwsh ./scripts/verify.ps1 -RequireRom        # integration gate
 ```
 
 `long` is the route's acceptance run as a test:
@@ -27,7 +37,9 @@ error, and `-Only` excludes `-Fast`. The final summary gives each stage's durati
 
 Locally, a ROM also runs the `tests/real_rom.rs` tests, which CI skips. The
 lookup is that of `crates/testrom`: `DQ9_ROM`, otherwise the `*.nds` in `rom/`, otherwise the one
-at the root. `-RequireRom` fails before any stage if this lookup finds nothing
+at the root. Give `DQ9_ROM` an **absolute** path: the test binaries run from each crate's
+directory, so a relative path resolves against that directory, not the workspace root.
+`-RequireRom` fails before any stage if this lookup finds nothing
 (or a nonexistent `DQ9_ROM`, or several `*.nds` in the same folder) and prints the selected
 path: it is a batch's integration gate, which guarantees the ROM tests have
 run.
@@ -54,6 +66,9 @@ one; `scripts/integrate.ps1` verifies a combined tree in its own
 ```powershell
 $env:CARGO_TARGET_DIR = "$env:LOCALAPPDATA\dq9-target-slot1"   # cmd: %LOCALAPPDATA%\dq9-target-slot1
 ```
+
+The slots belong to `scripts/dispatch.ps1` (Windows); elsewhere put the target at any path
+outside the checkout, e.g. `export CARGO_TARGET_DIR="$HOME/dq9-target"`.
 
 Never share one target between worktrees. Observed in the r1 wave (integration of
 `r1-formats-bytes`): with one `CARGO_TARGET_DIR` for every worktree, Cargo considered the

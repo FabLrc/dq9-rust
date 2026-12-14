@@ -29,7 +29,9 @@ pwsh ./scripts/verify.ps1 -Fast
 ```
 
 The ROM is optional for the fast gate: put your `YDQP01` dump in `rom/`, or point `DQ9_ROM`
-(or the application's `--rom <path>`) at it; see "The ROM rule" below. The long form is in
+at its absolute path (the test binaries run from each crate's directory, so a relative path
+resolves against it) or the application's `--rom <path>`; see "The ROM rule" below. The long
+form is in
 [`README.md`](README.md): [Quick start](README.md#quick-start), [Setup](README.md#setup) and
 [Development](README.md#development).
 
@@ -100,7 +102,7 @@ cd dq9-rust
 rustup show active-toolchain          # installs the pinned toolchain on first use
 rustup target add wasm32-unknown-unknown
 
-# Put the ROM in rom/, at the repository root, or point DQ9_ROM / --rom at it.
+# Put the ROM in rom/, at the repository root, or point DQ9_ROM (absolute) / --rom at it.
 cargo dq9re info                      # checks the ROM
 cargo run -p dq9-app --release -- --new-game
 ```
