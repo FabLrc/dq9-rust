@@ -645,6 +645,27 @@ impl AnimatedScene {
         }
     }
 
+    /// Sets companion `index`'s inherited alpha, 0 (invisible) to 31 (opaque): the value
+    /// `SetInheritedAlpha` gives it (`Follower::alpha`, `docs/re/movement.md` § "The party's
+    /// companions"), 31 normally and `31 - fade` while a scene formation walks the companion
+    /// towards the leader. Each companion rig owns its merged scene model (body, legs, face,
+    /// hair and halo), so the alpha is written to that model's materials alone — the hero's
+    /// and the map's models keep theirs; the rig's materials are built opaque (31, checked by
+    /// `a_companions_inherited_alpha_is_per_model`), so the original's combined
+    /// `inherited × own / 31` (`Object3D::GetCombinedAlpha`, `0x02037494`) is the inherited
+    /// value. Below 31 the model joins the translucent pass and 0 stops drawing it
+    /// (`SceneMaterial::visible`); [`AnimatedScene::upload`] pushes the change with the
+    /// companion's materials every update.
+    pub fn set_companion_alpha(&mut self, index: usize, alpha: u8) {
+        let Some(rig) = self.companions.get(index) else {
+            return;
+        };
+        let alpha = alpha.min(31);
+        for material in &mut self.scene.models[rig.model].materials {
+            material.alpha = alpha;
+        }
+    }
+
     /// The scene instance of companion `index`, for a caller that writes its world itself
     /// (the battle's fighters hide a fallen model by zeroing the instance's scale).
     pub fn companion_instance(&self, index: usize) -> Option<usize> {

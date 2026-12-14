@@ -268,10 +268,11 @@ passes its own on to the next one. Three branches of `0x020391ac` come before th
   alpha: `SetInheritedAlpha(0x1f − +0x268)`, then `+0x268 += 1.5 × ticks` (`0x3fc00000`),
   held at `0x1f` — the companion disappears as it joins the walk. The block describes the
   field's **traversal walk**, not a cutscene: `Object_Place` (`0x020399c0`) builds it on a
-  map arrival whose warp links two nodes, and `Field_CheckType9Zones` (`ov_017::021975e4`)
-  on a type-9 zone, both with mode 1 and step 2; `func_02038598` (`0x02038598`) advances
-  the walk (2 → 4 or 5 past the destination, 5 ends it, 6 is a map change). Model:
-  `SceneFormation`, `PartyField::set_formation`, `Follower::alpha`.
+  map arrival whose warp links two nodes (mode 1, step 2), and `Field_CheckType9Zones`
+  (`ov_017::021975e4`) on a type-9 zone (mode 1, step 0, after three walking frames);
+  `func_02038598` (`0x02038598`) advances the walk (2 → 4 or 5 past the destination, 5 ends
+  it, 6 is a map change). Model: `SceneFormation`, `PartyField::set_formation`,
+  `Follower::alpha`, `Field::check_type9`.
 - **Airborne.** The own fall speed `+0xac` (`bVar10`) is not 0: the companion copies the followed
   member's model angle `+0x54` into its facing `+0xae` and model angle `+0x54` at once
   (`0x02033874`, no `Character_TurnToFacing` turn), takes state 0 (`Character_SetState(0)`,
@@ -293,20 +294,35 @@ record's own copy, `(*(u32 *)(*(member + 0x138) + 0x14)) & 1`. The pair diverges
 but a non-lethal zero (`param_3`) leaves HP at **1** and the word alone; `func_02048228`
 (`0x02048228`) only raises the HP, so a knocked-out member healed this way has HP above 0
 and stays down; `func_02048150` (`0x02048150`) writes the HP and clears every bit but 2;
-`func_02048b0c` (`0x02048b0c`) rebuilds the word from the record's flags on load,
-independently of the HP it copies. Model: `party::Status` (`DOWN`, `KEPT`, `damage`,
-`heal`, `restore`, `from_record`), one per member beside its `Character`. `PartyField::step`'s
-`down` argument is that bit, leader first (two members down space their queue wider);
-`app/map.rs` still passes `m.hp == 0` — the port has no live status word at the call site yet
-(see "Not modelled").
+`func_02082d6c` (`0x02082d7c`) ORs the record's `+0x13E` bits into the live word on load,
+independently of the HP it copies (the battle's `func_02048b0c` rebuilds it from the live
+block's `+0xA8`, bit 0 only). Model: `party::Status` (`DOWN`, `KEPT`, `damage`,
+`heal`, `restore`, `from_record`), carried by `Character::status` (the live word) beside the
+record's saved `+0x13E` byte, which `Character::from_record` seeds it from.
+`PartyField::step`'s `down` argument is that bit, leader first (two members down space their
+queue wider); `app/map.rs` and the `--screenshot` preview compute it from each member's
+`status`, never from `hp == 0`. The battle's own fighters still leave the live word alone (a
+battle's lethal damage writes the HP and the battle's status block, not `party::Status`), so
+a member knocked out by a fight reads standing in the field until that path is wired; the
+church's Resurrection clears the word.
 
 A party of one has no companion and its path is unchanged. Tests:
 `dq9-core` `party::trail_tests` (spacing, stop, sharp turns, speeds, catch-up, the chain on a
 flat floor, an airborne companion copying the leader's angle, a state-2 member mirrored through
-the chain, a formation snap and walk with both members down, the status word against `hp == 0`,
-the field-task gate) and `app/map/tests.rs`
+the chain, a formation snap and walk with both members down, the formation walk's advance and
+end, a down member against a dead one, the status word against `hp == 0`, the field-task
+gate), `party::tests` `the_record_status_flags_seed_the_live_word_at_load`, `crates/dq9-core/tests/type9.rs`
+(the type-9 trigger: three walking frames, the side bit, the missing link, the default no-op,
+and the `.bmbl` reader on `D07M01`/`M01`) and `app/map/tests.rs`
 `the_party_follows_the_leader_and_a_party_of_one_does_not`.
-Evidence: `build/evidence/field-companion-formation/` — `trail-tests.txt` (`315e1b3172ef`, the
+`dq9-render/tests/real_rom.rs` `a_companions_inherited_alpha_is_per_model`.
+Evidence: `build/evidence/field-companion-app/` — `tests.txt` (`42bee9d7fd98`, the core
+party and church tests, the type-9 traversal tests, the render alpha test and the app's map
+tests), `verify.txt` (`80e6f8d8a3f8`, `verify.ps1 -RequireRom` green), `parity.txt`
+(`aa327ee14913`, 2/2), `m01-solo.png` (`1cac3a28f20f`, the default path's party-of-one
+capture) and `d07m01-type9.png` (`3a3467e474d1`, the map with linked type-9 zones loading).
+The formation's own batch:
+`build/evidence/field-companion-formation/` — `trail-tests.txt` (`315e1b3172ef`, the
 twelve rule tests), `verify.txt` (`cf3b7013d766`, `verify.ps1 -RequireRom` green),
 `parity.txt` (`575504c44a2f`, 2/2), `rule-functions.txt` (`322ef7d3330f`, the four status
 functions and `func_02046b08`) and `formation-callers.txt` (`5a6e97061cd5`, the two setters);
@@ -322,13 +338,31 @@ the earlier `build/evidence/field-follower-angle/` `trail-tests.txt`
 
 - The formation's other effects: the hidden flag `+0x1ce` bit 2 it sets with `0x1f`, the
   transition it starts with `func_02037d88`'s `+0xb2` timer, and the scene camera sides
-  `+0x26f` are not driven, and no caller sets `PartyField::set_formation` (the application has
-  no traversals of its own yet). The inherited alpha is modelled ([`Follower::alpha`]) but the
-  rigs draw opaque: `dq9-render` has no per-instance alpha.
-- The field-task list itself: the port has no node walk, so `set_field_tasks` is the caller's
-  input and stays empty (the field's catch-up behaviour) everywhere.
-- The application's down input: `app/map.rs` still derives it from `hp == 0`; `party::Status`
-  is the model to feed it with, not wired at the call site yet.
+  `+0x26f` are not driven. **The caller is wired through type-9 zones:**
+  `Field::check_type9` reproduces `Field_CheckType9Zones` (`ov_017::021975e4`) — a walking
+  leader inside a type-9 zone whose `+0x2e` link names another type-9 zone's `+0x2c`, facing
+  the zone's axis (bit 0 of `+0x31` flips it) past `±0xccc`, for three frames — and
+  `app/map.rs` starts mode 1, step 0; `PartyField::advance_formation` then runs the walk
+  past its destination and clears it (`func_02038598`, 2 → 4 → 5 → `func_02038508`). Read
+  from the `.bmbl`: `dq9_core::field::type9_zones` keeps the `0x74` values 0, 1 and 3 that
+  `dq9_formats::map::Regions` drops (20 maps carry linked pairs, e.g. `D07M01` 1 ↔ 2). The
+  `Object_Place` branch does **not** fire: every `0x72` warp leaves `Save_Warp+0x6c` at `-1`
+  (`Field_WarpFromRegion`, `ov_017::0219c6f4`, writes the entry to `Save_Warp+0xb`), so only
+  a traversal's `func_02038598` step 6 sets it. The walk's destination block (the linked
+  zone's vectors) is not carried: the port's arrival already stands at the destination, so
+  the formation snaps instead of moving the leader through the passage. The leader's
+  d-pad vector (`GameResources+0x4438`) is approximated by its model angle.
+  The inherited alpha is drawn: `AnimatedScene::set_companion_alpha` writes the follower's
+  value to its own merged model's materials (the rigs are opaque, so the original's combined
+  `inherited × own / 31` is the inherited value), which `app/map.rs` passes every field update.
+- The field-task list itself: the port has no node walk, so `set_field_tasks` takes the one
+  task the field queues — the type-1 warp's door task (`ov_017::0219cd98`, task 8) — and the
+  list is empty on every other frame.
+- The battle's live word: `battle`'s fighters keep their own HP and status block, so a
+  member knocked out in a fight keeps `Character::status` clear until the battle writes the
+  party's `Status` (outside this batch). The church's Resurrection clears the word through
+  `Status::restore` (`facility/church.rs`); the field's heal (`func_02048228`) is not called
+  by any service yet.
 - The wall-push of `0x0218df50`/`0x0218dfd8` (leader) and of the companions against each other,
   as for the hero.
 

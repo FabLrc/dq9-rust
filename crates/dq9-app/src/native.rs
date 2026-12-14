@@ -1007,7 +1007,7 @@ fn play_event_or_walk(
         hidden,
         swapped,
         event_environment,
-        party: _,
+        party,
         winged,
     } = prepared;
     // The same fixed steps as the window: the hero follows the `--walk` script (standing once
@@ -1081,14 +1081,16 @@ fn play_event_or_walk(
             let moved = hero.position() - before;
             let speed = Vec3::new(moved.x, 0.0, moved.z).length() / crate::app::STEP;
             loaded.runtime.set_hero_gait(Gait::from_speed(speed));
-            // A preview does not fight: no member is down (`+0x130` bit 0).
+            // The down flags the rule reads: bit 0 of each member's live word (`+0x130`),
+            // leader first, seeded from the save's record flags by `func_02082d6c`.
+            let down: Vec<bool> = party.members.iter().map(|m| m.status.is_down()).collect();
             field.step(
                 &loaded.collision,
                 hero.position_fx(),
                 hero.is_walking(),
                 hero.angle(),
                 u8::from(hero.is_walking()),
-                &[],
+                &down,
                 1,
             );
             for (index, follower) in field.followers().iter().enumerate() {
@@ -1099,6 +1101,7 @@ fn play_event_or_walk(
                 loaded
                     .runtime
                     .set_companion_gait(index, Gait::from_speed(speed));
+                loaded.runtime.set_companion_alpha(index, follower.alpha());
             }
             loaded.runtime.step(camera)?;
         }

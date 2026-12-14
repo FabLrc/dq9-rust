@@ -405,6 +405,14 @@ pub struct Character {
     pub skill_trees: [u8; SKILL_TREE_COUNT],
     /// The eight held items of the party slot (`7578 + 18 i`), [`NO_ITEM`] or 0 empty.
     pub held_items: [Option<u16>; HELD_ITEMS],
+    /// The member's **live** status word (`+0x130`, [`Status`]): bit 0 is down. It is seeded
+    /// from the record's saved flags at load (`func_02082d6c` ORs `+0x13E`'s bits into the
+    /// live block, `func_02053c4c` points `+0x130` at it) and changed only by the live
+    /// functions ([`Status::damage`], [`Status::heal`], [`Status::restore`]); the record's own
+    /// copy is the saved one, so a reloaded member can be down at full HP or standing at 0 HP.
+    /// The save writer (`func_020830cc`) ORs the member's flag word into `+0x13E` and never
+    /// clears a bit; that write-back is not modelled.
+    pub status: Status,
     /// Face, hair, appearance bits and the worn item bands, as the hero rig builds them
     /// (`HeroLook::from_character`, `docs/re/characters.md` § "The hero"). It is read once,
     /// from the same record as the equipment, by [`Character::from_record`].
@@ -465,6 +473,15 @@ impl Character {
         let mut skill_panels = [0u8; SKILL_PANELS_BYTES];
         let copied = flags.len().min(SKILL_PANELS_BYTES);
         skill_panels[..copied].copy_from_slice(&flags[..copied]);
+        // `func_02082d6c` (`PartyMember_LoadRecord`) ORs bits 0 to 2 of the record's `+0x13E`
+        // into the live block's word 0 (`func_02053c4c` points the member's `+0x130` at it).
+        let at = 0x13e;
+        let status = Status::from_record(u32::from_le_bytes([
+            bytes[at],
+            bytes[at + 1],
+            bytes[at + 2],
+            bytes[at + 3],
+        ]));
         let mut source = [0u8; CHARACTER_RECORD_SIZE];
         source.copy_from_slice(&bytes[..CHARACTER_RECORD_SIZE]);
         Self {
@@ -489,6 +506,7 @@ impl Character {
             skill_panels,
             skill_trees: core::array::from_fn(|t| record.skill_tree_point(t).unwrap_or(0)),
             held_items: held.map(worn),
+            status,
             look: HeroLook::from_character(record),
             record: RecordBytes(source),
         }
@@ -528,6 +546,7 @@ impl Character {
             skill_panels: [0; SKILL_PANELS_BYTES],
             skill_trees: [0; SKILL_TREE_COUNT],
             held_items: [None; HELD_ITEMS],
+            status: Status::default(),
             look: HeroLook::new_game(),
             record: RecordBytes([0; CHARACTER_RECORD_SIZE]),
         }
@@ -880,11 +899,12 @@ impl Character {
 ///   knocked out stays down while its HP is above 0,
 /// - a restore (revive) writes the HP and clears every bit but [`Status::KEPT`]
 ///   (`func_02048150`),
-/// - a load rebuilds the word from the record's flags (`func_02048b0c`), independently of the
-///   HP it copies.
+/// - a load ORs the record's flags into the word (`func_02082d6c`), independently of the HP it
+///   copies; the battle's own rebuild (`func_02048b0c`) reads the live block's `+0xA8`, not the
+///   record, and only ever sets bit 0.
 ///
-/// The caller keeps one beside each [`Character`]: the port's `Character` is the record, the
-/// word is the live object's.
+/// The caller keeps one beside each [`Character`]: the record is the save's, the word is the
+/// live object's ([`Character::status`], seeded by [`Status::from_record`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Status(u16);
 
@@ -911,9 +931,9 @@ impl Status {
         }
     }
 
-    /// `func_02048b0c` (`0x02048b0c`): the word rebuilt from the member record's own flags
-    /// (bits 0 to 2, which `func_02082d6c` loads from the save's `+0x13E`). A member can load
-    /// down at full HP, or standing at 0 HP, by its record.
+    /// `func_02082d6c` (`PartyMember_LoadRecord`): the word's bits 0 to 2, which the load ORs
+    /// in from the save's `+0x13E` byte onto the live block (`+0x130` word 0). A member can
+    /// load down at full HP, or standing at 0 HP, by its record.
     pub fn from_record(flags: u32) -> Self {
         Self((flags & 0x7) as u16)
     }
@@ -1600,6 +1620,37 @@ impl PartyField {
 
     pub fn formation(&self) -> SceneFormation {
         self.formation
+    }
+
+    /// One update of the leader's formation walk (`func_02038598`, `0x020385a8`), which
+    /// advances the leader's block before `0x020391ac` reads it:
+    ///
+    /// - steps 0 to 2 turn and walk the leader to the destination; past it the walk goes to
+    ///   step 4 (the doors' snap, `*(leader + 0x288) < local_50` in `0x02038598`) or 6 (a map
+    ///   change). **The port runs no walk**: its map arrival already stands at the
+    ///   destination and its traversal is a teleport, so a walking formation goes straight to
+    ///   4;
+    /// - step 4 ends its animation into step 5 (the companion is snapped both ways);
+    /// - step 5 ends the walk and clears the block (`func_02038508`, `0x02038518`).
+    ///
+    /// A formation that is not active is left alone. The hidden flag `+0x1ce` bit 2 and the
+    /// camera sides `+0x26f` `0x02038598` also drives are not modelled.
+    pub fn advance_formation(&mut self) {
+        if !self.formation.is_active() {
+            return;
+        }
+        self.formation = match self.formation.step {
+            0..=2 => SceneFormation {
+                step: 4,
+                ..self.formation
+            },
+            4 => SceneFormation {
+                step: 5,
+                ..self.formation
+            },
+            5 => SceneFormation::NONE,
+            _ => self.formation,
+        };
     }
 
     /// Whether the list at `GameResources+0x36fc` (the **field-task list [hypothesis]**: 8-byte
@@ -2725,6 +2776,22 @@ mod tests {
         out.resize(pool_offset, 0xFF);
         out
     }
+
+    #[test]
+    fn the_record_status_flags_seed_the_live_word_at_load() {
+        // `func_02082d6c` ORs bits 0 to 2 of the record's `+0x13E` into the live word: a saved
+        // member can reload down at full HP, and one saved at 0 HP with a clear flag standing.
+        let mut bytes = party_save().as_bytes().to_vec();
+        // Record 1 is the party's leader (record 0 is the standby character): +0x13E bit 0.
+        let at = 136 + 572 + 0x13e;
+        bytes[at] = 1;
+        let save = Save::parse(&bytes).unwrap();
+        let party = Party::from_slot(&save.slot(0).unwrap()).unwrap();
+        assert!(party.members[0].status.is_down());
+        assert!(party.members[0].hp > 0, "down at full HP");
+        assert!(!party.members[1].status.is_down());
+        assert_eq!(party.members[1].hp, 30);
+    }
 }
 
 #[cfg(test)]
@@ -3140,5 +3207,61 @@ mod trail_tests {
             field.followers()[0].hero().position_fx()[0] > held[0],
             "nothing queued, the companion walks to the leader again"
         );
+    }
+
+    #[test]
+    fn a_down_member_differs_from_a_dead_one() {
+        // The app's down flags are bit 0 of the live word (`+0x130`), not `hp == 0`
+        // (`0x020391ac`): a member healed above 0 can stay down, a reloaded one can be down
+        // at full HP, and a member at 0 HP whose word is clear is **not** down.
+        let mut down = Character::hero();
+        down.hp = 12;
+        down.max_hp = 40;
+        down.status = Status::from_record(Status::DOWN as u32);
+        let mut zero_hp = Character::hero();
+        zero_hp.max_hp = 40;
+        zero_hp.hp = 0;
+        assert!(down.status.is_down());
+        assert!(down.hp > 0, "down while alive");
+        assert!(!zero_hp.status.is_down());
+        assert_eq!(zero_hp.hp, 0, "dead but the word is clear");
+        // The pair is what `PartyField::step` takes, leader first.
+        let flags = |members: &[Character]| -> Vec<bool> {
+            members.iter().map(|m| m.status.is_down()).collect()
+        };
+        assert_ne!(flags(&[down]), flags(&[zero_hp]));
+    }
+
+    #[test]
+    fn the_formation_walk_advances_and_ends_like_func_02038598() {
+        // `0x02038598`: steps 0 to 2 walk the leader to the destination; past it the walk
+        // goes to 4 (the snap), 4 ends into 5 and 5 clears the block (`func_02038508`). The
+        // port's arrival already stands at the destination, so a walking formation advances
+        // at its first update and the snap restores the inherited alpha to 31 before the
+        // field branch resumes.
+        use crate::collision::STAND_HEIGHT;
+        use crate::testing::{floor, world};
+        let w = world(&floor(30_000, 0));
+        let start = [0, STAND_HEIGHT, 0];
+        let mut field = PartyField::default();
+        field.place(start, 0, 1);
+        field.advance_formation();
+        assert_eq!(
+            field.formation(),
+            SceneFormation::NONE,
+            "nothing to advance"
+        );
+        field.set_formation(SceneFormation { mode: 1, step: 2 });
+        field.advance_formation();
+        assert_eq!(field.formation().step, 4);
+        field.advance_formation();
+        assert_eq!(field.formation().step, 5);
+        field.advance_formation();
+        assert_eq!(field.formation(), SceneFormation::NONE);
+        // The snap that step 4 ran put the companion on the leader and its alpha back to 31.
+        field.set_formation(SceneFormation { mode: 1, step: 4 });
+        field.step(&w, start, false, 0, STATE_IDLE, &[], 2);
+        assert_eq!(field.followers()[0].alpha(), SCENE_ALPHA);
+        assert_eq!(field.followers()[0].hero().position_fx(), start);
     }
 }

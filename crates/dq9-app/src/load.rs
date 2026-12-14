@@ -15,7 +15,7 @@ use dq9_formats::maplist::{self, MapList, MapRecord};
 use dq9_formats::save::Save;
 use dq9_render::AnimatedScene;
 use glam::Vec3;
-use nds_rom::Rom;
+use nds_rom::{Narc, Rom, compress};
 
 /// What the application starts from: a map key and, when it comes from a save, the state the
 /// save restores.
@@ -440,8 +440,9 @@ pub fn load_party(
     let trigger_file = field::trigger_path(&text(record.code))
         .and_then(|path| map::rom_file(&rom, &path))
         .map(<[u8]>::to_vec);
-    let field = Field::new(record.id, &assembled.regions, trigger_file)
+    let mut field = Field::new(record.id, &assembled.regions, trigger_file)
         .with_context(|| format!("reading the trigger file of {key}"))?;
+    field.set_type9_zones(type9_zones(&rom, &assembled));
     let npcs = talkables(&rom, record.id, record.code, story)
         .with_context(|| format!("reading the cast of {key}"))?;
     let label = [record.region, record.label]
@@ -467,6 +468,38 @@ pub fn load_party(
         lighting,
         npcs,
     })
+}
+
+/// The map's type-9 traversal zones (`Field_CheckType9Zones`, `ov_017::021975e4`): the
+/// `.bmbl` member of the `.ambl` is re-read for the `0x74` action values
+/// `dq9_formats::map::Regions` drops, and paired with its `0x73` zones in file order.
+fn type9_zones(rom: &Rom<'_>, map: &Map) -> Vec<field::Type9Zone> {
+    let Some(ambl) = map::rom_file(rom, &map.files.ambl) else {
+        return Vec::new();
+    };
+    let Ok(narc) = Narc::parse(ambl) else {
+        return Vec::new();
+    };
+    // `Map::load_ambl` reads every `.bmbl` member in order and keeps the last one's regions.
+    let Some(entry) = narc
+        .names
+        .files
+        .iter()
+        .rev()
+        .find(|f| f.path.to_ascii_lowercase().ends_with(".bmbl"))
+    else {
+        return Vec::new();
+    };
+    let Ok(bytes) = narc.file(entry.id) else {
+        return Vec::new();
+    };
+    let Ok(bytes) = compress::decompress(bytes) else {
+        return Vec::new();
+    };
+    let Ok(table) = Table::parse(&bytes) else {
+        return Vec::new();
+    };
+    field::type9_zones(&table, &map.regions)
 }
 
 /// The NPCs of map `id` (`code`) the hero can talk to at `story`.

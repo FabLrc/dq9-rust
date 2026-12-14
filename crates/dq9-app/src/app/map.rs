@@ -13,6 +13,7 @@ use dq9_core::field;
 use dq9_core::field::Cause;
 use dq9_core::field::Event;
 use dq9_core::field::MapChange;
+use dq9_core::party::SceneFormation;
 use dq9_core::scenario::Step;
 use dq9_core::state::GameState;
 use dq9_core::trigger::Request;
@@ -290,6 +291,17 @@ impl App {
     /// each one follows the member before it on the same 30 Hz update as the hero, then its
     /// model instance takes its pose and motion. A party of one has nothing to do.
     pub(super) fn step_field_party(&mut self) {
+        // `Field_CheckType9Zones` (`ov_017::021975e4`): a walking leader inside a linked
+        // type-9 zone starts the traversal walk with mode 1 and step 0. The check runs for
+        // the leader even with no companion (`PartyField::advance_formation` ends it).
+        if let (Some(hero), Some(field)) = (&self.hero, &mut self.field) {
+            let (position, angle, walking) = (hero.position(), hero.angle(), hero.is_walking());
+            if field.check_type9(position, angle, walking) {
+                self.party
+                    .field
+                    .set_formation(SceneFormation { mode: 1, step: 0 });
+            }
+        }
         if self.party.field.is_empty() {
             return;
         }
@@ -300,13 +312,33 @@ impl App {
         else {
             return;
         };
+        // `func_02046b08(GameResources+0x36fc)`: the field-task list holds a node while the
+        // field queue runs a task, so the type-1 warp's door task (`ov_017::0219cd98`, task 8)
+        // is the port's one node. `0x020391ac` catches an empty queue up only while the list
+        // is empty; the non-empty list is the list's only modelled effect.
+        let field_tasks = self
+            .field
+            .as_ref()
+            .is_some_and(|field| field.door_task().is_some());
+        self.party.field.set_field_tasks(field_tasks);
+        // `func_02038598` advances the leader's formation (`+0x26c`) before `0x020391ac` reads
+        // it. The port has no traversal walk: a formation set at step 0 or 2 goes straight to the
+        // snap (4), then 5 clears the block. While the leader stays
+        // in the zone the counter can start it again after the three frames (`ov_017::021975e4`
+        // resets it); the original's walk carries the leader out.
+        self.party.field.advance_formation();
         let Some(runtime) = self.runtime.as_mut() else {
             return;
         };
         const TICKS: i32 = 2;
-        // Bit 0 of a member's status word (`+0x130`): down; two down members space their
-        // queues wider (`TRAIL_SPACING_DOWN`).
-        let down: Vec<bool> = self.party.members.iter().map(|m| m.hp == 0).collect();
+        // Bit 0 of each member's live status word (`+0x130`): the down flags the rule reads,
+        // never `hp == 0` (a healed member can stay down, a loaded one can be down at full HP).
+        let down: Vec<bool> = self
+            .party
+            .members
+            .iter()
+            .map(|m| m.status.is_down())
+            .collect();
         self.party.field.step(
             &self.collision,
             leader,
@@ -322,6 +354,9 @@ impl App {
             runtime.set_companion_world(index, position, angle);
             let speed = follower.moved() as f32 / 4096.0 / (TICKS as f32 * super::STEP);
             runtime.set_companion_gait(index, dq9_render::Gait::from_speed(speed));
+            // `SetInheritedAlpha`: the formation fades a companion while it walks to the
+            // leader (31 normally, 0 at the end of the fade).
+            runtime.set_companion_alpha(index, follower.alpha());
         }
     }
 

@@ -272,6 +272,64 @@ pub fn zone_contains(zone: &Zone, position: Vec3) -> bool {
     zone_volume_holds(&zone.volume, to_fx(position))
 }
 
+/// `iRam02197a60`, `-0xccc` (0.8 in `fx12`): `Field_CheckType9Zones` counts a walking frame
+/// only while the zone's axis and the direction tested against it point the same way past
+/// `±0xccc`.
+const TYPE9_AXIS: i32 = 0x0ccc;
+
+/// A type-9 zone of a map (`0x73` kind 9) with the ids its `0x74` action carries
+/// (`ov_017::021975e4`): `+0x2c` its own id (value 0), `+0x2e` the id of the zone it links
+/// to (value 1), and `+0x31` bit 0 (`against`) selects the side of the axis the hero must
+/// face. The `.bmbl` record pair is read by [`type9_zones`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Type9Zone {
+    pub zone: Zone,
+    pub id: u16,
+    pub link: u16,
+    /// `+0x31` bit 0: true when the hero must face **against** the zone's direction.
+    pub against: bool,
+}
+
+/// Reads the type-9 zones of a `.bmbl` table: every `0x73` takes the `0x74` that follows and
+/// completes the last zone read (`0x0201d648`); the zones pair with [`Regions::zones`] in
+/// file order, and only kind 9 keeps its action's values 0, 1 and 3.
+pub fn type9_zones(table: &Table<'_>, regions: &Regions) -> Vec<Type9Zone> {
+    let mut actions: Vec<Option<(u16, u16, bool)>> = Vec::new();
+    for record in &table.records {
+        match record.kind {
+            0x73 => actions.push(None),
+            0x74 => {
+                let values = &record.values;
+                if values.len() >= 4
+                    && let Some(slot) = actions.last_mut()
+                {
+                    *slot = Some((
+                        values[0].int() as u16,
+                        values[1].int() as u16,
+                        values[3].int() & 1 != 0,
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    regions
+        .zones
+        .iter()
+        .zip(actions)
+        .filter(|(zone, _)| zone.kind == 9)
+        .filter_map(|(zone, action)| {
+            let (id, link, against) = action?;
+            Some(Type9Zone {
+                zone: zone.clone(),
+                id,
+                link,
+                against,
+            })
+        })
+        .collect()
+}
+
 /// The leader: position, facing and requested direction.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Leader {
@@ -455,6 +513,11 @@ pub struct Field {
     wants_confirm: bool,
     /// The type-1 door task once `Save_Warp+2` was consumed (fade out, change, fade in).
     door_task: Option<DoorTask>,
+    /// The map's type-9 zones with their `0x74` action ids (`Field_CheckType9Zones`,
+    /// `ov_017::021975e4`); empty unless [`Field::set_type9_zones`] filled it.
+    type9: Vec<Type9Zone>,
+    /// `+0x42ee`: the frames spent walking into a type-9 zone, 0 to 2.
+    type9_counter: i16,
 }
 
 /// `data/scenario/trigger<xxx>.bin` of a map code (`Trig_LoadMap`, `0x0206462c`): the first
@@ -542,11 +605,63 @@ impl Field {
             gameplay_step: false,
             wants_confirm: false,
             door_task: None,
+            type9: Vec::new(),
+            type9_counter: 0,
         })
     }
 
     pub fn room(&self) -> u16 {
         self.room
+    }
+
+    /// The type-9 zones read from the map's `.bmbl` ([`type9_zones`]); no zone by default.
+    pub fn set_type9_zones(&mut self, zones: Vec<Type9Zone>) {
+        self.type9 = zones;
+    }
+
+    /// `Field_CheckType9Zones` (`ov_017::021975e4`), one per field update: returns true on the
+    /// frame the leader's walk into a type-9 zone starts the traversal walk.
+    ///
+    /// A type-9 zone counts when the leader stands inside it, its `+0x2e` link names a zone
+    /// of the same list (`func_0201e6e4` looks the linked zone up by `+0x2c`), the leader is
+    /// walking (`+0xbe` = 1), and the zone's axis and the leader's model angle (`+0xae`)
+    /// point the same way (bit 0 of `+0x31` flips the side), past `±0xccc` (0.8). Three such
+    /// walking frames in a row (`+0x42ee`) return true and reset the counter. The original's
+    /// second direction is the d-pad vector (`GameResources+0x4438`, `ov_017::0218d8cc`);
+    /// this model tests the leader's facing instead, which follows the same pad while
+    /// walking.
+    pub fn check_type9(&mut self, leader: Vec3, angle: i32, walking: bool) -> bool {
+        let mut matched = false;
+        if walking {
+            let p = to_fx(leader);
+            for zone in &self.type9 {
+                if !zone_volume_holds(&zone.zone.volume, p) {
+                    continue;
+                }
+                if !self.type9.iter().any(|other| other.id == zone.link) {
+                    continue;
+                }
+                let facing = i32::from(zone.zone.volume.facing);
+                let axis = [fix32_sin(facing), fix32_cos(facing)];
+                let hero = [fix32_sin(angle), fix32_cos(angle)];
+                let dot = (axis[0].wrapping_mul(hero[0]) + axis[1].wrapping_mul(hero[1])) >> 12;
+                let side = if zone.against { dot < 0 } else { dot > 0 };
+                if side && dot.abs() > TYPE9_AXIS {
+                    matched = true;
+                    break;
+                }
+            }
+        }
+        if matched && self.type9_counter > 1 {
+            self.type9_counter = 0;
+            return true;
+        }
+        self.type9_counter = if matched {
+            (self.type9_counter + 1).min(2)
+        } else {
+            0
+        };
+        false
     }
 
     /// The map is loaded: selects the scenario track of the room (`FUN_02064ba8`), then

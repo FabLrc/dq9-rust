@@ -779,9 +779,13 @@ The party's members behind the leader are drawn from their own save records
 - **Capture.** `m01-four-walking.png` (`5343c16b9a17`): the melonDS save's party of four
   walking on `M01`, the three companions in line behind the leader; a party of one is
   byte-identical to the build before the batch (`m01-solo.png`, `1bb6b7def044`).
-- **Not done.** The scene formation (`+0x26c`) and the state-2 sub-object reattachment
-  (`ov_017::021917f0`) (`movement.md` § "The party's companions"); the airborne angle copy and
-  the state-2 mirror of `0x020391ac` are modelled there. Weapons and shields as for the hero.
+- **Not done.** The state-2 sub-object reattachment (`ov_017::021917f0`) and the rest of the
+  scene formation's phases; its type-9 caller (`Field::check_type9`, `app/map.rs`),
+  `PartyField::advance_formation` and the inherited alpha
+  (`AnimatedScene::set_companion_alpha`) are wired, but the walk's destination block and the
+  `.bmbl`'s `+0x31` extra fields are not carried (`movement.md` § "The party's companions").
+  The airborne angle copy and the state-2 mirror of `0x020391ac` are modelled there. Weapons
+  and shields as for the hero.
 
 ## The guest (cast mode 10 of native 566)
 

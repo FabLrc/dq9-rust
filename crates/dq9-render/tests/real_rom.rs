@@ -445,6 +445,85 @@ fn hero_model_follows_its_gait() {
     assert_eq!(Gait::from_speed(8.0), Gait::Run);
 }
 
+/// A companion's inherited alpha (`SetInheritedAlpha` of `0x020391ac`) is written to its own
+/// model's materials: the party rigs are separate models, so the hero and the map keep theirs,
+/// 31 draws opaque, 8 translucent and 0 hides the companion.
+#[test]
+fn a_companions_inherited_alpha_is_per_model() {
+    use dq9_formats::cast::Story;
+    use dq9_formats::hero::HeroLook;
+    use dq9_render::AnimatedScene;
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let table = Table::parse(rom.file_by_path(maplist::PATH).unwrap()).unwrap();
+    let list = MapList::parse(&table).unwrap();
+    let record = list.records.iter().find(|r| r.code == b"M01").unwrap();
+    let map = assemble(&rom, &table, &list, record);
+    let file = |p: &str| map::rom_file(&rom, p);
+    let mut scene =
+        AnimatedScene::build(&map, record.id, record.code, &Story::default(), file).unwrap();
+    let hero = scene.add_hero(&HeroLook::new_game(), file).unwrap();
+    scene.add_companion(&HeroLook::new_game(), file).unwrap();
+    let hero_model = scene.scene.instances[hero].model;
+    let companion = scene.companion_instance(0).unwrap();
+    let companion_model = scene.scene.instances[companion].model;
+    assert_ne!(
+        hero_model, companion_model,
+        "one merged model per companion"
+    );
+    let hero_alphas: Vec<u8> = scene.scene.models[hero_model]
+        .materials
+        .iter()
+        .map(|m| m.alpha)
+        .collect();
+    let base: Vec<u8> = scene.scene.models[companion_model]
+        .materials
+        .iter()
+        .map(|m| m.alpha)
+        .collect();
+    assert!(
+        base.iter().all(|&a| a == 31),
+        "the hero parts are built opaque: {base:?}"
+    );
+    // The rig's parts are built at polygon alpha 31 (opaque), so the original's combined
+    // `inherited × own / 31` (`GetCombinedAlpha`, `0x02037494`) is the inherited value.
+    scene.set_companion_alpha(0, 8);
+    assert!(
+        scene.scene.models[companion_model]
+            .materials
+            .iter()
+            .all(|m| m.alpha == 8 && m.translucent(&scene.scene.textures)),
+        "a fading companion draws translucent"
+    );
+    assert_eq!(
+        scene.scene.models[hero_model]
+            .materials
+            .iter()
+            .map(|m| m.alpha)
+            .collect::<Vec<_>>(),
+        hero_alphas,
+        "the hero's model is untouched"
+    );
+    scene.set_companion_alpha(0, 0);
+    assert!(
+        scene.scene.models[companion_model]
+            .materials
+            .iter()
+            .all(|m| !m.visible()),
+        "alpha 0 hides the companion"
+    );
+    scene.set_companion_alpha(0, 31);
+    assert!(
+        scene.scene.models[companion_model]
+            .materials
+            .iter()
+            .zip(&base)
+            .all(|(m, own)| m.alpha == *own && (m.visible() || *own == 0)),
+        "31 leaves every part at the alpha it was built with"
+    );
+    scene.set_companion_alpha(9, 4); // no such companion: nothing happens
+}
+
 /// A scripted actor (`add_actor`): a character archive's motions play by name, one-shot
 /// motions end, and a model without polygons still exposes its bones (the camera rigs of the
 /// opening cutscene).

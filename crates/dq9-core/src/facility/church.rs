@@ -287,7 +287,11 @@ pub fn cure_with(
     let status = &mut statuses[index];
     match service {
         Service::Resurrection => {
-            member.hp = member.max_hp;
+            // `func_02048150`: writes the HP and clears every bit but the kept one; the
+            // church's revive is the port's only caller of the live word's restore.
+            let mut word = member.status;
+            word.restore(member, 0);
+            member.status = word;
             status.poisoned = false;
         }
         Service::Purification => status.poisoned = false,
@@ -449,7 +453,7 @@ pub fn wipe_out_voice_file(voice: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::party::{BAG_CAPACITY, Bag};
+    use crate::party::{BAG_CAPACITY, Bag, Status};
 
     fn member(level: u8, hp: u16, max_hp: u16) -> Character {
         let mut member = Character::hero();
@@ -490,7 +494,9 @@ mod tests {
 
     #[test]
     fn a_resurrection_fills_hp_clears_poison_and_keeps_the_curse() {
-        let mut state = party(vec![member(30, 0, 40)]);
+        let mut fallen = member(30, 0, 40);
+        fallen.status = Status::from_record(Status::DOWN as u32);
+        let mut state = party(vec![fallen]);
         let mut statuses = [MemberStatus {
             poisoned: true,
             cursed: true,
@@ -499,6 +505,10 @@ mod tests {
         assert_eq!(cure, Cure::Done { price: 460 });
         assert_eq!(state.gold, 540);
         assert_eq!(state.members[0].hp, 40, "HP is filled");
+        assert!(
+            !state.members[0].status.is_down(),
+            "the revive clears the live word"
+        );
         assert_eq!(state.members[0].mp, 3, "MP is as it was");
         assert_eq!(
             statuses[0],
