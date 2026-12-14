@@ -1,6 +1,8 @@
 //! Drawing of the facility screens: the rows, the notices and the priest's line as quads in the
-//! message window's geometry.
-
+//! message window's geometry. The Confession has the DS's own lower-screen layout: the field's
+//! message window for the line, the service list, the status window, the purse and the 38×42
+//! answer window beside the list (`docs/app/field-menu.md`, § "The Confession's screen").
+use super::ConfessionStep;
 use super::GREY;
 use super::MARGIN;
 use super::MENU;
@@ -24,6 +26,61 @@ use dq9_core::talk::Names;
 use dq9_formats::Font;
 use dq9_render::ui::Atlas;
 use dq9_render::ui::Quad;
+/// The Confession's windows on the 256×192 DS screen, measured from the capture's pixels
+/// (`build/evidence/j5-confession-capture/geometry.txt`; `docs/app/field-menu.md`,
+/// § "The Confession's screen"): the service list x 153–246, y 15–110, the status window
+/// x 9–118, y 17–94, the purse x 162–246, y 1–14 and the answer window x 215–252, y 73–114.
+/// The line is that screen's field message window (`crate::talk::WINDOW`, measured x 3–252,
+/// y 117–188), not a new rectangle.
+const CONFESSION_LIST: [i32; 4] = [153, 15, 94, 96];
+const CONFESSION_STATUS: [i32; 4] = [9, 17, 110, 78];
+const CONFESSION_PURSE: [i32; 4] = [162, 1, 85, 14];
+const CONFESSION_ANSWER: [i32; 4] = [215, 73, 38, 42];
+/// Rows of text a DS window holds (`win+0x9a4 = 3`, `0x0204501c`): the line's window shows its
+/// page's last three rows, the way the DS leaves a page that outgrew the box after scrolling.
+const CONFESSION_ROWS: usize = 3;
+/// The orange the DS marks the service list's chosen row and the answer cursor with.
+const ORANGE: [f32; 4] = [0.95, 0.55, 0.1, 0.95];
+/// An HP bar of the status window, and MP one.
+const HP_BAR: [f32; 4] = [0.25, 0.8, 0.3, 1.0];
+const MP_BAR: [f32; 4] = [0.35, 0.55, 1.0, 1.0];
+const BAR_TRACK: [f32; 4] = [0.08, 0.08, 0.12, 0.85];
+/// The words of a `str_ch` line: the `*: ` style marker that opens the line and **every**
+/// page is the message loop's leading byte, not text (`Msg_ConsumeLeadingTags`, `0x0206a3d0`;
+/// **[hypothesis]** that `*:` is the marker's spelling in the file — the field's own window
+/// does not draw it, and 1010's two pages each carry one).
+pub(super) fn confession_words(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut at_page = true;
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        if rest[0] == b'<' {
+            let end = rest
+                .iter()
+                .position(|&byte| byte == b'>')
+                .unwrap_or(rest.len() - 1);
+            let tag = &rest[..=end];
+            out.extend_from_slice(tag);
+            if tag.len() >= 5 && tag[1..5].eq_ignore_ascii_case(b"PAGE") {
+                at_page = true;
+            }
+            i += end + 1;
+            continue;
+        }
+        if at_page && rest.starts_with(b"*: ") {
+            i += 3;
+            at_page = false;
+            continue;
+        }
+        if at_page && !rest[0].is_ascii_whitespace() {
+            at_page = false;
+        }
+        out.push(rest[0]);
+        i += 1;
+    }
+    out
+}
 
 /// The lines of a message as glyphs, through the game's own layout (`talk::prepare`).
 pub(super) fn glyph_lines(font: &Font<'_>, text: &[u8], width: i32) -> Vec<Vec<(u8, i32)>> {
@@ -45,6 +102,123 @@ pub(super) fn glyph_lines(font: &Font<'_>, text: &[u8], width: i32) -> Vec<Vec<(
     lines
 }
 
+/// A line's pages as the message window plays them: each `<PAGE>` starts one, each line break
+/// or wrap a row (`dq9_core::talk::prepare`). Empty trailing pages and rows are dropped, so
+/// 1011's trailing marker leaves the one page its words fill (and [`super::confession_pages`]
+/// counts the same pages from the raw tags).
+pub(super) fn glyph_pages(font: &Font<'_>, text: &[u8], width: i32) -> Vec<Vec<Vec<(u8, i32)>>> {
+    let script = dq9_core::talk::prepare(font, text, &Names::default(), width);
+    let mut pages = vec![vec![Vec::new()]];
+    for op in script.ops {
+        match op {
+            dq9_core::talk::Op::Glyph { glyph, x } => {
+                pages
+                    .last_mut()
+                    .unwrap()
+                    .last_mut()
+                    .unwrap()
+                    .push((glyph, x));
+            }
+            dq9_core::talk::Op::Line => pages.last_mut().unwrap().push(Vec::new()),
+            dq9_core::talk::Op::Page => pages.push(vec![Vec::new()]),
+            dq9_core::talk::Op::Name(plate) => {
+                pages
+                    .last_mut()
+                    .unwrap()
+                    .last_mut()
+                    .unwrap()
+                    .extend(plate.glyphs);
+            }
+            _ => {}
+        }
+    }
+    for page in &mut pages {
+        page.retain(|line| !line.is_empty());
+    }
+    pages.retain(|page| !page.is_empty());
+    if pages.is_empty() {
+        pages.push(Vec::new());
+    }
+    pages
+}
+
+/// The party's status window: each member a row with the level and an HP and an MP bar, the
+/// DS's 109×77 window (`CONFESSION_STATUS`).
+fn confession_status_quads(atlas: &Atlas, font: &Font<'_>, party: &Party, out: &mut Vec<Quad>) {
+    atlas.window(CONFESSION_STATUS, crate::talk::FILL, out);
+    for (row, member) in party.members.iter().take(4).enumerate() {
+        let y = CONFESSION_STATUS[1] + 3 + row as i32 * 18;
+        let level = format!("Lv{}", member.level());
+        atlas_text(
+            atlas,
+            font,
+            level.as_bytes(),
+            CONFESSION_STATUS[0] + 4,
+            y,
+            WHITE,
+            out,
+        );
+        let bar = [CONFESSION_STATUS[0] + 30, y + 3, 74, 4];
+        confession_bar(atlas, bar, member.hp, member.max_hp, HP_BAR, out);
+        confession_bar(
+            atlas,
+            [bar[0], y + 10, bar[2], bar[3]],
+            member.mp,
+            member.max_mp,
+            MP_BAR,
+            out,
+        );
+    }
+}
+
+/// A bar of the status window: its dark track and the filled part, one pixel at least for a
+/// non-zero value.
+fn confession_bar(
+    atlas: &Atlas,
+    [x, y, width, height]: [i32; 4],
+    value: u16,
+    max: u16,
+    color: [f32; 4],
+    out: &mut Vec<Quad>,
+) {
+    out.push(atlas.solid([x, y, width, height], BAR_TRACK));
+    if value > 0 && max > 0 {
+        let filled = (width as f32 * f32::from(value) / f32::from(max)).round() as i32;
+        out.push(atlas.solid([x, y, filled.clamp(1, width), height], color));
+    }
+}
+
+/// The purse: the party's gold right-aligned in the DS's 85×14 window (`CONFESSION_PURSE`).
+fn confession_purse_quads(atlas: &Atlas, font: &Font<'_>, party: &Party, out: &mut Vec<Quad>) {
+    atlas.window(CONFESSION_PURSE, crate::talk::FILL, out);
+    let gold = format!("{}G", party.gold);
+    let x = CONFESSION_PURSE[0] + CONFESSION_PURSE[2] - 4 - font.measure(gold.as_bytes());
+    atlas_text(
+        atlas,
+        font,
+        gold.as_bytes(),
+        x,
+        CONFESSION_PURSE[1] + 1,
+        WHITE,
+        out,
+    );
+}
+
+/// The answer window (38×42 at `CONFESSION_ANSWER`): "Yes" over "No", the chosen row marked
+/// with the DS's orange arrow. The marker is a quad because the game font draws `>` blank
+/// (`dq9re font --text ">Yes"` inks only "Yes"; `docs/app/field-menu.md`).
+fn confession_answer_quads(atlas: &Atlas, font: &Font<'_>, choice: usize, out: &mut Vec<Quad>) {
+    atlas.window(CONFESSION_ANSWER, crate::talk::FILL, out);
+    for (row, label) in [b"Yes".as_slice(), b"No".as_slice()].iter().enumerate() {
+        let y = CONFESSION_ANSWER[1] + 8 + row as i32 * 20;
+        if row == choice {
+            for (dy, width) in [(0, 2), (2, 4), (5, 6), (8, 4), (10, 2)] {
+                out.push(atlas.solid([CONFESSION_ANSWER[0] + 4, y + dy, width, 2], ORANGE));
+            }
+        }
+        atlas_text(atlas, font, label, CONFESSION_ANSWER[0] + 13, y, WHITE, out);
+    }
+}
 /// Draws a titled window with its rows, the cursor's row highlighted, and a footer.
 fn draw_rows(
     atlas: &Atlas,
@@ -464,7 +638,7 @@ impl Services {
                 cursor = Some(self.church.as_ref().map_or(0, |church| church.confirm));
                 footer.extend_from_slice(b"Enter: answer   X: back");
             }
-            Screen::Confession => return Some(self.confession_quads(atlas, font)),
+            Screen::Confession => return Some(self.confession_quads(atlas, font, party)),
             Screen::Bank => return Some(self.bank_quads(atlas, font, party)),
             Screen::Notice => {}
             Screen::Priest => {}
@@ -515,65 +689,82 @@ impl Services {
         out
     }
 
-    /// The Confession: the `str_ch` line through the game's layout, with the Yes/No rows of a
-    /// question under it (`func_ov003_02159d0c`; the window geometry is the field window's,
-    /// **[hypothesis]** like every facility screen).
-    fn confession_quads(&self, atlas: &Atlas, font: &Font<'_>) -> Vec<Quad> {
+    /// The Confession, in the DS's own layout (`func_ov003_02159d0c`): the `str_ch` line's
+    /// current page in the field's message window, the church's service list, the party's
+    /// status and the purse beside it, and the answer window over the list's right end on a
+    /// question's last page. The rectangles are the capture's measurements
+    /// (`CONFESSION_*`); the line's window is `crate::talk::WINDOW`.
+    fn confession_quads(&self, atlas: &Atlas, font: &Font<'_>, party: &Party) -> Vec<Quad> {
         let mut out = Vec::new();
-        atlas.window(WINDOW, crate::talk::FILL, &mut out);
         let Some((_, text)) = self.confession_line_text() else {
             return out;
         };
-        let lines = glyph_lines(font, text, WINDOW[2] - 2 * MARGIN[0]);
-        let asks = self
-            .confession
-            .as_ref()
-            .is_some_and(|state| state.step.asks());
-        // A question keeps the two bottom rows for Yes/No: its text starts one row higher and
-        // takes six lines, so 1015's second page ("Are you sure this is what you want?")
-        // is not cut by the answer rows.
-        let room = if asks { VISIBLE_ROWS - 1 } else { VISIBLE_ROWS };
-        let top = WINDOW[1] + MARGIN[1] + if asks { 14 } else { 20 };
-        for (index, line) in lines.iter().take(room).enumerate() {
-            let y = top + index as i32 * ROW;
-            atlas.text(line, WINDOW[0] + MARGIN[0], y, WHITE, &mut out);
+        let state = self.confession.as_ref();
+        let step = state.map_or(ConfessionStep::Greeting, |state| state.step);
+        let width = crate::talk::WINDOW[2] - 2 * crate::talk::TEXT_MARGIN[0];
+        let words = confession_words(text);
+        let pages = glyph_pages(font, &words, width);
+        let page = state.map_or(0, |state| state.page).min(pages.len() - 1);
+        if step.keeps_party() {
+            self.confession_list_quads(atlas, font, &mut out);
+            confession_status_quads(atlas, font, party, &mut out);
+            confession_purse_quads(atlas, font, party, &mut out);
         }
-        if asks {
-            let cursor = self.confession.as_ref().map_or(0, |state| state.choice);
-            let base = WINDOW[1] + WINDOW[3] - MARGIN[1] - 8 - 2 * ROW;
-            for (row, label) in [b"Yes".as_slice(), b"No".as_slice()].iter().enumerate() {
-                let y = base + row as i32 * ROW;
-                if row == cursor {
-                    atlas_text(atlas, font, b">", WINDOW[0] + MARGIN[0], y, WHITE, &mut out);
-                }
-                atlas_text(
-                    atlas,
-                    font,
-                    label,
-                    WINDOW[0] + MARGIN[0] + 12,
-                    y,
-                    WHITE,
-                    &mut out,
-                );
-            }
+        atlas.window(crate::talk::WINDOW, crate::talk::FILL, &mut out);
+        // The box holds three rows: a page that outgrew it leaves its last three, the state the
+        // DS's own scroll leaves the window in (`State::Scroll`, `dq9_core::talk`).
+        let lines = &pages[page];
+        let first = lines.len().saturating_sub(CONFESSION_ROWS);
+        for (row, line) in lines[first..].iter().enumerate() {
+            let y = crate::talk::WINDOW[1]
+                + crate::talk::TEXT_MARGIN[1]
+                + row as i32 * crate::talk::LINE_HEIGHT;
+            atlas.text(
+                line,
+                crate::talk::WINDOW[0] + crate::talk::TEXT_MARGIN[0],
+                y,
+                WHITE,
+                &mut out,
+            );
         }
-        let footer = if asks {
-            b"Enter/X: answer".as_slice()
+        if step.asks() && page + 1 == pages.len() {
+            confession_answer_quads(atlas, font, state.map_or(0, |state| state.choice), &mut out);
         } else {
-            b"Enter: continue".as_slice()
-        };
-        atlas_text(
-            atlas,
-            font,
-            footer,
-            WINDOW[0] + MARGIN[0],
-            WINDOW[1] + WINDOW[3] - MARGIN[1] - 8,
-            GREY,
-            &mut out,
-        );
+            // The line waits for a key (`MsgWin`'s wait arrow, `dq9-render`'s sprite at the
+            // message window's corner).
+            let (w, h) = atlas.arrow_size();
+            atlas.arrow(
+                crate::talk::WINDOW[0] + crate::talk::WINDOW[2] - 8 - w as i32,
+                crate::talk::WINDOW[1] + crate::talk::WINDOW[3] - 6 - h as i32,
+                &mut out,
+            );
+        }
         out
     }
-
+    /// The church's service list, up for the whole Confession and closed by 1090: its six
+    /// rows, the chosen one in the DS's orange.
+    fn confession_list_quads(&self, atlas: &Atlas, font: &Font<'_>, out: &mut Vec<Quad>) {
+        atlas.window(CONFESSION_LIST, crate::talk::FILL, out);
+        let Some(church) = &self.church else {
+            return;
+        };
+        for (row, service) in church.services.iter().enumerate() {
+            let y = CONFESSION_LIST[1] + 3 + row as i32 * 15;
+            if row == self.cursor {
+                out.push(atlas.solid(
+                    [CONFESSION_LIST[0] + 3, y - 1, CONFESSION_LIST[2] - 6, 14],
+                    ORANGE,
+                ));
+            }
+            let label = church
+                .messages
+                .get(&service.label())
+                .cloned()
+                .unwrap_or_else(|| format!("{service:?}").into_bytes());
+            let fitted = fit(font, &label, CONFESSION_LIST[2] - 14);
+            atlas_text(atlas, font, &fitted, CONFESSION_LIST[0] + 7, y, WHITE, out);
+        }
+    }
     /// The church in mode 2: the priest's line in the same window as a notice, no title and
     /// no menu; a key ends the visit (`func_ov003_0215af9c`, states 10 and 11).
     fn priest_quads(&self, atlas: &Atlas, font: &Font<'_>) -> Vec<Quad> {

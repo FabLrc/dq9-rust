@@ -345,6 +345,17 @@ fn confessing_writes_the_adventure_log_and_reloads_the_state() {
     let expected = app.save_state().expect("a state to write").0;
     open_confession(&mut app);
 
+    // 1010 holds a `<PAGE>`: its first page is the confess line and shows no answer window,
+    // so the first key leaves it for the page that asks (`ds-greeting-2.png` →
+    // `ds-greeting-question.png`).
+    app.service_button(Button::Confirm);
+    assert_eq!(
+        app.services.confession_line(),
+        Some(1010),
+        "the page key stays on the greeting"
+    );
+    assert!(!out.exists(), "a page key writes nothing");
+
     // Yes: the flow shows line 100 while the application writes.
     app.service_button(Button::Confirm);
     assert_eq!(app.services.confession_line(), Some(100), "the saving line");
@@ -410,6 +421,7 @@ fn the_confession_writes_the_live_look() {
     party.members[0].look = look.clone();
     app.party = party;
     open_confession(&mut app);
+    app.service_button(Button::Confirm); // 1010's second page
     app.service_button(Button::Confirm); // Yes: the write
     assert_eq!(app.services.confession_line(), Some(100));
 
@@ -470,7 +482,8 @@ fn refusing_the_log_writes_nothing_and_the_rest_ends_the_session() {
     let mut app = app_with_save(rom, Some(bytes.clone()));
     app.set_save_files(Some(input.clone()), Some(out.clone()));
     open_confession(&mut app);
-    // Greeting: No (row 1) → 1012.
+    // Greeting: its `<PAGE>` first, then No (row 1) → 1012.
+    app.service_button(Button::Confirm);
     app.service_button(Button::Down);
     app.service_button(Button::Confirm);
     assert_eq!(app.services.confession_line(), Some(1012));
@@ -480,7 +493,9 @@ fn refusing_the_log_writes_nothing_and_the_rest_ends_the_session() {
     app.service_button(Button::Down);
     app.service_button(Button::Confirm);
     assert_eq!(app.services.confession_line(), Some(1015));
-    // 1015 opens on No (the window's `param_2` is 1): Up is the Yes, ending the adventure.
+    // 1015 holds a `<PAGE>` too, then opens on No (the window's `param_2` is 1): Up is the
+    // Yes, ending the adventure.
+    app.service_button(Button::Confirm);
     app.service_button(Button::Up);
     app.service_button(Button::Confirm);
     assert_eq!(app.services.confession_line(), Some(1014));
@@ -517,14 +532,17 @@ fn a_refused_rest_asks_the_confession_again() {
     let mut app = app_with_save(rom, Some(container()));
     app.set_save_files(Some(input.clone()), Some(out.clone()));
     open_confession(&mut app);
-    app.service_button(Button::Down);
+    app.service_button(Button::Confirm); // 1010's second page
+    app.service_button(Button::Down); // No
     app.service_button(Button::Confirm); // 1012
     app.service_button(Button::Confirm); // 1013
     app.service_button(Button::Down);
     app.service_button(Button::Confirm); // 1015
+    app.service_button(Button::Confirm); // its second page
     app.service_button(Button::Confirm); // its initial row is No → 1016
     assert_eq!(app.services.confession_line(), Some(1016));
-    // 1016 is the question, not a page: Yes writes the log (100), no extra key first.
+    // 1016 is the question, not a page: its page first, then Yes writes the log (100).
+    app.service_button(Button::Confirm);
     app.service_button(Button::Confirm);
     assert_eq!(app.services.confession_line(), Some(100));
     assert!(out.exists(), "1016's Yes wrote the log");
@@ -571,9 +589,11 @@ fn the_confession_walks_the_roms_line_sequence() {
 
     let mut app = app_with_save(rom, Some(bytes.clone()));
     app.set_save_files(Some(input.clone()), Some(out.clone()));
-    // 1010 Yes → 100 (the write) → 1011 → 1013; Yes → 1090, and the visit is over.
+    // 1010's `<PAGE>`, then Yes → 100 (the write) → 1011 → 1013; Yes → 1090, and the visit
+    // is over.
     let recorded = walk(
         &[
+            (Button::Confirm, 1010),
             (Button::Confirm, 100),
             (Button::Confirm, 1011),
             (Button::Confirm, 1013),
@@ -584,10 +604,11 @@ fn the_confession_walks_the_roms_line_sequence() {
     app.service_button(Button::Confirm);
     assert!(!app.services.is_open(), "1090 ends the visit");
     assert!(!app.session_over);
-    // 1010 Yes → 100 → 1011 → 1013; No, and since the log was recorded (`0x59c`) it goes
-    // straight to 1014, then 110, which ends the session.
+    // 1010's page, Yes → 100 → 1011 → 1013; No, and since the log was recorded (`0x59c`) it
+    // goes straight to 1014, then 110, which ends the session.
     let rested = walk(
         &[
+            (Button::Confirm, 1010),
             (Button::Confirm, 100),
             (Button::Confirm, 1011),
             (Button::Confirm, 1013),
@@ -611,11 +632,14 @@ fn the_confession_walks_the_roms_line_sequence() {
     app.set_save_files(Some(input.clone()), Some(out.clone()));
     let refused = walk(
         &[
+            (Button::Confirm, 1010),
             (Button::Down, 1010),
             (Button::Confirm, 1012),
             (Button::Confirm, 1013),
             (Button::Down, 1013),
             (Button::Confirm, 1015),
+            (Button::Confirm, 1015),
+            (Button::Confirm, 1016),
             (Button::Confirm, 1016),
             (Button::Down, 1016),
             (Button::Confirm, 1012),
@@ -654,6 +678,7 @@ fn without_a_container_the_confession_refuses() {
     let mut app = app_with_save(rom, None);
     app.set_save_files(None, Some(out.clone()));
     open_confession(&mut app);
+    app.service_button(Button::Confirm); // 1010's second page
     app.service_button(Button::Confirm); // Yes: the write refuses
     assert_eq!(app.services.confession_line(), Some(100));
     app.service_button(Button::Confirm); // the reason replaces the saving line
@@ -681,6 +706,7 @@ fn confessing_without_save_out_writes_the_container_itself() {
     app.set_save_files(Some(input.clone()), None);
     let expected = app.save_state().expect("a state").0;
     open_confession(&mut app);
+    app.service_button(Button::Confirm); // 1010's second page
     app.service_button(Button::Confirm); // Yes
     let written = std::fs::read(&input).unwrap();
     assert_ne!(written, bytes, "the container was written");
@@ -718,6 +744,7 @@ fn a_real_save_confessed_over_changes_only_the_slot_it_updates() {
         "the loaded party holds live companions"
     );
     open_confession(&mut app);
+    app.service_button(Button::Confirm); // 1010's second page
     app.service_button(Button::Confirm); // Yes
     assert_eq!(app.services.confession_line(), Some(100));
     let written = std::fs::read(&out).expect("the Confession wrote the log");
@@ -783,7 +810,8 @@ fn cancelling_a_confession_question_answers_no() {
     };
     let mut app = app_with_save(rom, Some(container()));
     open_confession(&mut app);
-    app.service_button(Button::Cancel);
+    app.service_button(Button::Cancel); // 1010's second page
+    app.service_button(Button::Cancel); // the answer: X is No whatever the cursor
     assert_eq!(app.services.confession_line(), Some(1012));
     assert!(app.services.is_open(), "the visit goes on with 1013");
 }

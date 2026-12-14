@@ -54,10 +54,11 @@ sets `session_over`). Without `--save`
 there is no container: the entry says so in its own words and nothing is written. The lines, their
 initial rows and their order are in [`re/facility.md`](../re/facility.md), § "The Confession".
 
-Known limits: every facility screen is drawn in one window 248×184 at (4, 4) of the upper screen
-(`WINDOW`, `MARGIN` [12, 10], seven 18 px rows) — the DS keeps the field's own message window on
-the lower screen and the list beside it (§ "The Confession's screen" measures both, and issue #64
-lists what the port draws instead); the colours and the title/footer are **[hypothesis]**;
+Known limits: every facility screen except the Confession is drawn in one window 248×184 at
+(4, 4) of the screen the field does not use (`WINDOW`, `MARGIN` [12, 10], seven 18 px rows); the
+DS keeps the field's own message window on the lower screen and the list beside it, and the
+Confession now does the same (§ "The Confession's screen" measures both); the colours and the
+title/footer are **[hypothesis]**;
 vocation restrictions on equipment are not modelled; a field item used at full HP still spends
 the copy; the church's coffin line, Benediction's unequipping and the inn's guest lines are not
 modelled; buying or selling is one copy per command and a partial purchase is not offered; a
@@ -122,20 +123,41 @@ lines in the same order, the write one step earlier.
 the same visit, `port-out.sav` (`6bc818730032`), changes 126 and every one of them is one the DS
 changes too (the DS's 380 others are its live session's own field state).
 
-**What the port draws instead** (`port-*.png`, the same save and priest): one window at `WINDOW`
-[4, 4, 248, 184], on the upper screen in a two-screen layout (`draw.rs`,
+**What the port drew before** (`port-*.png`, the same save and priest): one window at `WINDOW`
+[4, 4, 248, 184], on the screen the field did not use (`draw.rs`,
 `screens.overlay_for(…).unwrap_or(screens.top)`), seven rows 18 px apart, text at x 16 — so the
-three-row window, the list, the status window and the purse are all gone. Both answers are rows of
-that window at x 16/28, y 134/152, and **no cursor is visible**: the marker is a `>` glyph
+three-row window, the list, the status window and the purse were all gone. Both answers were rows of
+that window at x 16/28, y 134/152, and **no cursor was visible**: the marker was a `>` glyph
 (`confession_quads`) and the game font draws `>` blank (`font-arrow.png`, `244470c07509`:
 `dq9re font --text ">Yes"` measures 21 px and inks only "Yes"), so `port-continue-no.png`
-(`cbc9906f04e5`) and `port-continue-question.png` (`b41da60f559c`) differ only in the animated field
-behind the window: the rows are the same pixels. `port-greeting.png` (`5f7bf51eab36`) also shows
+(`cbc9906f04e5`) and `port-continue-question.png` (`b41da60f559c`) differed only in the animated field
+behind the window: the rows were the same pixels. `port-greeting.png` (`5f7bf51eab36`) also showed
 1010's two pages at once, `port-saving.png` (`d44e19412d75`) 100, `port-recorded.png`
 (`9c48a6eb45a5`) 1011, `port-farewell.png` (`2fbc14670095`) 1090 and `port-resting.png`
 (`169e61c730d4`) 1014 in the same window, where the DS closes the list and then goes black;
-`port-power-off.png` (`f3ecabca43e7`) is 110. The cursor, the paged 1010 and the window are
+`port-power-off.png` (`f3ecabca43e7`) is 110. The cursor, the paged 1010 and the window were
 issue #64.
+
+**What the port draws now** (`build/evidence/church-confession-screen/`, the same demo save and
+priest, keys posted to the native window): `03greeting.png` (`aa77135dab`) is 1010's first page in
+the field's own message window (`talk.rs` `WINDOW` [2, 116, 252, 74]) at the bottom of the field's
+screen — the rectangle the DS measures at x 3–252, y 117–188 — with the six-row service list at
+x 153–246, y 15–110 (the chosen row orange), the party's status window at x 9–118, y 17–94 (a row
+a member: level, then HP and MP bars) and the purse at x 162–246, y 1–14 (`38754G`).
+`04question-yes.png` (`c32adf20cc`) is 1010's second page, "And would you permit me to record your
+works in the adventure log?", with the 38×42 answer window at x 215–252, y 73–114 over the list's
+right end and an **orange triangle** on Yes (a quad, the font's `>` being blank);
+`05question-no.png` (`f1614a7045`) is the same window with the cursor moved to No. The action key
+pages 1010 first (`03greeting` → `04question-yes`) and the answer window takes a key on the line's
+last page only, as the DS's own page wait does; the `*: ` style marker that opens each page is not
+drawn. The Confession is the one facility screen drawn on the field's own LCD, over the 3D view
+(`Services::draws_over_field`), so a two-screen layout shows it where the DS shows it; the other
+facility screens keep the screen the field does not use.
+
+Still different: the answer window's fill lets 10 % of the list it covers through (`talk::FILL`);
+the list cuts a label wider than its window ("Confession (Sav"); and a page taller than the
+window's three rows shows its last three (`CONFESSION_ROWS`) — the state the DS's scroll leaves
+the window in after typing, since the facility screens do not type.
 
 Controls here absorb the field's: `T` is "take a held item back" while a screen is open and the
 next time of day otherwise.

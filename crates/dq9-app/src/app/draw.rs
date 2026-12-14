@@ -612,8 +612,14 @@ impl App {
                 .flatten()
         {
             // The menu takes the screen the field does not use; a one-screen layout lays it
-            // over the field so that it stays visible.
-            let region = screens.overlay_for(mode, swapped).unwrap_or(screens.top);
+            // over the field so that it stays visible. The Confession is the exception: the DS
+            // draws its windows over the field's own lower screen, so it takes the field's
+            // region (`Services::draws_over_field`).
+            let region = if self.services.draws_over_field() {
+                field
+            } else {
+                screens.overlay_for(mode, swapped).unwrap_or(screens.top)
+            };
             self.talk.draw_screens(
                 &gpu.device,
                 &gpu.queue,

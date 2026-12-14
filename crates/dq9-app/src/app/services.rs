@@ -3,8 +3,10 @@
 //! `dq9_core::party` (the bag, held slots, equipment); this module is the application side:
 //! the ROM tables the windows read, the cursors and the transfer of what a command does into
 //! the party. The windows are laid out in the field message window's geometry
-//! (`crate::talk::WINDOW`) on the screen the field does not use; the real overlay's layout is
-//! not read, so every position here is a **[hypothesis]** (`docs/re/facility.md`).
+//! (`crate::talk::WINDOW`) on the screen the field does not use; that layout is a
+//! **[hypothesis]**, except the Confession's, measured on the DS (`docs/app/field-menu.md`,
+//! § "The Confession's screen": the list, the status window, the purse and the answer window
+//! beside the field's own message window, drawn on the field's screen).
 //!
 //! A talk line's `<INN=n>`, `<CHURCH=n>`, `<SHOP=n>` or `<BANK>` tag ([`crate::talk::ServiceTag`]) opens
 //! the screen of that number once the message window closes. The conversation's end is held
@@ -297,6 +299,13 @@ impl ConfessionStep {
             _ => 0,
         }
     }
+
+    /// The service list, the status window and the purse stay up for this line: the DS closes
+    /// them for 1090 (`ds-farewell.png`) and 1014/110 show on their own (`ds-resting.png`,
+    /// `ds-power-off.png`).
+    fn keeps_party(self) -> bool {
+        !matches!(self, Self::Farewell | Self::Resting | Self::PowerOff)
+    }
 }
 
 /// The Confession's state (`ov_003::02159d0c`'s fields `+0x580` and `+0x582`).
@@ -306,9 +315,48 @@ struct ConfessionState {
     /// The answer cursor: row 0 is Yes and row 1 No (`func_ov003_0215a740` pays on
     /// `iVar5 == 0`).
     choice: usize,
+    /// The `<PAGE>` of the line on show, from 0, and how many the line holds
+    /// ([`confession_pages`]). The question's window takes a key on the last page only: the
+    /// action key first leaves 1010's first page for the one that asks
+    /// (`ds-greeting-2.png` → `ds-greeting-question.png`).
+    page: usize,
+    pages: usize,
     /// What the application's write reported, kept until the "Saving adventure log" line is
     /// left. `None` until `Effect::Save` is answered.
     written: Option<Result<(), String>>,
+}
+
+/// The pages of a `str_ch` line: its `<PAGE>` breaks (`0xFF0C`/`0xFF0D`, the RAF `compile`
+/// reads them as tags) with the empty ones dropped. 1010, 1015 and 1016 hold one break; 1011
+/// ends with a marker that leaves no page of its own — the key that ends it goes on with the
+/// flow, it does not show an empty page. A marker at the start or two in a row leaves none
+/// either.
+fn confession_pages(text: &[u8]) -> usize {
+    use dq9_formats::message::{self, Token};
+    let mut pages = 0;
+    let mut open = false;
+    for token in message::compile(text) {
+        match token {
+            Token::Control {
+                code: 0xFF0C | 0xFF0D,
+                ..
+            } => {
+                if open {
+                    pages += 1;
+                    open = false;
+                }
+            }
+            Token::Text(bytes) => {
+                open |= bytes.iter().any(|byte| !byte.is_ascii_whitespace());
+            }
+            // A line break or another tag: a row or no text, never a page.
+            Token::NewLine | Token::Control { .. } => {}
+        }
+    }
+    if open {
+        pages += 1;
+    }
+    pages.max(1)
 }
 
 /// What the equipment screen and the church read from an item's record (`itemdt_*`).
@@ -383,6 +431,15 @@ impl Services {
     /// The menu is showing (the field must not move).
     pub fn is_open(&self) -> bool {
         self.screen != Screen::Closed
+    }
+
+    /// Whether the screen is drawn on the field's own LCD, over the 3D view, rather than on the
+    /// screen the field does not use. The Confession is the DS's own lower-screen layout: its
+    /// line is the field message window and the list, status and purse sit over the field
+    /// (`docs/app/field-menu.md`, § "The Confession's screen"); every other facility screen
+    /// keeps the port's separate screen.
+    pub fn draws_over_field(&self) -> bool {
+        self.screen == Screen::Confession
     }
 
     /// Closes whatever is open; the application then ends the facility conversation.
@@ -1013,6 +1070,8 @@ impl Services {
                                 self.confession = Some(ConfessionState {
                                     step: ConfessionStep::Greeting,
                                     choice: 0,
+                                    page: 0,
+                                    pages: self.confession_page_count(ConfessionStep::Greeting),
                                     written: None,
                                 });
                                 self.screen = Screen::Confession;
@@ -1187,13 +1246,24 @@ impl Services {
     }
 
     /// One key on the Confession: the question steps move the Yes/No cursor and take the
-    /// answer, the others are pages (`ov_003::02159d0c`).
+    /// answer, the others are pages (`ov_003::02159d0c`). The line's own `<PAGE>` wait comes
+    /// first: a key on 1010's first page leaves for the second, where the question's window is
+    /// drawn (`ds-greeting-2.png` → `ds-greeting-question.png`).
     fn confession_press(&mut self, button: Button) -> Effect {
         let Some(confession) = self.confession.clone() else {
             // The state went away with its church: nothing is left to show.
             self.close();
             return Effect::None;
         };
+        if confession.page + 1 < confession.pages {
+            // The message window's page wait takes any key (`Dialogue`'s `leaves_wait`:
+            // `advance || confirm || cancel || up || down`), so the answer window sees no key
+            // before the line's last page.
+            if let Some(state) = &mut self.confession {
+                state.page += 1;
+            }
+            return Effect::None;
+        }
         if confession.step.asks() {
             match button {
                 Button::Up | Button::Down => {
@@ -1215,6 +1285,14 @@ impl Services {
         } else {
             Effect::None
         }
+    }
+
+    /// The pages of a step's line ([`confession_pages`] over the `str_ch` words).
+    fn confession_page_count(&self, step: ConfessionStep) -> usize {
+        self.church
+            .as_ref()
+            .and_then(|church| church.messages.get(&step.line()))
+            .map_or(1, |text| confession_pages(text))
     }
 
     /// The answer a question step takes: Yes is the first row (`func_ov003_0215a740` pays on
@@ -1239,9 +1317,12 @@ impl Services {
             (ConfessionStep::Rest, false) => ConfessionStep::Retry,
             _ => step,
         };
+        let pages = self.confession_page_count(next);
         if let Some(state) = &mut self.confession {
             state.step = next;
             state.choice = next.first_row();
+            state.page = 0;
+            state.pages = pages;
         }
         // `ov_003::02159d0c` substate 2: the greeting's Yes shows 100 ("Saving adventure
         // log") and fires the confession trigger while `Save_WriteStep` writes the slot.
@@ -1307,8 +1388,11 @@ impl Services {
             | ConfessionStep::Rest
             | ConfessionStep::Retry => step,
         };
+        let pages = self.confession_page_count(next);
         if let Some(state) = &mut self.confession {
             state.step = next;
+            state.page = 0;
+            state.pages = pages;
         }
         Effect::None
     }

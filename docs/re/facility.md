@@ -402,15 +402,33 @@ session"). The port decisions, documented rather than silent:
   link-session variants (1018/1017), and the jingle 60 — no facility code path plays jingles
   (only event scripts do), and the cures' 59 is not played either.
 
+The line is drawn in the DS's own lower-screen layout (`church-confession-screen`): the field's
+message window (`talk.rs` `WINDOW`, measured on the DS at x 3–252, y 117–188) for the words, the
+church's service list at x 153–246, y 15–110 with the chosen row orange, the party's status at
+x 9–118, y 17–94 (a row a member: level and HP/MP bars) and the gold at x 162–246, y 1–14; the
+answer window is 38×42 at x 215–252, y 73–114 over the list's right end, its cursor an orange
+quad (the game font draws `>` blank). It is the one facility drawn on the field's screen, over
+the 3D view (`Services::draws_over_field`), as the DS does; the other facility screens keep the
+screen the field does not use. A `<PAGE>` is the message window's own page wait: a key shows the
+next page and the answer window takes a key on the last page only (`ds-greeting-2.png` →
+`ds-greeting-question.png`), so the greeting costs two keys before its Yes; 1011's trailing
+marker leaves no empty page. The `*: ` style marker that opens each page is not drawn. A page
+taller than the window's three rows shows its last three — the state the DS's own scroll leaves
+the window in after typing, facility screens having no typing animation.
+
 Tests: `app/facility/tests.rs` drives the flow through the real church on the ROM — the exact
-line sequence, the initial rows (1015 opens on No, its Enter answers No), the post-write 1013
+line sequence (a page key before each question's answer), the initial rows (1015 opens on No,
+its Enter answers No), the post-write 1013
 No going to 1014 without 1015, Yes writing a file whose reload equals the state the run held
 and leaving `--save` byte for byte with slot 1 proved equal to slot 0's mirror, No writing
 nothing and ending the session, 1015's No asking with 1016, X answering No, the refusal without
 a container naming `--save`, and the container itself replaced when no `--save-out` is named,
-still reloading. Evidence: `build/evidence/v3-save-menu/` — the flow log `confession.log`
+still reloading. `app/services/tests.rs` pins the pages (the key sequence and the page count the
+keys read against the one the window lays out), the DS rectangles and the visible answer cursor.
+Evidence: `build/evidence/v3-save-menu/` — the flow log `confession.log`
 (`dc81ea6db300`), the write's byte ranges `confession-diff.txt` (`ddfd2b93169a`), the numbers
-and words `message-ids.txt` (`11c227fbdac6`) and the whole file `str_ch0.txt` (`9e8411c6ede4`).
+and words `message-ids.txt` (`11c227fbdac6`) and the whole file `str_ch0.txt` (`9e8411c6ede4`) —
+and the drawing on both sides in `docs/app/field-menu.md`, § "The Confession's screen".
 
 ## The bank — `data/bin/menu/str_bank.gp2`
 

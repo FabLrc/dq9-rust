@@ -9,6 +9,7 @@ use super::*;
 use crate::talk::ServiceTag;
 use dq9_core::battle::Random;
 use dq9_core::party::{BAG_CAPACITY, Bag, Party};
+use dq9_render::ui::{Atlas, Image, Quad};
 
 fn party() -> Party {
     let mut party = Party::new_game();
@@ -1314,4 +1315,299 @@ fn stornoways_weapon_shop_refuses_a_full_stack_poor_gold_and_a_full_bag() {
             .map(|notice| notice.text.as_slice()),
         Some(b"BagFull".as_slice())
     );
+}
+
+/// The message font of the ROM and an atlas of synthetic border pieces: enough to turn the
+/// Confession's text and windows into quads. The art is not what a test checks, the geometry
+/// is (`docs/app/field-menu.md`, § "The Confession's screen").
+#[cfg(not(target_arch = "wasm32"))]
+fn ui(rom: &'static [u8]) -> (dq9_formats::Font<'static>, Atlas) {
+    use dq9_formats::font::FontId;
+    let parsed = nds_rom::Rom::parse(rom).expect("the ROM");
+    let info = parsed
+        .file_by_path("data/pack_lv5/fi_me.bin")
+        .expect("the message font's info");
+    let data = parsed
+        .file_by_path("data/pack_lv5/fd_me.bin")
+        .expect("the message font's data");
+    let font = dq9_formats::Font::parse(info, data, FontId::Message).expect("the message font");
+    let piece = |value: u8| Image {
+        width: 8,
+        height: 8,
+        rgba: vec![value; 8 * 8 * 4],
+    };
+    let pieces: [Image; 8] = std::array::from_fn(|index| piece(index as u8 + 1));
+    let arrow = Image {
+        width: 16,
+        height: 16,
+        rgba: vec![9; 16 * 16 * 4],
+    };
+    let atlas = Atlas::build(&font, &pieces, &arrow);
+    (font, atlas)
+}
+
+/// The church's Confession screen with its first question on show (1010's last page): the
+/// service opens on the church list, whose first row is the Confession, and one key leaves
+/// the greeting's first page for the one that asks.
+#[cfg(not(target_arch = "wasm32"))]
+fn confession_asking(rom: &'static [u8]) -> (Services, Party) {
+    let mut party = self::party();
+    // The DS's status window holds the party: four members for its four rows.
+    while party.members.len() < 4 {
+        let member = party.members[0].clone();
+        party.members.push(member);
+    }
+    let mut clock = DayClock::new(0.0, true);
+    let mut rng = Random::new(1);
+    let mut services = Services::default();
+    services
+        .open(ServiceTag::Church(1), rom, &mut party, &clock)
+        .expect("str_ch0");
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(services.confession_line(), Some(1010));
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    (services, party)
+}
+
+/// `str_ch0`'s 1010 holds a `<PAGE>` (`build/evidence/v3-save-menu/str_ch0.txt`): the key on
+/// its first page leaves for the second, where the question is, and only then does a key
+/// answer — and Yes is the write (`ov_003::02159d0c`; `ds-greeting-2.png` →
+/// `ds-greeting-question.png`). 1011's trailing marker leaves one page, not two.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_confession_greeting_pages_before_the_answer() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipping: DQ9_ROM missing");
+        return;
+    };
+    let mut party = self::party();
+    let mut clock = DayClock::new(0.0, true);
+    let mut rng = Random::new(1);
+    let mut services = Services::default();
+    services
+        .open(ServiceTag::Church(1), rom, &mut party, &clock)
+        .expect("str_ch0");
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    let confession = services.confession.as_ref().expect("the Confession");
+    assert_eq!((confession.page, confession.pages), (0, 2));
+    let effect = services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(effect, Effect::None, "the page key writes nothing");
+    assert_eq!(services.confession_line(), Some(1010), "still the greeting");
+    let confession = services.confession.as_ref().expect("the Confession");
+    assert_eq!((confession.page, confession.pages), (1, 2));
+    // The question's own key takes the answer: the first row is Yes.
+    let effect = services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(effect, Effect::Save);
+    assert_eq!(services.confession_line(), Some(100));
+
+    let bytes = super::tables::archive_member(rom, "data/scenario/str_ch0.gp2", "str_ch0_en.nat")
+        .expect("the European str_ch0");
+    let church =
+        dq9_formats::facility::inn_church::Church::parse(&bytes).expect("the church table");
+    let pages = |line: u16| confession_pages(church.message(line).expect("the line"));
+    assert_eq!(pages(1010), 2, "the greeting's `<PAGE>`");
+    assert_eq!(pages(1015), 2, "the rest's question");
+    assert_eq!(pages(1016), 2, "the greeting's words again");
+    assert_eq!(pages(1011), 1, "a trailing `<PAGE>` shows no empty page");
+}
+
+/// The page count the keys read (the raw tags) equals the pages the window lays out (the ops
+/// of `prepare`): a mismatch would page past what is drawn.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_confession_page_count_matches_the_drawn_pages() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipping: DQ9_ROM missing");
+        return;
+    };
+    let bytes = super::tables::archive_member(rom, "data/scenario/str_ch0.gp2", "str_ch0_en.nat")
+        .expect("the European str_ch0");
+    let church =
+        dq9_formats::facility::inn_church::Church::parse(&bytes).expect("the church table");
+    let (font, _) = ui(rom);
+    let width = crate::talk::WINDOW[2] - 2 * crate::talk::TEXT_MARGIN[0];
+    for line in [100u16, 110, 1010, 1011, 1012, 1013, 1014, 1015, 1016, 1090] {
+        let text = church.message(line).expect("the Confession's line");
+        let drawn = super::draw::glyph_pages(&font, text, width).len();
+        assert_eq!(confession_pages(text), drawn, "line {line}");
+    }
+}
+
+/// The Confession's windows are the DS's own (`geometry.txt`): the field message window
+/// (`talk.rs` `WINDOW` [2, 116, 252, 74]) for the line, the service list at (153, 15), the
+/// status window at (9, 17) and the purse at (162, 1) — not the facility screens' 248×184
+/// window at (4, 4), and the old answer rows inside it are gone.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_confession_draws_the_ds_windows() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipping: DQ9_ROM missing");
+        return;
+    };
+    let (services, party) = confession_asking(rom);
+    let (font, atlas) = ui(rom);
+    let quads = services
+        .quads(&atlas, &font, &party)
+        .expect("the Confession screen");
+    let window_fill = |rect: [i32; 4]| {
+        [
+            (rect[0] + 2) as f32,
+            (rect[1] + 2) as f32,
+            (rect[2] - 4) as f32,
+            (rect[3] - 4) as f32,
+        ]
+    };
+    let fill = |rect: [i32; 4]| {
+        quads
+            .iter()
+            .any(|quad| quad.dst == window_fill(rect) && quad.color == crate::talk::FILL)
+    };
+    // x 3–252, y 117–188 measured: the field's message window frame [2, 116, 252, 74].
+    assert!(fill([2, 116, 252, 74]), "the line window");
+    // x 153–246, y 15–110; x 9–118, y 17–94; x 162–246, y 1–14.
+    assert!(fill([153, 15, 94, 96]), "the service list");
+    assert!(fill([9, 17, 110, 78]), "the status window");
+    assert!(fill([162, 1, 85, 14]), "the purse");
+    // x 215–252, y 73–114, on the question's last page.
+    assert!(fill([215, 73, 38, 42]), "the answer window");
+    assert!(
+        !fill([4, 4, 248, 184]),
+        "the facility screens' one big window is not the Confession's"
+    );
+
+    // The list draws the church's six labels with the chosen row marked, and the status
+    // window a bar row a member: their quads' anchors are inside the DS rectangles.
+    let in_rect = |x: f32, y: f32, rect: [i32; 4]| {
+        x >= rect[0] as f32
+            && x < (rect[0] + rect[2]) as f32
+            && y >= rect[1] as f32
+            && y < (rect[1] + rect[3]) as f32
+    };
+    let mut list_rows = 0;
+    let mut status_rows = 0;
+    for quad in &quads {
+        if !in_rect(quad.dst[0], quad.dst[1], [153, 15, 94, 96]) {
+            if quad.color == [0.08, 0.08, 0.12, 0.85]
+                && in_rect(quad.dst[0], quad.dst[1], [9, 17, 110, 78])
+            {
+                status_rows += 1;
+            }
+            continue;
+        }
+        if quad.color == [0.95, 0.55, 0.1, 0.95] && quad.dst[2] == 88.0 {
+            list_rows += 1;
+        }
+    }
+    assert_eq!(list_rows, 1, "one chosen service row in the DS's orange");
+    // Four members, each an HP and an MP track.
+    assert_eq!(status_rows, 8, "the status window's bars");
+}
+
+/// The answer cursor is a visible quad, the DS's orange arrow, not the font's `>` (which the
+/// game font draws blank: `dq9re font --text ">Yes"` inks only "Yes"). It sits on the
+/// question's window only on the line's last page, and moves with the choice.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_confession_answer_cursor_is_a_visible_quad() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipping: DQ9_ROM missing");
+        return;
+    };
+    let (mut services, party) = confession_asking(rom);
+    let (font, atlas) = ui(rom);
+    let orange = [0.95, 0.55, 0.1, 0.95];
+    let marker = |services: &Services, party: &Party| -> Vec<f32> {
+        let quads = services
+            .quads(&atlas, &font, party)
+            .expect("the Confession screen");
+        quads
+            .iter()
+            .filter(|quad| quad.color == orange && quad.dst[0] >= 215.0 && quad.dst[0] < 253.0)
+            .map(|quad| quad.dst[1])
+            .collect()
+    };
+    let yes = marker(&services, &party);
+    assert!(!yes.is_empty(), "the Yes row's cursor is drawn");
+    assert!(yes.iter().all(|y| (81.0..=93.0).contains(y)), "{yes:?}");
+    let mut clock = DayClock::new(0.0, true);
+    let mut rng = Random::new(1);
+    let mut party = party;
+    services.press(Button::Down, &mut party, &mut rng, &mut clock);
+    let no = marker(&services, &party);
+    assert!(!no.is_empty(), "the No row's cursor is drawn");
+    assert!(
+        no.iter().all(|y| (101.0..=113.0).contains(y)),
+        "the cursor moved a row: {no:?}"
+    );
+}
+
+/// 1010's two pages are drawn one at a time: page 1's glyphs are not in page 2's quads, and
+/// the answer window appears only on the last page.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_confession_draws_one_page_at_a_time() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipping: DQ9_ROM missing");
+        return;
+    };
+    let mut party = self::party();
+    let mut clock = DayClock::new(0.0, true);
+    let mut rng = Random::new(1);
+    let mut services = Services::default();
+    services
+        .open(ServiceTag::Church(1), rom, &mut party, &clock)
+        .expect("str_ch0");
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    let (font, atlas) = ui(rom);
+    let text = services
+        .confession_line_text()
+        .expect("the greeting")
+        .1
+        .to_vec();
+    let width = crate::talk::WINDOW[2] - 2 * crate::talk::TEXT_MARGIN[0];
+    let pages = super::draw::glyph_pages(&font, &super::draw::confession_words(&text), width);
+    assert_eq!(pages.len(), 2, "1010's two pages");
+    let rows = |page: usize| -> Vec<Quad> {
+        let mut quads = Vec::new();
+        for (row, line) in pages[page].iter().enumerate().take(3) {
+            atlas.text(
+                line,
+                crate::talk::WINDOW[0] + crate::talk::TEXT_MARGIN[0],
+                crate::talk::WINDOW[1]
+                    + crate::talk::TEXT_MARGIN[1]
+                    + row as i32 * crate::talk::LINE_HEIGHT,
+                [1.0; 4],
+                &mut quads,
+            );
+        }
+        quads
+    };
+    let answer = |services: &Services, party: &Party| {
+        services
+            .quads(&atlas, &font, party)
+            .expect("the Confession screen")
+            .iter()
+            .any(|quad| quad.dst == [217.0, 75.0, 34.0, 38.0] && quad.color == crate::talk::FILL)
+    };
+    let first = services.quads(&atlas, &font, &party).expect("the screen");
+    assert!(
+        rows(0).iter().all(|quad| first.contains(quad)),
+        "page 1's glyphs are drawn"
+    );
+    assert!(
+        rows(1).iter().any(|quad| !first.contains(quad)),
+        "page 2's glyphs are not drawn with page 1's"
+    );
+    assert!(!answer(&services, &party), "page 1 shows no answer window");
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    let second = services.quads(&atlas, &font, &party).expect("the screen");
+    assert!(
+        rows(1).iter().all(|quad| second.contains(quad)),
+        "page 2's glyphs are drawn"
+    );
+    assert!(
+        rows(0).iter().any(|quad| !second.contains(quad)),
+        "page 1's glyphs are gone"
+    );
+    assert!(answer(&services, &party), "page 2 shows the answer window");
 }
