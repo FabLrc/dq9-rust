@@ -38,10 +38,13 @@ differing from the event (1520 → `ev01515`) **["?" fields unknown]**.
 
 ## Functions
 
-A `0x38`-byte record `[code, ?, frame slots, parameters, zeros…]` is
+A `0x38`-byte record `[code, 0, frame slots, parameters, zeros…]` is
 followed by its code: `record + 0x38 == base + code` for every reached
-function (check `event_scripts_decode`). On call (`ov_017::021d4af8`), the last
-`parameters` stack values become the first frame slots, the
+function (check `event_scripts_decode`). The second word is reserved zero: `Stb_Call`
+(`ov_017::021d4af8`), `Stb_Start` and `Stb_Return` read only `+0`, `+8` and `+0xc`, and the
+word is zero in all 1,282 routine records of the 54 chapter-2 scripts
+(`build/evidence/re-trigger-stb-ch2/routine-headers.txt`, `8c5b1bd609ff`).
+On call (`ov_017::021d4af8`), the last `parameters` stack values become the first frame slots, the
 others are zeroed. Constant strings (animation names `stand`, `walk`…,
 Shift-JIS markers) are stored between functions: `Script::parse` only decodes
 code reached from the entries (jumps and calls followed), like the interpreter.
@@ -69,11 +72,11 @@ float (the integer is converted), otherwise the interpreter stops with an error
 | 0x13 | call of the function whose record is at `base + b` |
 | 0x14 | pops `a` values and passes them to a debug output |
 | 0x15 | native call: pops `a` values, the first is the native number |
-| 0x16 | nothing at run time; `a` = 0 at loop head, 1 at its exit in the observed functions **[exact meaning unknown]** |
+| 0x16 | nothing at run time: the interpreter's case is empty and reads neither operand (`ov_017::021d4e38`); `a` is a compiler annotation never consumed — 0/1 at a small routine's loop head/exit, 2–50 labelling the branch regions of large scenes (526 occurrences, operands 0–50, over the 54 chapter-2 scripts) **[opaque compiler label]** |
 | 0x17 | suspends the script until the next frame (resumes at the next instruction) |
 | 0x18 / 0x19 / 0x1a | bitwise and / or, logical not (integers) |
 | 0x1b | end of script |
-| 0x1c | increments `+0x50` and resumes after a suspension **[meaning unknown]** |
+| 0x1c | a skipped region's terminator: increments `+0x50`, and only when the skip word `+0x40` is set clears it, advances one instruction and suspends; otherwise it falls through like 0x16. `+0x50` is zeroed by `Stb_Start` and read nowhere in the corpus; no op 0x1c occurs in the 54 chapter-2 scripts **[inert counter]** |
 | 0x1d / 0x1e | sine / cosine |
 
 Variable scopes (`b` of ops 1 and 2): 1 frame slot, 2 slot `a + popped integer`,
@@ -135,8 +138,14 @@ Summary of the five most frequent natives (EU ROM, cloned USA source, wiki):
   the handler sets mask `1` of `Object3D::flags_`, i.e. `OBJECT3D_FLAG_HIDDEN`
   (USA source `Object3D.cpp`). It is not a "polled" predicate: it writes nothing through
   an address. 201 acts on the same bit by character identifier.
-- **571**: same slots, mask `0x10` of `flags_` (bit 4, no reader in the USA source)
-  and bit `0x40` of a placement. Always called with 570; meaning **[unknown]**.
+- **571**: same slots, mask `0x10` of `Object3D::flags_` — the **"no blob shadow"** bit:
+  `b = 0` sets it, `b≠0` clears it (`ov_001::02161524`, `EnableFlag/DisableFlag(0x10)`), and
+  its three EU readers — `func_ov017_0218dba0` (Character_DrawShadow), `ov_017::02195bbc`,
+  `ov_017::021973e8` — skip `MaybeGetShadowSource`/`GetRadius` and the submission
+  `func_0208f87c` when it is set. The handler also sets/clears bit `0x40` of a type-2
+  placement, whose reader is still `[unknown]`. Always called with 570; 175 calls in the 53
+  chapter-2 scripts of stage 2.1-6 (`build/evidence/re-trigger-stb-ch2/report.md`). The port
+  draws no blob shadows: no rendered effect.
 
 None of these five natives is marked `port:`.
 
@@ -180,8 +189,9 @@ of a division by zero on the DS (the `_s32_div_f` routine is not analysed); **[h
 
 The interpreter is a resumable machine: `Vm::run` stops at `yield` (0x17) and restarts at
 the next instruction, like `Stb_Resume`. Operations 0x10 to 0x12, 0x15 and 0x17 have no
-effect while word `+0x40` is set (`Vm::set_skip`); op 0x1c clears it and
-suspends. No code sets `+0x40` outside the interpreter in what has been read:
+effect while word `+0x40` is set (`Vm::set_skip`); op 0x1c clears it and suspends when it is
+set, and does nothing otherwise. No code sets `+0x40` outside the interpreter in what has
+been read:
 **[hypothesis]** it is a cutscene skip (the skip test `ov_001::02156858` moves
 `EventState_Run` to state 0xe and sets `+0x15c`, read by native 595). Not used by
 the application.
@@ -482,10 +492,14 @@ loaded map (`*func_02012fe4() != uRam020ae88c`, return).
 - Palette of 238: modes 1 and 2 are not observed; objects of 809 and shadows of 581/582
   **[hypothesis]**.
 - Nature (30 Hz or 60 Hz) of `currentNumTicks_`: [hypothesis] VBlank, not demonstrated.
-- Meaning of op 0x16, of op 0x1c and of the second word of function records.
+- Resolved on the chapter-2 slice: op 0x16 (an opaque compiler region label; the
+  interpreter's case is empty), op 0x1c (a skipped region's terminator; `+0x50` is read
+  nowhere), the routine record's second word (reserved zero, unread) and native 571 (the
+  "no blob shadow" flag, its EU readers found). What the compiler encoded in 0x16's word is
+  not recoverable from the ROM, and the skip word `+0x40` still has no writer in the corpus.
 - Unknown fields of the event lists.
 - Caller of entry 200 and origin of `+0x40` (skip) in the event task.
 - Door 584: area low nibble (sound index 200–204) not read, sliding branch (bit
-  `0x20`) and reverse direction not modelled. 571 remains unidentified (bit `0x10` without reader,
-  no established visible effect); 839 (`+0x265`) does not appear in the prologue (only
+  `0x20`) and reverse direction not modelled. The placement bit `0x40` written by 571 has no
+  reader; 839 (`+0x265`) does not appear in the prologue (only
   `ev28920`) and is therefore not driven in v0.1.

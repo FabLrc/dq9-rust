@@ -38,8 +38,8 @@ file order.
 The quest manager starts with five blocks of `0x1c` bytes:
 `[chapter, step, sub-step, flags 0 (13 bytes, +3), flags 1 (12 bytes, +0x10)]`.
 Byte `+0x332` selects the current block; `FUN_02064ba8` sets it from the room on
-entering a map then copies its progress into the save (`+0x5cb0..+0x5cb8`,
-`Save_Chapter`…):
+entering a map then copies its progress into the save (`+0x5cb0..+0x5cbc`,
+`Save_Chapter`…: the fourth word is the Story So Far page, § "Action `0xc5`"):
 
 | Track | Rooms (maps) |
 |---|---|
@@ -368,7 +368,7 @@ wireless sync, HP) are ignored.
 | 0xbb | manager `+0x2ca` = 0 (condition 0x49) | 7 |
 | 0xbc | value `high` of the entry of quest `arg`: = / + (cap 0xffff) / − (floor 0) `low` depending on operand 1 | 29 |
 | 0xbe / 0xbf | random log values; **stops** the list if the quest is not there | 0 |
-| 0xc5 | save `+0x5cbc` = `arg` **[meaning unknown]** | 178 |
+| 0xc5 | **Story So Far page**: stores `arg` as the fourth Progress word (`GameState+0x5cbc`, setter `func_02010810`, getter `func_0201081c`) and clears 40 bytes at `GameState+0x75a8` when it changes; the overlay-4 Y screen draws page `arg` of `str_ol` (1000 in a session). See "Action `0xc5`" | 178 |
 | 0xcb | revives members at 0 HP: max HP (`arg` = 0), half (1) or 1 | 2 |
 | 0xcc | the guest leaves: `Guest_Dismiss` (`ov_017::02191484`) clears character-table slot `0xce` | 6 |
 | 0xcd | a guest joins for `arg` above 0 (`Guest_Start`, `ov_017::021913d0`): the load task registers slot `0xce` once its two ROM loads are done; `Cast_Rebuild` re-queues it after `Cast_ClearNpcs` cleared the slot (`ov_017::021a2fa0+444`) | 8 |
@@ -598,6 +598,31 @@ predicate (`func_0202c508`, `0x0202c518`) is true, `Flags_Set(g_QuestManager, +0
 *(u32*)0x02063008)`; the word read in RAM is **0x113a**. In solo the runtime is host: the
 predicate is considered true. The end trigger of `21596` runs it with argument 0, which
 gives **4410** at frame 21137, together with 337 and 1461.
+
+### Action `0xc5`: Story So Far page
+
+**Found** in `Trig_RunAction` (`0x02061c14`, case `0x61` = code `0xc5`): the action reads
+`func_0201081c` (getter of save `+0x5cbc`, `0x0201081c`), and if the current value differs
+from its argument clears 40 bytes at `GameState+0x75a8` (`memset(iVar13 + 0x75a8,0,0x28)`),
+then writes the argument through the setter `func_02010810` (`0x02010810`) and returns 1.
+`Save_UnpackProgress` (`0x020a9a60`) restores the fourth Progress word through the same
+setter, and `Save_Serialize` (`0x020a9ec8`) writes the four words (chapter, step, sub-step,
+this one) into the Progress block.
+
+The value is the **Story So Far page**: the story screen's handler `ov_004::0216aaec` reads
+`func_0201081c`, forces **1000** when a session runs (`func_0202c540` non-zero) and passes
+the word to `func_02072a68` on the `str_ol` text object (resource 402). The page table
+confirms the range: the 178 `0xc5` actions of the 76 trigger files take exactly the values
+1..148 **minus 94 and 137** (`build/evidence/re-trigger-stb-ch2/c5-args.txt`,
+`db2173c5d679`), and `data/scenario/str_ol.gp2` holds 148 tag-`0x67` pages numbered 1..148
+**minus 137**, plus 1000 (`str_ol_en.txt`, `65fec6d63bfb`; `pages.txt`, `a1b1f2a82689`).
+On the chapter-2 route the action raises the page at each beat: 6 after event 2210 (2.2.1),
+7 at 2.2.2, 8 at 2.3, 9 at 2.4, 10 on the Hexagoon loss (event 16), 11 on its win, 12 at
+2.6.1, 13 at 2.6.2, 14 at 2.7 and 15 on arrival at 6401 (`all-triggers.txt`, `68153327db62`).
+
+Still `[unknown]`: who reads the 40 bytes at `GameState+0x75a8` cleared on a page change (no
+reader in the corpus; the wiki's continue-screen comment group is not established here), and
+the session-mode branches that refresh the timestamps (`func_020ac4f8`).
 
 ### Remaining unknowns
 
