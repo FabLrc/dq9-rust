@@ -3,13 +3,12 @@
 The ending's credits: the roll of `data/evspt_lv5/staffroll.bin`, scrolled once and then standing,
 entered when the story reaches its last scene. Data, timing and display are read from the ROM
 (`crates/dq9-formats/src/staffroll.rs`, `crates/dq9-app/src/app/credits.rs`). The multi-agent
-source facts (overlay numbering, timing formula, layout) are the wiki's
-[`tools/wiki/Staff-Roll.md`](../../tools/wiki/Staff-Roll.md), re-checked on the EU file and the
-corpus.
+source facts (overlay numbering, timing formula, layout) are the wiki's `tools/wiki/Staff-Roll.md`
+(git-ignored checkout), re-checked on the EU file and the corpus.
 
 The roadmap names overlay 27 `sub_staffroll`; the roll's own code (the tagged-table runner,
 the placement and the scroll) is in the corpus's **overlay 28** (`ov_028::021d98e0`,
-`021d9208`, `021d942c`), whose roadmap row is still "unidentified". Overlay 27
+`021d9208`, `021d942c`), whose name is not established and whose roadmap row now records it. Overlay 27
 (`021d8c94`…) manages the ending scene's sixteen character actors (models, motions, slots), not
 the text roll.
 
