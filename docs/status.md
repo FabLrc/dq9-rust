@@ -24,8 +24,9 @@ native 571), the field's confirmed loader-0 map screen, the DS shop purchase/sal
 the field formation/alpha wiring and the battle's live-status write-back, the Confession's trigger/jingle,
 the ending credits roll, the real `<QES>`/`<EXC>` balloon lines and the save-loaded trigger table, the
 Confession screen's three DS-measured defects, the next shop (Stornway's weapon shop, `shop 0`), a refreshed
-unknown-marker index, the REA/Linux raw-ARM notes, and the NitroSDK classification. **Model policy:
-DeepSeek only** (user decision 2026-12-13; no Anthropic models).
+unknown-marker index, Zoom (`92e3b44`), the DS capture of the real balloon line (`daf8526`), the REA/Linux
+raw-ARM notes, and the NitroSDK classification. **Model policy: DeepSeek only** (user decision 2026-12-13;
+no Anthropic models).
 
 ## Integrated on main (every batch passed `verify.ps1 -RequireRom`)
 
@@ -33,9 +34,9 @@ DeepSeek only** (user decision 2026-12-13; no Anthropic models).
 |---|---|
 | Title, creation, saving | title 7ab28ae; creation b13104c + e834c4f; suspend 4f084cb + 0752ab0 + 8e357ae; appearance 33694a6 |
 | Battle | `v4-` needle a1e5755, metal 025228f, family d2893c1, buff 71022a0, tension 34d7123, psyche 3971480, gone targets 4e6d99d; damage handlers 2d83815; party tactics fede384; companions ed9b711; needle rider 20 c84e220; weapon element 92c305d; combo refutation 093cc4c; action 0x61 ed124cf; reach 8 9113d48; status write-back d3b6b1b |
-| J5 field and screens | skill points 470483b + 41bbe75; bank 82e4328; talk pivot e21e6b6; map modes ab3a666; map tab e23ef37; map dots c8abaf0; shop 0 e518b7b; airborne follower 89bd056; formation core 2540e85; vocations 84a8a1c + tag 5a7cab1 + gates f309aa2; Quester's Rest 8b19b44; loader mode 87874ec; shop oracle c8b384d; formation wiring 97a49a2 |
+| J5 field and screens | skill points 470483b + 41bbe75; bank 82e4328; talk pivot e21e6b6; map modes ab3a666; map tab e23ef37; map dots c8abaf0; shop 0 e518b7b; airborne follower 89bd056; formation core 2540e85; vocations 84a8a1c + tag 5a7cab1 + gates f309aa2; Quester's Rest 8b19b44; loader mode 87874ec; shop oracle c8b384d; formation wiring 97a49a2; zoom 92e3b44 |
 | Render and Web | hero palettes f52f85f; creation preview a8d17c9; hosted title pass 1ec77a3; favicon 71569ec; accessibility 29e0958; Time select 0e94441; live-region announcements ef020aa; credits roll e33d665 |
-| Tooling, CI, docs | `dq9re` gate 0b64d85; cargo-deny ce9422d; macOS job 6c3c89e; docs gate aab4b46; quick start e2d7c16; test stop bf8888e; unknown index 6ffdfe4 + refresh 97bfe4a; DS Confession ef87de5; devcontainer ed23831; map dots bbad32b; REA/Linux 36a7c4e; trigger/stb ch.2 f209d6d; church jingle 4be116b; real balloons f2f0954 |
+| Tooling, CI, docs | `dq9re` gate 0b64d85; cargo-deny ce9422d; macOS job 6c3c89e; docs gate aab4b46; quick start e2d7c16; test stop bf8888e; unknown index 6ffdfe4 + refresh 97bfe4a; DS Confession ef87de5; devcontainer ed23831; map dots bbad32b; REA/Linux 36a7c4e; trigger/stb ch.2 f209d6d; church jingle 4be116b; real balloons f2f0954 + DS capture daf8526 |
 
 ## Limits recorded, not hidden
 
@@ -74,11 +75,17 @@ DeepSeek only** (user decision 2026-12-13; no Anthropic models).
   and the interactive app returns to the title once it stands (`e33d665`). The five `<CEN>` cards, the 3D
   ending scene and the `s7` heading font are not modelled; the roll enters at the event's start because
   the cutscene layer does not surface native 811; no window capture (the test rasterises the quads).
+- **Zoom**: the five ROM tables, the cast/arrival (map, position, facing; the ship flag adds values 9–12)
+  and the destination menu are modelled (`92e3b44`). Open: trigger action `0xa6` (the Observatory's
+  `166 : 60`) is not handled in `trigger/action.rs`, so no event sets bit 60; a save carrying the bit or a
+  direct `spell::learn` offers Zoom.
 - **Balloons**: real `<QES>` (`R01Q0` record 24) and `<EXC>` (`M11Q0` record 3) lines render with their
   sheets; both sheets have one frame and the hold is 60 fixed steps; the save-loaded trigger table now
-  carries the party/characters so record 24/context 222 is reached (`f2f0954`). Open: a DS capture of the
-  real line, the third `<EXC>` (`M02Q0` record 26), and the projected-point deviation during a scripted
-  move.
+  carries the party/characters so record 24/context 222 is reached (`f2f0954`). The DS capture is done
+  (`daf8526`): Pavo's `<QES>` raises at frame 3520, holds 60 frames and clears at 3580; the third `<EXC>`
+  is bounded to the missing map-1200 state, the projected-point deviation is bounded. The capture exposed
+  a port deviation: the DS hides the window via `<WIN_OFF>` and suspends dialogue interpretation under the
+  balloon, while the port ignores `0xFF26`/`0xFF27` and keeps stepping (tracked separately).
 - **Shop**: Stornway's weapon shop is modelled as `shop 0`; the DS oracle is captured (`c8b384d`): the day
   line opens it from the counter's north zone, buying a copper sword costs 150 (38,754 → 38,604) and
   selling a herb gives 4; item 20003 is **Rapier**. Open: which bag copy the shop fills/debits (the
@@ -110,7 +117,8 @@ DeepSeek only** (user decision 2026-12-13; no Anthropic models).
 
 (1) the user's recorded hand-played run to 2750 and his `--screens original` default test; (2) the J5
 backlog beyond Angel Falls: the remaining chapter-2 trigger/stb readers, quests, grottoes, alchemy, the
-bestiary, bosses, zoom, the ship and Starflight; (3) the post-#22 refinements: the per-hit status write,
-the type-9 walk vectors, and the dead `Save_Warp+0x6c` door-arrival branch; (4) the credits' `<CEN>` cards
-and 3D ending, the balloons' DS capture and third `<EXC>`, and the remaining `re/*.md` unknowns.
+bestiary, bosses, the ship and Starflight; (3) the post-#22 refinements: the per-hit status write, the
+type-9 walk vectors, and the dead `Save_Warp+0x6c` door-arrival branch; (4) the credits' `<CEN>` cards and
+3D ending, the balloon `<WIN_OFF>`/interpreter-suspend deviation, Zoom's trigger action `0xa6`, and the
+remaining `re/*.md` unknowns.
 Pages deploys on each push to `main`; evidence stays local under `build/evidence/<batch>/`.

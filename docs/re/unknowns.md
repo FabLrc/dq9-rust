@@ -14,7 +14,7 @@ anchor locates no marker or several, when a marker has no row, when a row has no
 when a per-note count or the total drifts from the notes. The index is the one file of
 `docs/re/` the script does not scan for markers.
 
-**Total: 377 markers in 31 notes.** (188 `[unknown]`, 189 `[hypothesis]`.)
+**Total: 380 markers in 32 notes.** (191 `[unknown]`, 189 `[hypothesis]`.)
 
 ## [battle-data.md](battle-data.md) — 6 markers
 
@@ -501,6 +501,14 @@ when a per-note count or the total drifts from the notes. The index is the one f
 | `[unknown]` | Gameplay meaning of the subsystems of 0x2 and 0x8 [unknown]. | …Gameplay meaning of the subsystems of 0x2 and 0x8 [unknown]. `02161374` | read `02161374`'s mask consumers |
 | `[unknown]` | Bit 0x40 of the placement object: no reader found [unknown]. | …Bit `0x40` of the placement object: no reader found [unknown]. `02161524`; , `q2:59–70`.… | find the reader of the placement object's `0x40` |
 | `[unknown]` | Allocator 0 is the event system's: the actual scripted index [unknown]. | …Allocator 0 is the event system's: the actual scripted index [unknown]. | read the scripted allocator index (`HMRFAllocator` table) |
+
+## [spells.md](spells.md) — 3 markers
+
+| Marker | Anchor in the note | What the note says | What would settle it |
+|---|---|---|---|
+| `[unknown]` | 1 to 6; what consumes it is [unknown] | …\| 1 \| `+0x02` \| 1 to 6; what consumes it is `[unknown]` \| | read the consumer of the place record's `+0x02` |
+| `[unknown]` | the ship's mooring there (+0x2784); its numbering is [unknown] | …\| 10 \| `+0x1C` \| the ship's mooring there (`+0x2784`); its numbering is `[unknown]` \| | read the ship mooring numbering at `+0x1C` |
+| `[unknown]` | loola values 1 and 10 remain [unknown] | …- **`loola` values 1 and 10** remain `[unknown]`; the 9005 "casts Zoom." line is not drawn… | read the consumers/numbering of `loola` values 1 and 10 |
 
 ## [stb.md](stb.md) — 13 markers
 
