@@ -31,6 +31,7 @@
 //! record's `+0x08` bit 19, `func_020ddb20`). A herb on a full-HP member is therefore kept.
 
 mod actions;
+mod alchemy;
 mod bank;
 pub(crate) mod containers;
 mod draw;
@@ -142,6 +143,9 @@ enum Screen {
     /// Patty's Party Planning Place (`<LUIDA>`, service `0x17`, [`partners`]): call a standby
     /// character up, drop a member off, or leave.
     Party,
+    /// The Krak Pot's Alchenomicon (`<RENKIN>`, overlay 6, [`alchemy`]): the recipe list, a
+    /// recipe's ingredient counts and the craft.
+    Alchemy,
     Notice,
 }
 
@@ -455,6 +459,15 @@ pub struct Services {
     vocation: Option<vocation::State>,
     /// Patty's words and where the visit is (`<LUIDA>`, [`partners`]).
     partners: Option<partners::State>,
+    /// The recipe table and its By Name order (`data/bin/recipe.gp2`, loaded once).
+    alchemy_data: Option<alchemy::Data>,
+    /// The live Alchemy block entries (`GameState+0x7ac4`), snapshotted by the application
+    /// before the screen opens and updated by a craft.
+    alchemy: dq9_core::alchemy::Alchemy,
+    /// The Alchenomicon screen's cursor, stage, quantity and message while it is open.
+    alchemy_view: Option<alchemy::State>,
+    /// A craft changed `alchemy` and `records`: the application takes them on the next sync.
+    progress_dirty: bool,
     /// The Confession reached 110: the application ends the session once it is taken.
     end_session: bool,
     priest: Option<PriestState>,
@@ -508,6 +521,7 @@ impl Services {
         self.tactics = None;
         self.vocation = None;
         self.partners = None;
+        self.alchemy_view = None;
         self.pending = None;
         self.held_item = None;
         self.zoom_list.clear();
@@ -748,6 +762,15 @@ impl Services {
             Screen::Vocation => self.press_vocation(button, party),
             Screen::Party => {
                 self.press_partners(button, party);
+                Effect::None
+            }
+            Screen::Alchemy => {
+                match self.alchemy_view.as_ref().map(|view| view.stage.clone()) {
+                    Some(alchemy::Stage::Detail(_)) => {
+                        self.press_alchemy_detail(button, party, rng);
+                    }
+                    _ => self.press_alchemy_list(button, party),
+                }
                 Effect::None
             }
             Screen::Misc => {
@@ -1565,6 +1588,9 @@ impl Services {
         if self.screen == Screen::SkillUp {
             self.skillup_side(right);
         }
+        if self.screen == Screen::Alchemy {
+            self.alchemy_side(right);
+        }
     }
 
     /// `H` on the item screen: pick a held slot for the bag item under the cursor.
@@ -1633,6 +1659,25 @@ impl Services {
         if self.bestiary != *bestiary {
             self.bestiary = bestiary.clone();
         }
+    }
+
+    /// The save's Alchemy entries, snapshotted by the application before the screen opens
+    /// (a craft updates the copy in `Services`; [`Services::take_progress`] hands it back).
+    pub(crate) fn set_alchemy(&mut self, alchemy: &dq9_core::alchemy::Alchemy) {
+        if self.alchemy != *alchemy {
+            self.alchemy = alchemy.clone();
+        }
+    }
+
+    /// The Alchemy entries and `Records` a craft changed since the last call, if any.
+    pub(crate) fn take_progress(
+        &mut self,
+    ) -> Option<(dq9_core::alchemy::Alchemy, dq9_core::records::Records)> {
+        if !self.progress_dirty {
+            return None;
+        }
+        self.progress_dirty = false;
+        Some((self.alchemy.clone(), self.records))
     }
 
     /// The quests the list shows: every quest whose nibble is not state 0, in the table's

@@ -433,6 +433,26 @@ impl Services {
             }
             // Patty's screen is its own window: lines, the menu or a list ([`partners`]).
             Screen::Party => return Some(self.partners_quads(atlas, font, party)),
+            Screen::Alchemy => {
+                let view = self.alchemy_view.as_ref();
+                match view.map(|view| view.stage.clone()) {
+                    Some(super::alchemy::Stage::Detail(number)) => {
+                        title = self.alchemy_detail_title(number);
+                        rows = self.alchemy_detail_rows(party, number);
+                        footer = self.alchemy_detail_footer(party, number);
+                        cursor = None;
+                    }
+                    _ => {
+                        title.extend_from_slice(b"Alchenomicon");
+                        rows = self.alchemy_rows();
+                        cursor = view.map(|view| view.cursor);
+                        footer.extend_from_slice(
+                            format!("{} recipes   Enter: details   X: close", rows.len())
+                                .as_bytes(),
+                        );
+                    }
+                }
+            }
             Screen::Items => {
                 title.extend_from_slice(
                     format!("Items  bag {}  gold {}", self.bag_rows(party), party.gold).as_bytes(),

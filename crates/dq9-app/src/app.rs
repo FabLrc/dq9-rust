@@ -129,6 +129,9 @@ pub struct App {
     /// Records and Defeated Monster List screens read this snapshot).
     records: dq9_core::records::Records,
     bestiary: dq9_core::records::Bestiary,
+    /// The Alchemy block entries (`GameState+0x7ac4`) of the loaded save and of the live
+    /// crafts; the field menu's Alchenomicon screen reads and updates them.
+    alchemy: dq9_core::alchemy::Alchemy,
     /// Item id → compendium index (`itemdt_*.gp2`), for the "item obtained" flags of
     /// [`dq9_core::state::item_obtained_flag`].
     item_table: dq9_formats::item::ItemTable,
@@ -294,6 +297,7 @@ impl App {
             state,
             records: dq9_core::records::Records::default(),
             bestiary: dq9_core::records::Bestiary::default(),
+            alchemy: dq9_core::alchemy::Alchemy::default(),
             item_table: dq9_formats::item::ItemTable::default(),
             map_space: 0,
             zoom_landings: None,
@@ -355,6 +359,15 @@ impl App {
         app
     }
 
+    /// Takes the live `Records` and Alchemy entries a field-menu craft changed from the
+    /// services snapshot into the session.
+    pub(super) fn sync_services_progress(&mut self) {
+        if let Some((alchemy, records)) = self.services.take_progress() {
+            self.alchemy = alchemy;
+            self.records = records;
+        }
+    }
+
     /// An external ROM, save or new game replaces the old event and dialogue together.
     fn reset_session(&mut self) {
         self.events = EventPlayer::new();
@@ -362,6 +375,7 @@ impl App {
         self.services = Services::default();
         self.records = dq9_core::records::Records::default();
         self.bestiary = dq9_core::records::Bestiary::default();
+        self.alchemy = dq9_core::alchemy::Alchemy::default();
         self.containers = Containers::default();
         self.doors.doors_opened.clear();
         self.doors.door_angles.clear();
@@ -439,6 +453,10 @@ impl App {
             .state
             .as_ref()
             .map_or_default(|state| state.bestiary.clone());
+        self.alchemy = start
+            .state
+            .as_ref()
+            .map_or_default(|state| state.alchemy.clone());
         self.talk.set_identity(start.identity);
         self.state = load::trigger_state(
             start.state.as_ref(),
@@ -525,6 +543,7 @@ impl App {
     /// Runs `due` fixed steps of the game logic.
     fn run_steps(&mut self, due: u32) {
         for _ in 0..due {
+            self.sync_services_progress();
             #[cfg(not(target_arch = "wasm32"))]
             self.step_credits();
             self.step_begin();
@@ -617,10 +636,11 @@ impl App {
             }
             // A line that names a facility opens its screen; the conversation's end waits
             // until that screen is over (`Talk::finish_service`).
-            if let Some(tag) = self.talk.take_service()
-                && !self.open_service(tag)
-            {
-                self.talk.finish_service();
+            if let Some(tag) = self.talk.take_service() {
+                self.services.set_alchemy(&self.alchemy);
+                if !self.open_service(tag) {
+                    self.talk.finish_service();
+                }
             }
             // The game fires trigger event 1 when a conversation closes (`TalkTask_Update`).
             if let Some(ended) = self.talk.take_ended()

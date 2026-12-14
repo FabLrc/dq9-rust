@@ -196,11 +196,13 @@ impl App {
                 KeyCode::KeyT => self.service_take(),
                 _ => {}
             }
+            self.sync_services_progress();
             return false;
         }
         if code == KeyCode::KeyI {
             self.sync_services_zoom();
             self.services.set_records(&self.records, &self.bestiary);
+            self.services.set_alchemy(&self.alchemy);
         }
         if code == KeyCode::KeyI
             && !self.talk.is_active()

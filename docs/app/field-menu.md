@@ -61,6 +61,22 @@ words (the ROM's quest file carries none). No accolades screen: the accolade tab
 `medal.stb` script, not read yet.
 
 
+**Alchemy (`<RENKIN>`).** The Krak Pot's bare talk tag (`<RENKIN>`, code 7, overlay 6)
+opens the Alchenomicon screen (`crates/dq9-app/src/app/services/alchemy.rs`): the 448
+recipes of `data/bin/recipe.gp2` in By Name order (`NNN  result name`, `[made]` when the
+save's `Alchemy` block records the recipe as made). Confirm opens the recipe's detail: the
+result, each ingredient as `need x name (have n)` (greyed when the party's bag and held
+items do not hold enough), the quantity in 1–9 changed with Left/Right, and the success
+chance (an alchemiracle shows the better recipe's roll chance). Confirm crafts through
+`dq9_core::alchemy::craft`: ingredients are consumed (bag, then held items), the result is
+added to the bag, the recipe entries and the `Records` counters (`alchemy_performed`,
+`alchenomicon_found`) move, and the message line reports the result; a refusal (missing
+ingredients, full bag, unknown recipe) leaves the party and the progress untouched and says
+why. `X` returns from the detail to the list, and from the list closes the facility; the
+crafted state goes into the save through `App::save_state`. The Alchenomicon's category
+tabs, By Type sort, the pot's `bm_rrb`/`str_ren` dialogue and the Try Your Luck flow are not
+modelled (`docs/re/alchemy.md`).
+
 **Battle Records.** The appended seventh row opens the save's records counters (`GameState+0x7540`; `Records`
 in `dq9_core::records`) as the original's `str_jr` labels (120–125 for play time, battle
 victories, alchemy performed, accolades earned, quests completed, grottoes completed and guests

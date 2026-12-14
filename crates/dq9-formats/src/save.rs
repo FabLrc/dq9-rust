@@ -110,6 +110,11 @@ const PLAY_TIME: usize = RECORDS;
 /// `Alchemy` block's first word (`GameState+0x7ac0`): times alchemy was performed
 /// (`func_020ac08c` / `func_020ac0b4`, `ov_006::02153cbc`).
 const ALCHEMY_PERFORMED: usize = 15016;
+/// The 471 two-byte alchemy entries at `GameState+0x7ac4` (`0x3ae` bytes cleared by
+/// `func_020ac0dc`, index count `uRam020ac240` = 471): recipe id in bits 2–15, bit 0
+/// "discovered" and bit 1 "made" as stored by `func_020ac104`.
+pub const ALCHEMY_ENTRY_COUNT: usize = 471;
+const ALCHEMY_ENTRIES: usize = ALCHEMY_PERFORMED + 4;
 
 // Offsets inside a character record (572 bytes), shared by the readers and the setters. The
 // evidence for them is `docs/re/save.md` § "Fields typed by `dq9_formats::save`".
@@ -739,6 +744,12 @@ impl<'a> Slot<'a> {
         u32_at(self.0, ALCHEMY_PERFORMED)
     }
 
+    /// Alchemy entry `index` (0..[`ALCHEMY_ENTRY_COUNT`]) as stored: recipe id in bits 2–15,
+    /// bit 0 discovered, bit 1 made (`func_020ac234`, `0x020ac244`).
+    pub fn alchemy_entry(&self, index: usize) -> Option<u16> {
+        (index < ALCHEMY_ENTRY_COUNT).then(|| u16_at(self.0, ALCHEMY_ENTRIES + index * 2))
+    }
+
     /// Entry `index` of the save's `Monsters` block (0..[`MONSTER_COUNT`]): the bestiary
     /// record of bestiary number `index + 1`. Layout in [`MonsterEntry`].
     pub fn monster(&self, index: usize) -> Option<MonsterEntry> {
@@ -1159,6 +1170,18 @@ impl SlotMut<'_> {
     pub fn set_alchemy_performed(&mut self, count: u32) -> Range<usize> {
         put_u32(self.0, ALCHEMY_PERFORMED, count);
         ALCHEMY_PERFORMED..ALCHEMY_PERFORMED + 4
+    }
+
+    /// Writes the 471 alchemy entries (`GameState+0x7ac4`, `func_020ac08c`'s block; the two
+    /// padding bytes at the end of the 948-byte block stay untouched).
+    pub fn set_alchemy_entries(&mut self, words: &[u16]) -> Option<Range<usize>> {
+        if words.len() != ALCHEMY_ENTRY_COUNT {
+            return None;
+        }
+        for (index, &word) in words.iter().enumerate() {
+            put_u16(self.0, ALCHEMY_ENTRIES + index * 2, word);
+        }
+        Some(ALCHEMY_ENTRIES..ALCHEMY_ENTRIES + ALCHEMY_ENTRY_COUNT * 2)
     }
 
     /// The word [`Slot::area`] reads: `+11476` on a normal save, the warp map on an

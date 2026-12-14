@@ -273,6 +273,9 @@ pub enum ServiceTag {
     /// service `0x17`). Opens `str_lui` and `bm_lui` (`docs/re/party.md`,
     /// § "Recruitment — Patty's Party Planning Place").
     Party,
+    /// `<RENKIN>`, tag code 7 of the same table: the Krak Pot (overlay 6, `docs/re/alchemy.md`).
+    /// Opens the Alchenomicon screen (`Services::open_alchemy`).
+    Alchemy,
 }
 
 impl ServiceTag {
@@ -296,6 +299,7 @@ fn bare_service(text: &[u8]) -> Option<ServiceTag> {
         b"<DAMA>" => Some(ServiceTag::Vocation(VocationVisit::all_open())),
         b"<DAMA_SATORI>" => Some(ServiceTag::Vocation(VocationVisit::mode_one())),
         b"<LUIDA>" => Some(ServiceTag::Party),
+        b"<RENKIN>" => Some(ServiceTag::Alchemy),
         _ => None,
     }
 }
@@ -319,6 +323,7 @@ pub fn service_tag(text: &[u8]) -> Option<ServiceTag> {
             (b"<DAMA>".as_slice(), 4),
             (b"<LUIDA>".as_slice(), 5),
             (b"<DAMA_SATORI>".as_slice(), 6),
+            (b"<RENKIN>".as_slice(), 7),
         ] {
             if !rest.starts_with(prefix) {
                 continue;
@@ -334,6 +339,9 @@ pub fn service_tag(text: &[u8]) -> Option<ServiceTag> {
             }
             if kind == 6 {
                 return Some(ServiceTag::Vocation(VocationVisit::mode_one()));
+            }
+            if kind == 7 {
+                return Some(ServiceTag::Alchemy);
             }
             let mut number = 0u32;
             let mut read = false;
@@ -2956,5 +2964,17 @@ mod tag_tests {
         assert_eq!(bare_service(b"<DAMA_SATORI>"), Some(master));
         assert_eq!(bare_service(b"<DAMA><END>"), None);
         assert_eq!(bare_service(b"<BANK>"), Some(ServiceTag::Bank));
+    }
+
+    /// The Krak Pot's tag (`<RENKIN>`, code 7) opens the alchemy screen.
+    #[test]
+    fn the_renkin_tag_opens_alchemy() {
+        assert_eq!(service_tag(b"<RENKIN>"), Some(ServiceTag::Alchemy));
+        assert_eq!(
+            service_tag(b"*: I am in tip-top shape.\n<END><RENKIN>"),
+            Some(ServiceTag::Alchemy)
+        );
+        assert_eq!(bare_service(b" <RENKIN>\n"), Some(ServiceTag::Alchemy));
+        assert_eq!(service_tag(b"<RENKIN"), None);
     }
 }

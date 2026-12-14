@@ -16,6 +16,7 @@ use dq9_formats::save::{
     NO_ITEM, QUEST_COUNT, Save, Slot, SlotMut, Warp,
 };
 
+use crate::alchemy::Alchemy;
 use crate::party::{Character, HELD_ITEMS, PARTY_MAX, Party};
 use crate::records::{Bestiary, Records};
 
@@ -365,6 +366,8 @@ pub struct GameState {
     pub records: Records,
     /// The 308 bestiary entries (`Monsters` block, `GameState+0x75f0`).
     pub bestiary: Bestiary,
+    /// The Alchenomicon's recipe entries (`Alchemy` block entries, `GameState+0x7ac4`).
+    pub alchemy: Alchemy,
     events: Vec<u8>,
 }
 
@@ -386,6 +389,7 @@ impl GameState {
             party: Party::new_game(),
             records: Records::default(),
             bestiary: Bestiary::default(),
+            alchemy: Alchemy::default(),
             events: vec![0; EVENT_FLAGS_SIZE],
         }
     }
@@ -428,6 +432,7 @@ impl GameState {
             party: Party::from_slot(slot).map_err(|_| StateError::BadParty)?,
             records: Records::from_slot(slot),
             bestiary: Bestiary::from_slot(slot),
+            alchemy: Alchemy::from_slot(slot),
             events,
         })
     }
@@ -499,6 +504,7 @@ impl GameState {
             party,
             records: base.records,
             bestiary: base.bestiary.clone(),
+            alchemy: base.alchemy.clone(),
             events,
         })
     }
@@ -734,6 +740,7 @@ impl GameState {
         ranges.push(slot.set_gold_in_bank(self.party.gold_in_bank));
         ranges.extend(self.records.write_into(slot));
         ranges.extend(self.bestiary.write_into(slot));
+        ranges.extend(self.alchemy.write_into(slot));
         ranges.sort_by_key(|range| (range.start, range.end));
         ranges.dedup();
         Ok(ranges)

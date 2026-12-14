@@ -2194,3 +2194,68 @@ fn battle_records_show_the_demo_save_counters() {
     assert_eq!(known, bestiary.known_count());
     assert!(known > 0, "the demo save has defeated monsters");
 }
+
+/// The Krak Pot (`<RENKIN>`): the Alchenomicon lists the 448 recipes, a recipe's detail
+/// shows its ingredient counts, a craft consumes the ingredients and adds the result, and a
+/// second craft without ingredients refuses with the bag unchanged.
+#[test]
+fn the_krak_pot_lists_the_recipes_and_crafts() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipped: no ROM");
+        return;
+    };
+    let mut services = Services::default();
+    let mut party = party();
+    assert!(party.bag.add_copies(0x4e25, 1));
+    assert!(party.bag.add_copies(0x4652, 1));
+    assert!(party.bag.add_copies(0x3070, 1));
+    let mut clock = DayClock::new(0.0, true);
+    let mut rng = Random::new(1);
+    services
+        .open(ServiceTag::Alchemy, rom, &mut party, &clock)
+        .unwrap();
+    assert_eq!(services.screen, Screen::Alchemy);
+    let rows = services.alchemy_rows();
+    assert_eq!(rows.len(), 448, "the book lists the 448 normal recipes");
+    let index = services
+        .alchemy_data
+        .as_ref()
+        .unwrap()
+        .order
+        .iter()
+        .position(|&number| number == 1)
+        .expect("recipe 1 is listed");
+    services.alchemy_view.as_mut().unwrap().cursor = index;
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    let detail = services.alchemy_detail_rows(&party, 1);
+    assert_eq!(detail.len(), 4, "the result and three ingredients");
+    assert!(detail[0].0.starts_with(b"Result: x1 "));
+    assert!(detail[1..].iter().all(|(label, enabled)| {
+        *enabled && String::from_utf8_lossy(label).contains("(have 1)")
+    }));
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(party.bag.count(0x4e20), 1, "the warrior's sword was added");
+    assert_eq!(party.bag.count(0x4e25), 0);
+    assert_eq!(services.records.alchemy_performed, 1);
+    assert_eq!(services.records.alchenomicon_found, 1);
+    assert!(services.alchemy.progress(1).made);
+    assert!(services.alchemy.progress(1).discovered);
+    let (alchemy, records) = services.take_progress().expect("the craft moved progress");
+    assert!(alchemy.progress(1).made);
+    assert_eq!(records.alchemy_performed, 1);
+
+    // A second craft finds the bag without the ingredients and changes nothing.
+    let bag_before = party.bag.clone();
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(party.bag, bag_before);
+    let message = services.alchemy_view.as_ref().unwrap().message.clone();
+    assert!(
+        String::from_utf8_lossy(&message).contains("Not enough"),
+        "{}",
+        String::from_utf8_lossy(&message)
+    );
+    services.press(Button::Cancel, &mut party, &mut rng, &mut clock);
+    assert_eq!(services.screen, Screen::Alchemy);
+    services.press(Button::Cancel, &mut party, &mut rng, &mut clock);
+    assert!(!services.is_open());
+}

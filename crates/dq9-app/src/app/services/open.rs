@@ -124,6 +124,7 @@ impl Services {
             ServiceTag::Bank => self.open_bank(rom, party)?,
             ServiceTag::Vocation(visit) => self.open_vocation(rom, party, visit)?,
             ServiceTag::Party => self.open_partners(rom, party)?,
+            ServiceTag::Alchemy => self.open_alchemy(rom)?,
         }
         Ok(())
     }

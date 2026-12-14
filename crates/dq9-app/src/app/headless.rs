@@ -76,6 +76,15 @@ impl App {
             .context("no map is loaded: there is no state to write")?;
         let mut state =
             GameState::from_play(&self.state, &base, map, self.day, self.party.clone())?;
+        // The live records and Alchemy entries: a craft moved them after the input save was
+        // read. A session that never loaded the save's state (an explicit `--map` over a
+        // container) keeps the base's own counters instead of zeroing them.
+        if self.records != dq9_core::records::Records::default() {
+            state.records = self.records;
+        }
+        if self.alchemy != dq9_core::alchemy::Alchemy::default() {
+            state.alchemy = self.alchemy.clone();
+        }
         state.placement = Placement::MapStart;
         state.party.field = dq9_core::party::PartyField::default();
         Ok((state, index))
