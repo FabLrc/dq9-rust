@@ -646,6 +646,14 @@ impl Services {
                 cursor = Some(self.cursor);
                 footer.extend_from_slice(b"Enter: cast   X: back");
             }
+            Screen::Starflight => {
+                title = self.starflight_title();
+                for label in self.starflight_rows() {
+                    rows.push((label, true));
+                }
+                cursor = Some(self.cursor);
+                footer.extend_from_slice(b"Enter: choose   X: close");
+            }
             Screen::Targets => {
                 title.extend_from_slice(b"On whom?");
                 for (index, member) in party.members.iter().enumerate() {
@@ -783,7 +791,11 @@ impl Services {
             let y = WINDOW[1] + MARGIN[1] + 20 + index as i32 * ROW;
             atlas.text(line, WINDOW[0] + MARGIN[0], y, WHITE, &mut out);
         }
-        let footer = b"Enter: continue";
+        let footer = if notice.next == super::NoticeNext::StarflightQuestion {
+            b"Enter: yes   X: no".as_slice()
+        } else {
+            b"Enter: continue".as_slice()
+        };
         atlas_text(
             atlas,
             font,

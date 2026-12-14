@@ -43,6 +43,27 @@ window with `n/m`, the fly-off/fade animation, the ceiling bump and the ship mov
 modelled; trigger action 166 (`0xa6`, which grants the spell bit) is not wired, so the row
 appears only when the record already has the bit (a save or a direct `spell::learn`).
 
+**Starflight Express.** When the action key starts a conversation on the train (`S14M01`,
+room 6401) and the matching event-0 trigger of `triggerS14.bin` is a pure action 215
+(`0xd7`), the conductor's service opens instead of a dialogue: `App::try_open_starflight`
+reads the trigger file, `dq9_core::starflight::talk_call` evaluates it at the current story
+track, and `Services::open_starflight` loads `data/bin/menu/str_ark.gp2` and overlay 17's
+conductor table. The `Screen::Starflight` window lists the call's stops in the record's
+high-half-first order (`str_ark` names 1..5) and **Cancel** (6), with line 100/200 as the
+title; Up/Down move, Confirm chooses, X closes. A different stop leaves a
+`starflight::Pending` (`leaving`/`arrival_scene` from the ROM table, destination map,
+position and facing from the stop's own place); `App::step_service_changes` sets global
+`+0x27b4` and changes map at the next fixed step through `change_map` (`Cause::Trigger`,
+logging the scene ids in the status output). A stop the train already stands at asks line
+101/201 (Yes = line 102/202 then the same-stop travel to the stop's own place with no scene;
+No = line 103/203 and back to the list). A refused/unoffered stop is never a row, and
+`dq9_core::starflight::choose` returns `Refusal::NotOffered` without touching state. The
+window uses the port's seven-row facility rectangle (`WINDOW`), not the DS's own list
+placement (the line is the title, not the field message window); the train cutscenes, the
+leaving/arriving scene playback, the `ov_017::021a65c4` field transition and the late-game
+whistle are not played, and event-1/event-11 action 215/216 records are not executed (see
+[`re/starflight.md`](../re/starflight.md), § "Port model").
+
 **Misc. → Quest List.** Entry code 6 (label 4007 of `str_tm`) opens the list built by
 `ov_004::02166198` ([`re/quests.md`](../re/quests.md), § "The screen"). The port reads
 `data/scenario/questmsg.gp2` (`questmsg_en.bin`, 185 quests), `questidtbl.bin` (the display

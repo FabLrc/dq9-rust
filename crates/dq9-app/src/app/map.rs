@@ -274,18 +274,114 @@ impl App {
             self.apply_events(events);
         }
         self.sync_services_zoom();
+        self.sync_services_starflight();
         true
     }
 
-    /// Refreshes the menu's Zoom world from the current state and map, then carries out a
-    /// Zoom cast's pending map change through [`App::change_map`]. Returns whether the map
-    /// changed.
+    /// Refreshes the menu's Zoom world and the Starflight stop/story world from the current
+    /// state and map, then carries out a Zoom cast's or Starflight travel's pending map
+    /// change through [`App::change_map`]. Returns whether the map changed.
     pub(super) fn step_service_changes(&mut self) -> bool {
         self.sync_services_zoom();
+        self.sync_services_starflight();
         if let Some(change) = self.services.take_zoom_change() {
             return self.change_map(&change);
         }
+        if let Some(pending) = self.services.take_starflight_travel() {
+            dq9_core::starflight::set_stop(&mut self.state, Some(pending.stop));
+            status(&format!(
+                "starflight travel: stop {} map {} at {:?} facing {} (scenes {:?}/{:?})",
+                pending.stop.code(),
+                pending.arrival.map,
+                pending.arrival.position_f32(),
+                pending.arrival.angle(),
+                pending.leaving,
+                pending.arrival_scene
+            ));
+            let change = MapChange {
+                destination: pending.arrival.map,
+                position: Some(Vec3::from_array(pending.arrival.position_f32())),
+                angle: Some(pending.arrival.angle()),
+                entry: None,
+                cause: Cause::Trigger,
+            };
+            return self.change_map(&change);
+        }
         false
+    }
+
+    /// The Starflight stop (global `+0x27b4`), the story point and the flags the special
+    /// arrival scenes read, as the conductor screen sees them.
+    pub(super) fn sync_services_starflight(&mut self) {
+        let track = &self.state.tracks[self.state.track];
+        let world = super::services::starflight::World {
+            current: dq9_core::starflight::current_stop(&self.state),
+            story: (track.chapter, track.step, track.substep),
+            gates: dq9_core::starflight::Gates::read(|flag| self.state.flags.contains(&flag)),
+        };
+        self.services.set_starflight_world(world);
+    }
+
+    /// Before a conversation: a map trigger event 0 whose matching record is a pure action
+    /// 215 opens the Starflight conductors' list instead (the trigger's action starts the
+    /// service task directly; `crates/dq9-core/src/trigger/action.rs` does not dispatch
+    /// 215, so the application reads the trigger chain from the ROM here).
+    pub(super) fn try_open_starflight(&mut self) -> bool {
+        let Some(target) = self
+            .hero
+            .as_ref()
+            .and_then(|hero| self.talk.nearest(hero.position(), hero.yaw()))
+        else {
+            return false;
+        };
+        let call = {
+            let (Some(rom), Some((entry, _))) = (&self.rom, &self.current) else {
+                return false;
+            };
+            let Some(path) = dq9_core::field::trigger_path(&entry.code) else {
+                return false;
+            };
+            let Ok(image) = nds_rom::Rom::parse(rom) else {
+                return false;
+            };
+            let Ok(bytes) = image.file_by_path(&path) else {
+                return false;
+            };
+            let Ok(table) = dq9_formats::Table::parse(bytes) else {
+                return false;
+            };
+            let Ok(triggers) = dq9_formats::trigger::parse(&table) else {
+                return false;
+            };
+            match dq9_core::starflight::talk_call(
+                &triggers,
+                i32::from(entry.id),
+                &mut self.state,
+                target.npc,
+                target.context,
+            ) {
+                Ok(Some(call)) => call,
+                Ok(None) => return false,
+                Err(_) => return false,
+            }
+        };
+        self.sync_services_starflight();
+        let Some(rom) = self.rom.as_deref() else {
+            return false;
+        };
+        match self.services.open_starflight(rom, call) {
+            Ok(()) => {
+                status(&format!(
+                    "starflight: conductors' list for NPC {} (zone {})",
+                    target.npc, target.context
+                ));
+                true
+            }
+            Err(e) => {
+                status(&format!("starflight: {e:#}"));
+                false
+            }
+        }
     }
 
     /// The destinations whose flags `0x200 + n` are set, and the current map's Zoom kind

@@ -619,10 +619,12 @@ impl App {
                     .hero
                     .as_ref()
                     .is_some_and(|hero| self.talk.has_partner(hero));
-                if !partner && self.examine_container() {
+                if partner && self.try_open_starflight() {
+                    // Trigger action 215 started the conductors' service.
+                } else if !partner && self.examine_container() {
                     // The key was spent on a container.
                 } else if let (Some(rom), Some(hero), Some(field), Some((entry, _))) =
-                    (&self.rom, &self.hero, &mut self.field, &self.current)
+                    (&self.rom, &self.hero, &mut self.field, &mut self.current)
                 {
                     events = self
                         .talk

@@ -29,6 +29,7 @@ pub mod save;
 pub mod sdat;
 pub mod spr;
 pub mod staffroll;
+pub mod starflight;
 pub mod stb;
 pub mod table;
 pub mod trigger;

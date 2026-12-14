@@ -2259,3 +2259,182 @@ fn the_krak_pot_lists_the_recipes_and_crafts() {
     services.press(Button::Cancel, &mut party, &mut rng, &mut clock);
     assert!(!services.is_open());
 }
+
+/// The Starflight conductors' list reads the ROM's words and table: the offered stops come
+/// from trigger action 215, the first row rides to the table's map/position, and a stop the
+/// train already stands at asks line 101 before moving to its own place.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn starflight_list_uses_the_rom_rows_and_leaves_the_travel() {
+    use super::starflight::World;
+    use dq9_core::starflight::{Gates, Mode, StationCall, Stop};
+
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipped: DQ9_ROM missing");
+        return;
+    };
+    let mut party = party();
+    let mut services = Services::default();
+    let mut rng = Random::new(1);
+    let mut clock = DayClock::new(0.0, true);
+    let call = StationCall {
+        mode: Mode::Stella,
+        stops: vec![Stop::Observatory, Stop::AlltradesAbbey],
+    };
+    services.set_starflight_world(World {
+        current: Some(Stop::AlltradesAbbey),
+        story: (6, 1, 1),
+        gates: Gates::default(),
+    });
+    services
+        .open_starflight(rom, call.clone())
+        .expect("the conductor table and words load");
+    assert_eq!(services.screen, Screen::Starflight);
+    let rows = services.starflight_rows();
+    assert_eq!(
+        rows.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        [
+            b"The Observatory".as_slice(),
+            b"Alltrades Abbey".as_slice(),
+            b"Cancel".as_slice()
+        ]
+    );
+    assert!(
+        String::from_utf8_lossy(&services.starflight_title()).contains("Stella"),
+        "line 100 names the conductress"
+    );
+    services.press(Button::Cancel, &mut party, &mut rng, &mut clock);
+    assert!(!services.is_open(), "X closes the list");
+
+    services.set_starflight_world(World {
+        current: Some(Stop::AlltradesAbbey),
+        story: (6, 1, 1),
+        gates: Gates::default(),
+    });
+    services.open_starflight(rom, call.clone()).unwrap();
+    services.cursor = 0;
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert!(
+        !services.is_open(),
+        "another stop leaves for the map change"
+    );
+    let pending = services.take_starflight_travel().expect("a pending ride");
+    assert_eq!(pending.stop, Stop::Observatory);
+    assert_eq!(pending.arrival.map, 4504);
+    assert_eq!(pending.arrival.position, [-0xd000, 0x4333, -0xd000]);
+    assert_eq!(pending.leaving, Some(29515));
+    assert_eq!(pending.arrival_scene, Some(29507));
+    assert!(pending.ride);
+
+    // Same stop: line 101 asks; Yes shows line 102 and then leaves the same-stop travel.
+    services.set_starflight_world(World {
+        current: Some(Stop::Observatory),
+        story: (6, 1, 1),
+        gates: Gates::default(),
+    });
+    services.open_starflight(rom, call).unwrap();
+    services.cursor = 0;
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(services.screen, Screen::Notice);
+    assert!(
+        String::from_utf8_lossy(&services.notice.as_ref().unwrap().text).contains("already"),
+        "line 101 is the same-stop question"
+    );
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    assert_eq!(services.screen, Screen::Notice);
+    assert!(
+        String::from_utf8_lossy(&services.notice.as_ref().unwrap().text).contains("All change"),
+        "line 102 is the same-stop yes"
+    );
+    services.press(Button::Confirm, &mut party, &mut rng, &mut clock);
+    let pending = services
+        .take_starflight_travel()
+        .expect("the same-stop travel");
+    assert_eq!(pending.stop, Stop::Observatory);
+    assert_eq!(pending.arrival.map, 4504);
+    assert!(!pending.ride);
+    assert_eq!(pending.leaving, None);
+}
+
+/// A headless app on S14M01: the service's pending travel changes the map and position once
+/// through the existing map change path, and sets the stop global for condition 0x5f.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn starflight_travel_changes_the_map_and_position() {
+    use dq9_core::starflight::{Mode, StationCall, Stop};
+
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipped: DQ9_ROM missing");
+        return;
+    };
+    let options = crate::app::test_support::map_options("S14M01", (6, 1, 1, true));
+    let mut app = crate::app::App::new_headless(options, Some(rom.to_vec()));
+    assert_eq!(app.current.as_ref().map(|(entry, _)| entry.id), Some(6401));
+    dq9_core::starflight::set_stop(&mut app.state, Some(Stop::AlltradesAbbey));
+    app.sync_services_starflight();
+    app.services
+        .open_starflight(
+            rom,
+            StationCall {
+                mode: Mode::Stella,
+                stops: vec![Stop::Observatory, Stop::AlltradesAbbey],
+            },
+        )
+        .expect("the list opens");
+    app.service_button(Button::Confirm);
+    assert!(!app.services.is_open());
+    app.run_steps(1);
+    assert_eq!(app.current.as_ref().map(|(entry, _)| entry.id), Some(4504));
+    assert_eq!(
+        dq9_core::starflight::current_stop(&app.state),
+        Some(Stop::Observatory)
+    );
+    let position = app.hero.expect("the hero").position();
+    let expected = glam::Vec3::new(-13.0, 0x4333 as f32 / 4096.0, -13.0);
+    assert!(
+        (position - expected).length() < 0.05,
+        "arrived at {position:?}, expected {expected:?}"
+    );
+    assert!(
+        app.journal
+            .steps
+            .iter()
+            .any(|(_, step)| matches!(step, dq9_core::scenario::Step::MapChange { to: 4504, .. }))
+    );
+}
+
+/// The station hook: facing Stella on S14M01 at story 6.1, the action key opens the ROM's
+/// conductors' list through trigger action 215 instead of a conversation.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn the_station_talk_trigger_opens_the_list() {
+    use dq9_core::starflight::Stop;
+
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipped: DQ9_ROM missing");
+        return;
+    };
+    let options = crate::app::test_support::map_options("S14M01", (6, 1, 1, true));
+    let mut app = crate::app::App::new_headless(options, Some(rom.to_vec()));
+    assert_eq!(app.current.as_ref().map(|(entry, _)| entry.id), Some(6401));
+    dq9_core::starflight::set_stop(&mut app.state, Some(Stop::AlltradesAbbey));
+    app.sync_services_starflight();
+    // Stella stands at (3.54, 0.6, -3.49); stand in front of her facing -z (yaw 0).
+    app.hero = Some(dq9_core::Hero::at(glam::Vec3::new(3.54, 0.6, -2.2), 0.0));
+    app.talk.press(Button::Confirm);
+    app.run_steps(1);
+    assert_eq!(
+        app.services.screen,
+        Screen::Starflight,
+        "action 215 opened the conductors' list"
+    );
+    let rows = app.services.starflight_rows();
+    assert_eq!(
+        rows.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        [
+            b"The Observatory".as_slice(),
+            b"Alltrades Abbey".as_slice(),
+            b"Cancel".as_slice()
+        ]
+    );
+}

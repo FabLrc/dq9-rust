@@ -40,6 +40,7 @@ mod partners;
 mod quest_list;
 mod records;
 mod skillup;
+pub(crate) mod starflight;
 mod tables;
 mod tactics;
 mod transfer;
@@ -105,6 +106,8 @@ enum Screen {
     Spells,
     /// The Zoom destination list (`ov_002::0215f224`, "To where?"): the learned places.
     Zoom,
+    /// The Starflight Express conductors' stop list (`ov_017::021a8614`/`021a86d0`).
+    Starflight,
     /// The field menu's Misc. list (`ov_002::02166168`): the nine entries of the original,
     /// of which only Tactics, Allocate Skill Points and Quick Save are modelled.
     Misc,
@@ -180,6 +183,10 @@ enum NoticeNext {
     /// The Quick Save's question (message 4700): "Yes" asks for [`Effect::Suspend`], "No"
     /// returns to the Misc. list (`ov_002::02169efc`, state 0).
     QuickSave,
+    /// The Starflight Express same-stop question (line 101/201): Confirm is Yes, Cancel No.
+    StarflightQuestion,
+    /// Line 102/202 was dismissed: leave the same-stop travel for the next fixed step.
+    StarflightDepart,
 }
 
 #[derive(Debug, Clone)]
@@ -435,6 +442,12 @@ pub struct Services {
     zoom_change: Option<dq9_core::field::MapChange>,
     /// The destination list the Zoom screen opened on: the known places at that moment.
     zoom_list: Vec<(Vec<u8>, u16)>,
+    /// The Starflight Express conductor table and words (`data/bin/menu/str_ark.gp2`,
+    /// overlay 17), the open list and the travel waiting for the application.
+    starflight_data: Option<starflight::Data>,
+    starflight: Option<starflight::State>,
+    starflight_world: starflight::World,
+    starflight_travel: Option<starflight::Pending>,
     /// The words and vocation table of the skill-point screen, and its state while it is open.
     skillup_words: Option<Box<skillup::Words>>,
     skillup: Option<skillup::State>,
@@ -525,6 +538,7 @@ impl Services {
         self.pending = None;
         self.held_item = None;
         self.zoom_list.clear();
+        self.starflight = None;
         self.cursor = 0;
         self.cursor_reset();
     }
@@ -685,6 +699,8 @@ impl Services {
             NoticeNext::Close => self.close(),
             // A question, not a line: `press` answers it and returns the effect.
             NoticeNext::QuickSave => self.screen = notice.return_screen,
+            NoticeNext::StarflightQuestion => self.screen = notice.return_screen,
+            NoticeNext::StarflightDepart => self.finish_starflight_depart(),
         }
     }
 
@@ -697,6 +713,20 @@ impl Services {
         clock: &mut DayClock,
     ) -> Effect {
         if let Some(notice) = self.notice.clone() {
+            if notice.next == NoticeNext::StarflightQuestion {
+                match button {
+                    Button::Confirm => {
+                        self.notice = None;
+                        self.starflight_answer(true);
+                    }
+                    Button::Cancel => {
+                        self.notice = None;
+                        self.starflight_answer(false);
+                    }
+                    Button::Up | Button::Down => {}
+                }
+                return Effect::None;
+            }
             if matches!(button, Button::Confirm) {
                 // The Quick Save's question (4700): "Yes" is the write.
                 if notice.next == NoticeNext::QuickSave {
@@ -718,9 +748,14 @@ impl Services {
                             self.cursor = self.church.as_ref().map_or(0, |church| church.cursor);
                         }
                     }
+                    NoticeNext::StarflightQuestion => {
+                        self.screen = notice.return_screen;
+                    }
                     // The paid/closed service has no menu to return to: X advances or closes
                     // exactly as Confirm does, so a cached menu cannot be reached.
-                    NoticeNext::Rested | NoticeNext::Close => self.finish_notice(notice),
+                    NoticeNext::Rested | NoticeNext::Close | NoticeNext::StarflightDepart => {
+                        self.finish_notice(notice)
+                    }
                 }
                 return Effect::None;
             }
@@ -1071,6 +1106,7 @@ impl Services {
                 }
                 Effect::None
             }
+            Screen::Starflight => self.press_starflight(button),
             Screen::Zoom => self.press_zoom(button, party),
             Screen::Targets => {
                 match button {

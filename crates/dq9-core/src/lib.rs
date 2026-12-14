@@ -19,6 +19,7 @@ pub mod scenario;
 pub mod script;
 pub mod skillup;
 pub mod spell;
+pub mod starflight;
 pub mod state;
 pub mod talk;
 pub mod trigger;
