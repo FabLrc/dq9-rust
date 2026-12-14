@@ -61,6 +61,9 @@ pub struct Runtime {
     pub guest: Option<String>,
     /// Native 725: a jingle asked by 720 has not played out yet.
     pub jingle_playing: bool,
+    /// Native 554: the message window's text-blip voice (`W+0x99c`); `MsgWin_Show` resets
+    /// it to 0 on each message (`0x0204501c`).
+    text_voice: i32,
     next_sprite: i32,
     /// Native id → calls, for natives reported as unimplemented.
     pub(super) unimplemented: BTreeMap<i32, u32>,
@@ -83,6 +86,7 @@ impl Default for Runtime {
             cast: Vec::new(),
             next_handle: 0,
             jingle_playing: false,
+            text_voice: 0,
             next_sprite: 0,
             unimplemented: BTreeMap::new(),
             guest: None,
@@ -472,6 +476,12 @@ impl Ctx<'_> {
                     _ => true,
                 };
                 if known {
+                    // `0204501c` (`MsgWin_Show` with text) resets `W+0x99c` to 0: a message
+                    // starts at voice 0 unless a 554 follows it.
+                    if self.rt.text_voice != 0 {
+                        self.rt.text_voice = 0;
+                        self.sound(Sound::TextVoice(0));
+                    }
                     self.rt.message_open = true;
                     self.events.push(Event::Message {
                         text,
@@ -669,7 +679,13 @@ impl Ctx<'_> {
             }),
             735 => self.sound(Sound::BgmEnabled(a.int(0) != 0)),
             736 => self.sound(Sound::ZoneBgm),
-            554 => self.sound(Sound::TextVoice(a.int(0))),
+            // `ov_001::021608e8`: `W+0x99c = StbArg_Int(arg)`; the reader
+            // `MsgWin_PlayTextBlip` (`0x02045608`) maps 0/1/2 to base effects 10/12/11.
+            554 => {
+                let voice = a.int(0);
+                self.rt.text_voice = voice;
+                self.sound(Sound::TextVoice(voice));
+            }
             738 => self.sound(Sound::ResetBgm),
             // Established, but DS memory or hardware management with no counterpart: the
             // texture arenas (502, 503), resource flags (512), the allocator (587), the
@@ -781,5 +797,61 @@ impl Natives for Ctx<'_> {
                 self.events.push(Event::Unimplemented { id });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::script::testing::*;
+    use crate::script::{Entries, Event, Frame, Script, Sound, Text};
+    use crate::trigger::State;
+
+    fn events_of(code: Vec<T>) -> Vec<Event> {
+        let stb = build(
+            0,
+            &[func(0, 0, vec![op(END)]), func(0, 0, code)],
+            &[(100, 1)],
+        );
+        let mut script = Script::new(stb, Entries::default()).unwrap();
+        let world = State::default();
+        let mut events = Vec::new();
+        while !script.is_finished() {
+            events.extend(script.step(Frame::default(), &world));
+        }
+        events
+    }
+
+    /// Native 554 writes the message window's blip voice (`W+0x99c`); `MsgWin_Show`
+    /// (`0x0204501c`) resets it to 0 on each message, and `MsgWin_PlayTextBlip`
+    /// (`0x02045608`) maps 0/1/2 to base effects 10/12/11.
+    #[test]
+    fn the_text_voice_follows_554_and_resets_on_a_new_message() {
+        let code = [
+            native(400, &[int(1)]),
+            native(554, &[int(2)]),
+            native(400, &[int(2)]),
+            native(554, &[int(1)]),
+            native(554, &[int(0)]),
+            native(400, &[int(3)]),
+            vec![op(END)],
+        ]
+        .concat();
+        let message = |id| Event::Message {
+            text: Text::Id(id),
+            flags: 0,
+        };
+        assert_eq!(
+            events_of(code),
+            [
+                Event::Phase { entry: 100 },
+                message(1),
+                Event::Sound(Sound::TextVoice(2)),
+                Event::Sound(Sound::TextVoice(0)),
+                message(2),
+                Event::Sound(Sound::TextVoice(1)),
+                Event::Sound(Sound::TextVoice(0)),
+                message(3),
+            ]
+        );
     }
 }

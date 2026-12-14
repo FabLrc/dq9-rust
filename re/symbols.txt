@@ -151,7 +151,7 @@
 0x020440dc MsgWin_PollWaitKey       # wait states 0-3: A/B/X/Y/touch leave the wait; <PAGE_T> counts +0x1961 down by GetTickCount and acts as the key. Not called while typing (state 5): A does nothing then
 0x020444e4 MsgWin_UpdateTrampoline  # ldr r12,[pool]; bx r12 into MsgWin_Update(window, ticks); callers ov_017::0218cd68 (ticks = GetTickCount) and ov_019::0218bfb4 (ticks = 1)
 0x02044f4c MsgWin_AppendShow        # <ADD> path of MsgWin_Show: Msg_Prepare without clearing the window
-0x0204501c MsgWin_Show              # MessageShow: resets the window (3 lines, rect (2, 0x74, 0xfc, 0x4a)), runs Msg_Prepare and the layout
+0x0204501c MsgWin_Show              # MessageShow: resets the window (3 lines, rect (2, 0x74, 0xfc, 0x4a), +0x99c voice to 0), runs Msg_Prepare and the layout
 0x02045750 MsgWin_MoveChoiceCursor  # wait state 6 with +0x19bc set: Up/Down move +0x954 among +0x9a4 choices with wrap, no sound
 0x020657d8 MsgWin_StepCaptionAlpha  # native 409's timed caption: +0x9b0 alpha ramps by ticks (state bits +0x195b 0x8/0x10/0x20)
 0x020658bc MsgWin_StepShake         # <SHAKE>/natives 417, 421: +0x195d -= ticks from 30 (restarts while +0x19c1 is set)
@@ -416,6 +416,7 @@ ov_001::021603b0 StbNat_ClearLightingIndexOverride arm # native 549
 ov_001::021603d8 StbNat_SetSceneTimeOfDay arm # native 588
 ov_001::02160504 StbNat_SyncLightingToTimeOfDay arm # native 589
 ov_001::02160768 StbNat_InstallThreeBoneCamera arm # native 552
+ov_001::021608e8 StbNat_SetTextVoice arm # native 554: W+0x99c = argument (0/1/2 text-blip voice read by MsgWin_PlayTextBlip 0x02045608)
 ov_001::021609c0 StbNat_GetMessageAnswer arm # native 558
 ov_001::02160a48 StbNat_NudgeBalloon arm # native 561: (a, b) pixels, via Balloon_Nudge
 ov_001::02160da8 StbNat_DeclareCastMember arm # native 566: deferred, consumed by Event_BuildScene
@@ -929,7 +930,7 @@ ov_017::021c16cc CastReloadTask_Update       # fade to black over 15 frames, wai
 
 # --- Sound: music, jingles and effects (docs/re/sdat.md) ---
 0x02018310 Region_Fire                 # (zone, record, play, ...): runs trigger codes 0x11 and 3 of a region, plays the door sound g_DoorSeTable[record flags & 0xf] in the base archive when `play` [hypothese: role as doors]
-0x02045608 MsgWin_PlayTextBlip         # one blip of the message window: base-archive effect 10, 12 or 11 by the voice +0x99c (native 554), skipped when +0x19b2 is 0 (native 413) [hypothese: roles of the two fields]
+0x02045608 MsgWin_PlayTextBlip         # one blip of the message window: base-archive effect 10, 12 or 11 by the voice +0x99c (native 554), skipped when +0x19b2 is 0 (native 413); +0x19b3 marks the blip played
 0x02045698 MsgWin_StopTextBlip         # Se_StopBase of the blip
 0x0205ea30 Se_MountBaseArchive         # (mgr, id 100 or 101): loads the base sequence archive of the field / battle (+0xb4)
 0x0205eab0 Se_PlayBase                 # (mgr, index, handle*): plays effect index of the base archive +0xb4

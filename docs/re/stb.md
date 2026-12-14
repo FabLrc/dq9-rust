@@ -347,7 +347,8 @@ Implementation: `crates/dq9-core/src/cutscene.rs` (cutscene state, no I/O, tests
 - Captions (409/411/413): `W+0x9a8` gives the hold; `020658b8` varies `W+0x9b0` by
   `0x8444` per frame up to `0x1f0000` (60 frames per fade), `02066d00` derives the text alpha
   from it. `0206b6c8` moves the window to `(192 − (lines − 1) × 20 − 8) / 2 − 16` (411) and
-  `02045608` cuts the beep when `W+0x19b2 == 0` (413). Executed by `Talk`: quad alpha,
+  `02045608` picks base effect 10/12/11 from `W+0x99c` (native 554) and cuts the beep when
+  `W+0x19b2 == 0` (413). Executed by `Talk`: quad alpha,
   centred text when 410 has removed the frame, blips filtered; the message counter is
   **frozen** during the caption (`020657c8`: the action does not close before 401, 405 stays 1).
 - Three-bone camera (552): `0204a170` follows the source's `eye` and `lookat` and sets the target on
