@@ -334,6 +334,26 @@ fn bag_has_room(party: &Party, item: u16) -> bool {
     }
 }
 
+/// The trigger event the Confession's "Yes" fires: `Trig_Fire(manager, 0xc, words)` in
+/// `ov_003::02159d0c` substate 2 (`func_0205ec34` gives the manager; the word block is left
+/// unset).
+///
+/// **No consumer exists on the European build.** `Trig_Register` (`0x0206440c`) is called
+/// only by `Trig_LoadRecord` (`0x0206462c`), so every registered rule comes from
+/// `data/scenario/trigger<map>.bin`; none of the 76 trigger files of the ROM holds an event-12
+/// rule (`dq9re triggers <file> --event 12`, test `no_trigger_rule_answers_the_confession`).
+/// `Trig_FindMatch` therefore finds no chain, `Trig_Fire` returns 0 and `Trig_RunDeferred`
+/// (`0x0206f82c`) is never entered: firing 0xC changes nothing. The port keeps the event and
+/// its point explicit, but has no rule to dispatch.
+pub const CONFESSION_TRIGGER: i32 = 0xc;
+
+/// The jingle the Confession's "Yes" asks for: `func_0209c830(uRam0215a598, 0x3c)` in
+/// `ov_003::02159d0c` substate 100 (`cVar1 == 'd'`), i.e. `Bgm_UpdateJingle` (`0x0209c850`)
+/// with sequence 60 — `bgm.sdat` index 60, `ME_011` (`dq9re sdat bgm seq`). It sounds after
+/// line 100 ("Saving adventure log…") is set and before the 60-frame `func_020bc0a4(0x3c)`
+/// wait of substate 101 that leads to `Save_WriteStep` (`func_020aad1c`, EU `0x020aad2c`).
+pub const CONFESSION_JINGLE: u8 = 60;
+
 /// The line the priest says when the party wakes after a wipe-out: overlay 3's church in
 /// mode 2 reads `str_ch<voice - 1>` message `1080 + 2` (`func_ov003_0215af9c`, state 10).
 pub const WIPE_OUT_LINE: u16 = 1082;
@@ -830,5 +850,38 @@ mod tests {
         assert_eq!(table.voice(5700, 2, true), 7);
         assert_eq!(table.voice(2309, 2, true), 1);
         assert_eq!(table.voice(999, 2, true), 1, "the rest");
+    }
+
+    /// The Confession's trigger 0xC has no consumer on the European build: every rule comes
+    /// from a `trigger<map>.bin` (`Trig_Register`, `0x0206440c`, is only called by
+    /// `Trig_LoadRecord`), and no file of the ROM answers event 12, so `Trig_Fire`
+    /// (`0x020649c0`) matches nothing. The event and the jingle numbers are the code read's
+    /// (`ov_003::02159d0c` substates 2 and 100).
+    #[test]
+    fn no_trigger_rule_answers_the_confession() {
+        assert_eq!(CONFESSION_TRIGGER, 0xc);
+        assert_eq!(CONFESSION_JINGLE, 60);
+
+        let Some(rom) = testrom::load() else {
+            return;
+        };
+        let image = nds_rom::Rom::parse(rom).expect("the ROM");
+        let mut files = 0;
+        for file in image.files.files.iter().filter(|file| {
+            file.path.starts_with("data/scenario/trigger") && file.path.ends_with(".bin")
+        }) {
+            files += 1;
+            let data = image.file(file.id).expect("a trigger file");
+            let table =
+                dq9_formats::table::Table::parse(data).expect("a trigger file's record table");
+            for trigger in dq9_formats::trigger::parse(&table).expect("trigger rules") {
+                assert_ne!(
+                    trigger.event, CONFESSION_TRIGGER,
+                    "{} holds a rule for the Confession's event",
+                    file.path
+                );
+            }
+        }
+        assert!(files > 1, "the ROM's trigger files were read: {files}");
     }
 }

@@ -7,7 +7,9 @@ use super::services::containers::Taken;
 use super::status;
 use crate::talk::Button;
 use crate::talk::ServiceTag;
+use dq9_core::facility::church;
 use dq9_core::field;
+use dq9_core::script::Sound;
 
 impl App {
     /// The party members' names as the font draws them, for the menu's rows.
@@ -125,6 +127,11 @@ impl App {
             &mut self.day,
         );
         if effect == services::Effect::Save {
+            // `ov_003::02159d0c` substate 2: the confession trigger 0xC fires, line 100 is
+            // set and substate 100 asks for jingle 60. The trigger has no rule on the
+            // European build (`church::CONFESSION_TRIGGER`), so nothing consumes it; the
+            // jingle sounds before the 60-frame wait and `Save_WriteStep` (`0x020aad2c`).
+            self.confession_jingle();
             let result = self.confess();
             self.services.confession_written(result);
         }
@@ -132,6 +139,21 @@ impl App {
             self.quick_save();
         }
         self.after_service(effect);
+    }
+
+    /// The Confession's jingle: `func_0209c830(uRam0215a598, 0x3c)` in
+    /// `ov_003::02159d0c` substate 100 (`Bgm_UpdateJingle`, `0x0209c850`), requested after
+    /// line 100 and before the 60-frame wait that leads to `Save_WriteStep`. The trigger
+    /// fired just before it changes nothing on the European build (`CONFESSION_TRIGGER`), so
+    /// this is the step's only effect. Going through [`Sound::Jingle`] uses the sound
+    /// manager's own path (native 720): the music fades, the jingle plays and the music
+    /// resumes (`docs/re/sdat.md`), and a muted run ends the wait at once.
+    fn confession_jingle(&mut self) {
+        let Some(rom) = self.rom.as_deref() else {
+            return;
+        };
+        self.audio
+            .script_sound(rom, &Sound::Jingle(i32::from(church::CONFESSION_JINGLE)));
     }
 
     /// The `--save` container's file and the `--save-out` destination. The Confession writes

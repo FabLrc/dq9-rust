@@ -401,8 +401,10 @@ The flow, substate `+0x580` of state 3 (`+0x588`):
    (`func_ov003_0215bf18(param_1, 0)`: its `param_2` is the preselected label, `func_020e29a8`
    storing it at `+0x16` for `+0x14`, the highlighted row). Row 0 is Yes because the same window
    pays a cure on `iVar5 == 0` (`func_ov003_0215a740`).
-2. **Yes** (**2**): the confession trigger 0xC fires, line **100** is shown, **jingle 60**
-   (`Bgm_UpdateJingle` = `func_0209c830`, `0x3c`), a 60-frame wait (`func_020bc0a4(0x3c)`)
+2. **Yes** (**2**): the confession trigger 0xC fires (`Trig_Fire`, `0x020649c0`; **no rule of
+   event 12 exists on the European build**, see "The trigger and the jingle" below), line
+   **100** is shown, **jingle 60** (`Bgm_UpdateJingle` = `func_0209c830`, `0x3c`), a 60-frame
+   wait (`func_020bc0a4(0x3c)`)
    that sets `0x59c = 1` ("this visit wrote the log"), then `Save_WriteStep`
    (`func_020aad1c` USA = EU `0x020aad2c`) with mode 1 (0x15 in a link session): **the normal
    slot** is written, then the same image again at `0x8010` (the mirror, § "Role of the two
@@ -440,10 +442,34 @@ session"). The port decisions, documented rather than silent:
   (`App::end_session`: the original stays on 110 and is switched off; the port cannot power off
   and returns to `ov_004`'s slot check, as the next switch-on does). A headless run only sets
   `session_over` and keeps its steps; the church's own tests and the pilots are unchanged.
-- **not modelled**: the confession trigger 0xC (no consumer of it is known: **[unknown]**), the
-  60-frame hold before the write (the write is synchronous and 100 stays up until a key), the
-  link-session variants (1018/1017), and the jingle 60 — no facility code path plays jingles
-  (only event scripts do), and the cures' 59 is not played either.
+- **not modelled**: the 60-frame hold before the write (the write is synchronous and 100 stays
+  up until a key) and the link-session variants (1018/1017); the cures' 59 is not played
+  either. The Confession's trigger 0xC and jingle 60 are wired where the original fires them
+  (below).
+
+**The trigger and the jingle.** The Confession's "Yes" fires trigger event `0xC`
+(`ov_003::02159d0c` substate 2: `Trig_Fire(func_0205ec34(), 0xc, words)`, `0x020649c0`). Every
+registered rule comes from a `data/scenario/trigger<map>.bin`: `Trig_Register` (`0x0206440c`)
+is called only by `Trig_LoadRecord` (`0x0206462c`), the file's record handler. **No rule of
+event 12 exists on the European ROM**: all 76 `trigger*.bin` were read (`dq9re triggers <file>
+--event 12`, evidence `build/evidence/church-trigger-jingle/trigger-event-12.txt`
+`c8a501a917a2`), and every
+file reports 0 — so `Trig_FindMatch` finds no chain, `Trig_Fire` returns 0 and
+`Trig_RunDeferred` (`0x0206f82c`) is never entered. The trigger therefore has **no consumer**
+and firing it changes nothing; the port keeps the event and its point as
+`church::CONFESSION_TRIGGER` but has no rule to dispatch (`no_trigger_rule_answers_the_confession`,
+core, real ROM).
+
+Substate 100 then requests jingle **60** (`func_0209c830(uRam0215a598, 0x3c)`,
+`Bgm_UpdateJingle` `0x0209c850`), after line 100 and before the 60-frame
+`func_020bc0a4(0x3c)` wait and `Save_WriteStep` (`func_020aad1c`): the sequence is
+`bgm.sdat` index 60 = `ME_011` (`dq9re sdat bgm seq`, evidence `bgm-sequences.txt`
+`8a6ea45087c5`; the whole function, `confession-decomp.txt` `28b3ebbdd4c7`). The port
+requests it at the same point (`App::confession_jingle`, `Sound::Jingle(60)` through native
+720: the music fades, the jingle plays, the music resumes, `sdat.md`, § Jingle); a
+muted or headless run ends the wait at once. Test
+`the_confessions_yes_asks_for_the_jingle_once` (app, real ROM) pins the request at the "Yes",
+once, and nothing on a page key or a No; the write and its image are unchanged.
 
 The line is drawn in the DS's own lower-screen layout (`church-confession-screen`): the field's
 message window (`talk.rs` `WINDOW`, measured on the DS at x 3–252, y 117–188) for the words, the

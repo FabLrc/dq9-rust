@@ -850,3 +850,51 @@ fn the_luida_service_opens_pattys_screen_and_calls_a_member_up() {
     app.service_button(Button::Confirm);
     assert!(app.services.is_open(), "the menu is back");
 }
+
+/// The Confession's "Yes" asks for jingle 60 once, at the original point: substate 2 shows
+/// 100 ("Saving adventure log…") and substate 100 calls `func_0209c830(…, 0x3c)`
+/// (`Bgm_UpdateJingle`, `0x0209c850`) before the 60-frame wait and `Save_WriteStep`. A page
+/// key and a No ask for nothing. The port is muted, so `Audio::request_jingle` ends the wait
+/// at once and records the request (`take_jingle_ended`).
+#[test]
+fn the_confessions_yes_asks_for_the_jingle_once() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipping: DQ9_ROM missing");
+        return;
+    };
+    let dir = temp_dir("jingle");
+    let input = dir.join("in.sav");
+    let out = dir.join("out.sav");
+    let bytes = container();
+    std::fs::write(&input, &bytes).unwrap();
+    let _ = std::fs::remove_file(&out);
+
+    // No at the greeting: no jingle, no write.
+    let mut refused = app_with_save(rom, Some(bytes.clone()));
+    refused.set_save_files(Some(input.clone()), Some(out.clone()));
+    open_confession(&mut refused);
+    refused.service_button(Button::Confirm); // the greeting's page key
+    refused.service_button(Button::Down); // row 1, No
+    refused.service_button(Button::Confirm);
+    assert_eq!(refused.services.confession_line(), Some(1012));
+    assert!(
+        !refused.audio.take_jingle_ended(),
+        "a No asks for no jingle"
+    );
+    assert!(!out.exists(), "a No writes nothing");
+
+    // Yes: line 100 and the jingle, then the write.
+    let mut app = app_with_save(rom, Some(bytes.clone()));
+    app.set_save_files(Some(input.clone()), Some(out.clone()));
+    open_confession(&mut app);
+    app.service_button(Button::Confirm);
+    assert!(!app.audio.take_jingle_ended(), "the page key is silent");
+    app.service_button(Button::Confirm);
+    assert_eq!(app.services.confession_line(), Some(100), "the saving line");
+    assert!(app.audio.take_jingle_ended(), "the Yes asked for jingle 60");
+    assert!(!app.audio.take_jingle_ended(), "and asked once");
+    assert!(out.exists(), "the write follows the jingle");
+
+    let _ = std::fs::remove_file(&out);
+    let _ = std::fs::remove_file(&input);
+}
