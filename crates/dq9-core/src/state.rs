@@ -17,6 +17,7 @@ use dq9_formats::save::{
 };
 
 use crate::party::{Character, HELD_ITEMS, PARTY_MAX, Party};
+use crate::records::{Bestiary, Records};
 
 /// Length of the in-game day in seconds (`GameState+0x3d0`, 420.0 in RAM).
 pub const DAY_LENGTH: f32 = 420.0;
@@ -360,6 +361,10 @@ pub struct GameState {
     /// Members in party order (the leader first), gold and bag (`Save_UnpackMain`,
     /// `0x020a95b4`).
     pub party: Party,
+    /// The records counters typed from the 176-byte records block (`GameState+0x7540`).
+    pub records: Records,
+    /// The 308 bestiary entries (`Monsters` block, `GameState+0x75f0`).
+    pub bestiary: Bestiary,
     events: Vec<u8>,
 }
 
@@ -379,6 +384,8 @@ impl GameState {
             },
             clock: DayClock::new(DAY_START, true),
             party: Party::new_game(),
+            records: Records::default(),
+            bestiary: Bestiary::default(),
             events: vec![0; EVENT_FLAGS_SIZE],
         }
     }
@@ -419,6 +426,8 @@ impl GameState {
             },
             clock: DayClock::new(slot.day_timer(), true),
             party: Party::from_slot(slot).map_err(|_| StateError::BadParty)?,
+            records: Records::from_slot(slot),
+            bestiary: Bestiary::from_slot(slot),
             events,
         })
     }
@@ -488,6 +497,8 @@ impl GameState {
             },
             clock,
             party,
+            records: base.records,
+            bestiary: base.bestiary.clone(),
             events,
         })
     }
@@ -721,6 +732,8 @@ impl GameState {
         ranges.push(slot.set_bag(&bag).ok_or(StateError::BadParty)?);
         ranges.push(slot.set_gold_on_hand(self.party.gold));
         ranges.push(slot.set_gold_in_bank(self.party.gold_in_bank));
+        ranges.extend(self.records.write_into(slot));
+        ranges.extend(self.bestiary.write_into(slot));
         ranges.sort_by_key(|range| (range.start, range.end));
         ranges.dedup();
         Ok(ranges)

@@ -125,6 +125,10 @@ pub struct App {
     field: Option<Field>,
     /// Scenario trigger state, kept across maps.
     state: State,
+    /// Records counters and bestiary entries of the loaded save (the field menu's Battle
+    /// Records and Defeated Monster List screens read this snapshot).
+    records: dq9_core::records::Records,
+    bestiary: dq9_core::records::Bestiary,
     /// Item id → compendium index (`itemdt_*.gp2`), for the "item obtained" flags of
     /// [`dq9_core::state::item_obtained_flag`].
     item_table: dq9_formats::item::ItemTable,
@@ -288,6 +292,8 @@ impl App {
             collision: CollisionWorld::default(),
             field: None,
             state,
+            records: dq9_core::records::Records::default(),
+            bestiary: dq9_core::records::Bestiary::default(),
             item_table: dq9_formats::item::ItemTable::default(),
             map_space: 0,
             zoom_landings: None,
@@ -354,6 +360,8 @@ impl App {
         self.events = EventPlayer::new();
         self.talk.reset_session();
         self.services = Services::default();
+        self.records = dq9_core::records::Records::default();
+        self.bestiary = dq9_core::records::Bestiary::default();
         self.containers = Containers::default();
         self.doors.doors_opened.clear();
         self.doors.door_angles.clear();
@@ -426,6 +434,11 @@ impl App {
     /// Loads the field from a [`load::Start`]: the save's trigger state, party, look, day and
     /// map (or the default hero on an explicit map).
     fn begin(&mut self, start: load::Start) {
+        self.records = start.state.as_ref().map_or_default(|state| state.records);
+        self.bestiary = start
+            .state
+            .as_ref()
+            .map_or_default(|state| state.bestiary.clone());
         self.talk.set_identity(start.identity);
         self.state = load::trigger_state(
             start.state.as_ref(),

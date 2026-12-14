@@ -22,6 +22,7 @@ pub mod melonds;
 pub mod message;
 pub mod minimap;
 pub mod quest;
+pub mod records;
 pub mod save;
 pub mod sdat;
 pub mod spr;

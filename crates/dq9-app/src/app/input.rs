@@ -178,6 +178,7 @@ impl App {
             // The Quest List reads the live nibbles; snapshot them on the key that may open
             // or move it (the states do not change while the menu holds the field).
             self.services.set_quests(&self.state.quests);
+            self.services.set_records(&self.records, &self.bestiary);
             match code {
                 KeyCode::KeyM => self.audio.toggle_mute(),
                 KeyCode::KeyR => self.set_layout(self.options.layout.next()),
@@ -199,6 +200,7 @@ impl App {
         }
         if code == KeyCode::KeyI {
             self.sync_services_zoom();
+            self.services.set_records(&self.records, &self.bestiary);
         }
         if code == KeyCode::KeyI
             && !self.talk.is_active()

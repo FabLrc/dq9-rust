@@ -71,12 +71,22 @@ impl Services {
         Ok(())
     }
 
+    /// Loads the Battle Records / Bestiary tables once (`mon_list`, `mons_info2`, `enchab`,
+    /// `str_sml`, `mon_trv1/2`, `str_jr`, `itemname`).
+    fn ensure_records(&mut self, rom: &[u8]) -> Result<()> {
+        if self.record_data.is_none() {
+            self.record_data = Some(super::records::Data::load(rom)?);
+        }
+        Ok(())
+    }
+
     /// Opens the field menu (`I`). The ROM tables load once and are kept for later screens.
     pub fn open_menu(&mut self, rom: &[u8], party: &mut Party) -> Result<()> {
         self.ensure_data(rom)?;
         self.ensure_rules(rom)?;
         self.ensure_misc(rom)?;
         self.ensure_quests(rom)?;
+        self.ensure_records(rom)?;
         self.ensure_zoom(rom)?;
         self.ensure_skillup(rom)?;
         self.apply_levels(party);

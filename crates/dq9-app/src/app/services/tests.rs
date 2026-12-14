@@ -2069,3 +2069,128 @@ fn the_quest_list_draws_its_rows() {
     );
     assert!(quads.len() > 20, "the window and the texts have quads");
 }
+
+/// Battle Records reads the save's counters through `str_jr` and the Defeated Monster List the
+/// ROM's `mon_list`/`mons_info2`/`enchab` tables; the flow reaches a detail page and back.
+#[test]
+fn battle_records_and_bestiary_show_the_save_and_rom_values() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipped: no ROM");
+        return;
+    };
+    let mut services = Services::default();
+    let mut party = party();
+    services.open_menu(rom, &mut party).unwrap();
+    let records = dq9_core::records::Records {
+        play_time: (12, 34, 56),
+        battle_victories: 1234,
+        quests_completed: 7,
+        grottoes_completed: 2,
+        accolades_earned: 5,
+        guests_canvassed: 3,
+        alchenomicon_found: 10,
+        monsters_defeated: 100,
+        item_list_found: 20,
+        wardrobe_found: 30,
+        alchemy_performed: 9,
+        ..Default::default()
+    };
+    let mut bestiary = dq9_core::records::Bestiary::default();
+    assert!(bestiary.record_battle(1, 12, true, Some((1, 2))));
+    services.set_records(&records, &bestiary);
+
+    let records_rows = services.records_rows();
+    let text = |row: &(Vec<u8>, bool)| String::from_utf8_lossy(&row.0).into_owned();
+    assert!(text(&records_rows[0]).contains("Play Time: 12:34"));
+    let labels: Vec<String> = records_rows.iter().map(text).collect();
+    assert!(
+        labels.iter().any(|label| label.contains("1234")),
+        "{labels:?}"
+    );
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.contains("100%") || label.contains("32%")),
+        "{labels:?}"
+    );
+    assert_eq!(labels.last().unwrap(), "Defeated Monster List");
+
+    let rows = services.bestiary_rows();
+    assert_eq!(rows.len(), 307);
+    assert!(rows[0].1, "entry 1 was defeated in the save");
+    assert_ne!(rows[0].0, b"?????????");
+    assert!(!rows[1].1, "entry 2 is unknown");
+    assert_eq!(rows[1].0, b"?????????");
+
+    services.cursor = MENU
+        .iter()
+        .position(|(_, screen)| *screen == Screen::Records)
+        .unwrap();
+    let mut key = |services: &mut Services, button| {
+        services.press(
+            button,
+            &mut party,
+            &mut Random::new(1),
+            &mut DayClock::new(0.0, true),
+        );
+    };
+    key(&mut services, Button::Confirm);
+    assert_eq!(services.screen, Screen::Records);
+    services.cursor = services.records_bestiary_row();
+    key(&mut services, Button::Confirm);
+    assert_eq!(services.screen, Screen::Bestiary);
+    key(&mut services, Button::Confirm);
+    assert_eq!(services.screen, Screen::BestiaryDetail);
+    let detail: Vec<String> = services
+        .bestiary_detail_rows()
+        .iter()
+        .map(|(label, _)| String::from_utf8_lossy(label).into_owned())
+        .collect();
+    assert!(detail[0].starts_with("No. 001"), "{detail:?}");
+    assert!(detail.iter().any(|row| row == "Defeated: 12"), "{detail:?}");
+    assert!(
+        detail
+            .iter()
+            .any(|row| row.contains("x1") && row.contains("x2"))
+    );
+    assert!(detail.iter().any(|row| row.starts_with("Habitat: ")));
+    assert!(!services.bestiary_description().is_empty());
+    key(&mut services, Button::Cancel);
+    assert_eq!(services.screen, Screen::Bestiary);
+    assert_eq!(services.cursor, 0);
+    key(&mut services, Button::Cancel);
+    assert_eq!(services.screen, Screen::Records);
+    assert_eq!(services.cursor, services.records_bestiary_row());
+}
+
+/// With the demo cartridge (`DQ9_SAVE`), Battle Records reads its counters and the Defeated
+/// Monster List its `Monsters` block: 98:32 play time and the save's own known entries.
+#[test]
+fn battle_records_show_the_demo_save_counters() {
+    let (Some(rom), Some(path)) = (testrom::load(), std::env::var_os("DQ9_SAVE")) else {
+        eprintln!("skipped: no ROM or DQ9_SAVE");
+        return;
+    };
+    let bytes = std::fs::read(path).expect("reading DQ9_SAVE");
+    let save = dq9_formats::save::Save::parse(&bytes).expect("parsing the demo save");
+    let slot = save
+        .slot(save.resume_slot().expect("a resume slot"))
+        .expect("slot");
+    let records = dq9_core::records::Records::from_slot(&slot);
+    let bestiary = dq9_core::records::Bestiary::from_slot(&slot);
+    let mut services = Services::default();
+    let mut party = party();
+    services.open_menu(rom, &mut party).unwrap();
+    services.set_records(&records, &bestiary);
+    let rows: Vec<String> = services
+        .records_rows()
+        .iter()
+        .map(|(label, _)| String::from_utf8_lossy(label).into_owned())
+        .collect();
+    assert_eq!(records.play_time, (98, 32, 44));
+    assert!(rows.iter().any(|row| row.contains("98:32")), "{rows:?}");
+    let bestiary_rows = services.bestiary_rows();
+    let known = bestiary_rows.iter().filter(|(_, enabled)| *enabled).count();
+    assert_eq!(known, bestiary.known_count());
+    assert!(known > 0, "the demo save has defeated monsters");
+}

@@ -279,6 +279,11 @@ impl<'a> ItemNames<'a> {
         Ok(Self { items })
     }
 
+    /// Every item record, in file order.
+    pub fn items(&self) -> &[ItemRecord<'a>] {
+        &self.items
+    }
+
     /// The item numbered `id`.
     pub fn find(&self, id: u16) -> Option<&ItemRecord<'a>> {
         self.items.iter().find(|item| item.id == id)

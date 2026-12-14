@@ -1,8 +1,8 @@
 # Field menu and facility screens
 
 `I` on the field opens the game's menu — **Items**, **Equipment**, **Attributes**, **Spells**,
-**Close** (the port's own five rows), then **Misc.** — unless a conversation, an event or a
-battle holds the player. A talk line
+**Close** (the port's own five rows), then **Misc.**, then the port's **Battle Records** — unless
+a conversation, an event or a battle holds the player. A talk line
 carrying
 `<INN=n>`, `<CHURCH=n>` or `<SHOP=n>` opens that facility when its message window closes; the
 conversation ends (trigger event 1, talk counters) only after the screen closes, in the order
@@ -59,6 +59,28 @@ words (the ROM's quest file carries none). No accolades screen: the accolade tab
 (`ttlname_<lg>.bin`, 444 titles, ids 2-454) and the save's 480-bit block are read
 (`dq9_formats::quest::AccoladeTable`, `Slot::accolade`), but what awards each badge is the
 `medal.stb` script, not read yet.
+
+
+**Battle Records.** The appended seventh row opens the save's records counters (`GameState+0x7540`; `Records`
+in `dq9_core::records`) as the original's `str_jr` labels (120–125 for play time, battle
+victories, alchemy performed, accolades earnt, quests completed, grottoes completed and guests
+canvassed; 130–133 for the four completion percentages, each count divided by its total: 307
+monsters, 944 wardrobe, 232 items, 448 alchenomicon). The snapshot is taken from the loaded
+save by the app (the save's `Monsters` block and `Alchemy` first word too); `Down`/`Up` move
+over the rows and the last row, **Defeated Monster List**, opens the bestiary. The second timer
+(`+0x04`) is shown as a Multiplayer Time row only when non-zero. The block's opaque fields and
+the other Battle Records sub-screens are not read (`docs/re/records.md`).
+
+**Defeated Monster List.** `Enter` on a known entry (defeats ≥ 1) opens its detail; unknown
+entries stay `?????????` and do nothing, and `X` returns to the records screen on the opener
+row. The list is the 307 bestiary numbers in number order, with names from
+`data/prm/mon_list.gp2`; the detail reads `mons_info2.nat` (experience, gold, drop item ids),
+`itemname.gp2` (drop names), `enchab.gp2` (habitat places), the save entry's defeated count and
+obtained drop counts, and the selected description page of `mon_trv1`/`mon_trv2` in the footer.
+`Enter` flips between the two pages when the save entry has flag bit 10 and `mon_trv2` has text;
+`X` returns to the list. The detail labels are the port's own words; see
+[`re/records.md`](../re/records.md). No sort/filter menu, habitat visited bits or other Battle
+Records screens are modelled.
 
 The rules live in `dq9_core::facility` and `dq9_core::party`;
 `crates/dq9-app/src/app/services.rs` adds the ROM tables, the cursors and the transfer into

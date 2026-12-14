@@ -37,6 +37,7 @@ mod draw;
 mod open;
 mod partners;
 mod quest_list;
+mod records;
 mod skillup;
 mod tables;
 mod tactics;
@@ -115,6 +116,12 @@ enum Screen {
     /// Misc. → Quest List (`ov_002::02166168`, entry code 6, `ov_004::02166198`): the quests
     /// the save has in a state, in `questidtbl.bin`'s order, with the selected description.
     QuestList,
+    /// Field menu → Battle Records (`ov_008`, the counters of `GameState+0x7540`).
+    Records,
+    /// Battle Records → Defeated Monster List (`ov_014`, the save's 308 bestiary entries).
+    Bestiary,
+    /// One bestiary entry's detail page (`ov_014::02185c90`).
+    BestiaryDetail,
     Targets,
     Shop,
     Inn,
@@ -463,6 +470,16 @@ pub struct Services {
     /// The live quest nibbles, set by the application before a key or a draw; the screen
     /// reads the states from this snapshot.
     quests: BTreeMap<i32, u8>,
+    /// The Records/Bestiary ROM tables (loaded once with the menu).
+    record_data: Option<records::Data>,
+    /// The save's records counters and bestiary entries, snapshotted by the application before
+    /// each key like the quest nibbles.
+    records: dq9_core::records::Records,
+    bestiary: dq9_core::records::Bestiary,
+    /// The bestiary number the detail screen shows, and its description page (0 = `mon_trv1`,
+    /// 1 = `mon_trv2`).
+    selected_bestiary: u16,
+    bestiary_page: bool,
 }
 
 impl Services {
@@ -787,6 +804,67 @@ impl Services {
                         self.screen = Screen::Misc;
                     }
                     Button::Confirm => {}
+                }
+                Effect::None
+            }
+            Screen::Records => {
+                let rows = self.records_rows().len().max(1);
+                match button {
+                    Button::Up => self.cursor = (self.cursor + rows - 1) % rows,
+                    Button::Down => self.cursor = (self.cursor + 1) % rows,
+                    Button::Confirm => {
+                        if self.cursor == self.records_bestiary_row() {
+                            self.cursor = 0;
+                            self.screen = Screen::Bestiary;
+                        }
+                    }
+                    Button::Cancel => {
+                        self.cursor = MENU
+                            .iter()
+                            .position(|(_, screen)| *screen == Screen::Records)
+                            .unwrap_or(0);
+                        self.screen = Screen::Menu;
+                    }
+                }
+                Effect::None
+            }
+            Screen::Bestiary => {
+                let rows = dq9_formats::records::BESTIARY_ENTRY_COUNT.max(1);
+                match button {
+                    Button::Up => self.cursor = (self.cursor + rows - 1) % rows,
+                    Button::Down => self.cursor = (self.cursor + 1) % rows,
+                    Button::Confirm => {
+                        let number = self.cursor as u16 + 1;
+                        if self
+                            .bestiary
+                            .entry(number)
+                            .is_some_and(|entry| entry.known())
+                        {
+                            self.selected_bestiary = number;
+                            self.bestiary_page = false;
+                            self.cursor = 0;
+                            self.screen = Screen::BestiaryDetail;
+                        }
+                    }
+                    Button::Cancel => {
+                        self.cursor = self.records_bestiary_row();
+                        self.screen = Screen::Records;
+                    }
+                }
+                Effect::None
+            }
+            Screen::BestiaryDetail => {
+                match button {
+                    Button::Confirm => {
+                        if self.bestiary_has_second_page() {
+                            self.bestiary_page = !self.bestiary_page;
+                        }
+                    }
+                    Button::Cancel => {
+                        self.cursor = usize::from(self.selected_bestiary.saturating_sub(1));
+                        self.screen = Screen::Bestiary;
+                    }
+                    Button::Up | Button::Down => {}
                 }
                 Effect::None
             }
@@ -1542,6 +1620,21 @@ impl Services {
         }
     }
 
+    /// The save's records and bestiary, snapshotted by the application before each key (the
+    /// menu holds the field, so they do not change while a screen is open).
+    pub(crate) fn set_records(
+        &mut self,
+        records: &dq9_core::records::Records,
+        bestiary: &dq9_core::records::Bestiary,
+    ) {
+        if self.records != *records {
+            self.records = *records;
+        }
+        if self.bestiary != *bestiary {
+            self.bestiary = bestiary.clone();
+        }
+    }
+
     /// The quests the list shows: every quest whose nibble is not state 0, in the table's
     /// display order. Each row is `(label, enabled, footer)`, the selected row's description
     /// standing in the footer like the Misc. list's.
@@ -1723,13 +1816,14 @@ const SLOTS: [(EquipSlot, &[u8]); 8] = [
 /// The port's field menu, in the order the window draws: its own five rows, then the
 /// original's Misc. list. `Close` stays the fifth row (the equip screen leaves its slot index
 /// as the cursor, so the rows the other screens return to keep their index).
-const MENU: [(&[u8], Screen); 6] = [
+const MENU: [(&[u8], Screen); 7] = [
     (b"Items", Screen::Items),
     (b"Equipment", Screen::Equip),
     (b"Attributes", Screen::Stats),
     (b"Spells", Screen::Spells),
     (b"Close", Screen::Closed),
     (b"Misc.", Screen::Misc),
+    (b"Battle Records", Screen::Records),
 ];
 
 /// The Misc. screen's entries, in the original's order: `ov_002::02166168` switches on the

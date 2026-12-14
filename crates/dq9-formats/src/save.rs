@@ -95,7 +95,21 @@ const SPECIAL_GUESTS: usize = 11528;
 const VISITED_LOCATIONS: usize = 11788;
 const PARTY_TRICKS: usize = 12108;
 const UNLOCKED_VOCATIONS: usize = 12276;
-const PLAY_TIME: usize = 16024;
+/// `Monsters` block (`GameState+0x75f0`, `Save_Serialize` copies `0x4d0` bytes): 308 `u32`
+/// entries, keyed by bestiary number `1..=307` at `index = number - 1` (`ov_014::02187450`).
+const MONSTERS: usize = 13784;
+/// Entries in the `Monsters` block (`0x4d0 / 4`; [`crate::records::MONSTER_SLOT_COUNT`]).
+pub const MONSTER_COUNT: usize = 308;
+/// The records block inside the `Accolades` block: `Accolades.start() + 0x3c`, 176 bytes
+/// (`GameState+0x7540..+0x75ef`; `docs/re/records.md`). Its first four bytes are the header
+/// play time read by [`Slot::play_time`].
+const RECORDS: usize = 16024;
+/// Length of the records block (`0xb0` bytes: 104-byte main records and 72-byte summary).
+pub const RECORDS_SIZE: usize = 0xb0;
+const PLAY_TIME: usize = RECORDS;
+/// `Alchemy` block's first word (`GameState+0x7ac0`): times alchemy was performed
+/// (`func_020ac08c` / `func_020ac0b4`, `ov_006::02153cbc`).
+const ALCHEMY_PERFORMED: usize = 15016;
 
 // Offsets inside a character record (572 bytes), shared by the readers and the setters. The
 // evidence for them is `docs/re/save.md` § "Fields typed by `dq9_formats::save`".
@@ -720,6 +734,28 @@ impl<'a> Slot<'a> {
         usize::from(id) < 60 * 8 && self.0[start + usize::from(id) / 8] & (1 << (id % 8)) != 0
     }
 
+    /// Times alchemy was performed (`Alchemy` block's first word, `GameState+0x7ac0`).
+    pub fn alchemy_performed(&self) -> u32 {
+        u32_at(self.0, ALCHEMY_PERFORMED)
+    }
+
+    /// Entry `index` of the save's `Monsters` block (0..[`MONSTER_COUNT`]): the bestiary
+    /// record of bestiary number `index + 1`. Layout in [`MonsterEntry`].
+    pub fn monster(&self, index: usize) -> Option<MonsterEntry> {
+        let at = MONSTERS.checked_add(index.checked_mul(4)?)?;
+        (index < MONSTER_COUNT).then(|| MonsterEntry::from_word(u32_at(self.0, at)))
+    }
+
+    /// The save's whole `Monsters` block view.
+    pub fn monsters(&self) -> MonsterTable<'_> {
+        MonsterTable(&self.0[MONSTERS..MONSTERS + MONSTER_COUNT * 4])
+    }
+
+    /// The save's records block (`GameState+0x7540`, 176 bytes; `docs/re/records.md`).
+    pub fn records(&self) -> RecordsView<'_> {
+        RecordsView(&self.0[RECORDS..RECORDS + RECORDS_SIZE])
+    }
+
     /// `(hours, minutes, seconds)` of play time.
     pub fn play_time(&self) -> (u16, u8, u8) {
         (
@@ -1044,6 +1080,87 @@ impl SlotMut<'_> {
         PLAY_TIME..PLAY_TIME + 4
     }
 
+    /// Sets the second timer at the start of the records block (`GameState+0x7544`, the
+    /// multiplayer play timer; `func_020ac4f8`'s second `func_020104cc` branch).
+    pub fn set_multiplayer_time(&mut self, hours: u16, minutes: u8, seconds: u8) -> Range<usize> {
+        let at = RECORDS + 4;
+        put_u16(self.0, at, hours);
+        self.0[at + 2] = minutes;
+        self.0[at + 3] = seconds;
+        at..at + 4
+    }
+
+    /// Writes bits `lo..lo+width` of the word at `RECORDS + offset`, keeping every other bit.
+    fn set_record_field(&mut self, offset: usize, lo: u32, width: u32, value: u32) -> Range<usize> {
+        let at = RECORDS + offset;
+        let mask = ((1u32 << width) - 1) << lo;
+        let word = (u32_at(self.0, at) & !mask) | ((value << lo) & mask);
+        put_u32(self.0, at, word);
+        at..at + 4
+    }
+
+    /// Sets one bestiary entry (`ov_014::02187450`'s slot, [`Slot::monster`]).
+    pub fn set_monster(&mut self, index: usize, entry: MonsterEntry) -> Option<Range<usize>> {
+        if index >= MONSTER_COUNT {
+            return None;
+        }
+        let at = MONSTERS + index * 4;
+        put_u32(self.0, at, entry.merge_into(u32_at(self.0, at)));
+        Some(at..at + 4)
+    }
+
+    /// `Records` `+0x08` bits 0–23: battle victories (`func_020a0330`; the cap 99,999 is
+    /// enforced by the update helpers, the writer keeps the field's 24 bits for a round trip).
+    pub fn set_battle_victories(&mut self, victories: u32) -> Range<usize> {
+        self.set_record_field(0x08, 0, 24, victories)
+    }
+
+    /// `Records` `+0x08` bits 24–31: quests completed (`func_020a0364`; updates cap 250).
+    pub fn set_quests_completed(&mut self, count: u8) -> Range<usize> {
+        self.set_record_field(0x08, 24, 8, u32::from(count))
+    }
+
+    /// `Records` `+0x0c` bits 14–27: grottoes completed (`func_020a0388`, cap 9,999).
+    pub fn set_grottoes_completed(&mut self, count: u16) -> Range<usize> {
+        self.set_record_field(0x0c, 14, 14, u32::from(count))
+    }
+
+    /// `Records` `+0x10` bits 0–8: accolades earnt (`func_020a03c4`, cap 500).
+    pub fn set_accolades_earned(&mut self, count: u16) -> Range<usize> {
+        self.set_record_field(0x10, 0, 9, u32::from(count))
+    }
+
+    /// `Records` `+0x10` bits 9–22: guests canvassed (`func_020a03f8`, cap 9,999).
+    pub fn set_guests_canvassed(&mut self, count: u16) -> Range<usize> {
+        self.set_record_field(0x10, 9, 14, u32::from(count))
+    }
+
+    /// `Records` `+0x10` bits 23–31: alchenomicon entries (`func_020a0434`, cap 500).
+    pub fn set_alchenomicon_found(&mut self, count: u16) -> Range<usize> {
+        self.set_record_field(0x10, 23, 9, u32::from(count))
+    }
+
+    /// `Records` `+0x14` bits 0–8: distinct monsters defeated (`func_020a0460`, cap 500).
+    pub fn set_monsters_defeated(&mut self, count: u16) -> Range<usize> {
+        self.set_record_field(0x14, 0, 9, u32::from(count))
+    }
+
+    /// `Records` `+0x14` bits 9–17: item list entries (`func_020a0494`, cap 500).
+    pub fn set_item_list_found(&mut self, count: u16) -> Range<usize> {
+        self.set_record_field(0x14, 9, 9, u32::from(count))
+    }
+
+    /// `Records` `+0x14` bits 18–28: wardrobe entries (`func_020a04c8`, cap 1,500).
+    pub fn set_wardrobe_found(&mut self, count: u16) -> Range<usize> {
+        self.set_record_field(0x14, 18, 11, u32::from(count))
+    }
+
+    /// `Alchemy` block's first word (`GameState+0x7ac0`, `func_020ac08c`).
+    pub fn set_alchemy_performed(&mut self, count: u32) -> Range<usize> {
+        put_u32(self.0, ALCHEMY_PERFORMED, count);
+        ALCHEMY_PERFORMED..ALCHEMY_PERFORMED + 4
+    }
+
     /// The word [`Slot::area`] reads: `+11476` on a normal save, the warp map on an
     /// intermission save (the reader picks by the header, so does the setter).
     pub fn set_area(&mut self, map: u16) -> Range<usize> {
@@ -1220,6 +1337,160 @@ impl SlotMut<'_> {
             let at = which.stored_at();
             self.0[at..at + 4].copy_from_slice(&crc.to_le_bytes());
         }
+    }
+}
+
+/// One `u32` of the save's `Monsters` block (`GameState+0x75f0 + 4 n`).
+///
+/// Fields from the battle/overlay code:
+/// - bits 0–9: times defeated (`ov_023::021edf54` adds the battle's count, capped at 999 by
+///   `uRam021eea90`; `ov_014::02185c90` shows it as row 7).
+/// - bit 10: flag set on the 21 story bosses (`func_020abf60`) and from the battle result's
+///   byte (`ov_023::021edf54`); overlay 14 gates the second description page and the model
+///   toggle on it.
+/// - bits 11–17: ordinary drops obtained (`ov_024::021df924` / `ov_023::021f2e6c`, cap 99).
+/// - bits 18–24: rare drops obtained (same paths, cap 99).
+/// - bits 25–31: never set in the demo save; kept opaque.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MonsterEntry {
+    pub defeated: u16,
+    pub flag: bool,
+    pub dropped: [u8; 2],
+}
+
+impl MonsterEntry {
+    pub fn from_word(word: u32) -> Self {
+        Self {
+            defeated: (word & 0x3ff) as u16,
+            flag: (word >> 10) & 1 != 0,
+            dropped: [((word >> 11) & 0x7f) as u8, ((word >> 18) & 0x7f) as u8],
+        }
+    }
+
+    /// The word with this entry's fields, keeping the original bits 25–31.
+    pub fn merge_into(&self, original: u32) -> u32 {
+        (original & 0xfe00_0000)
+            | (u32::from(self.defeated) & 0x3ff)
+            | (u32::from(self.flag) << 10)
+            | ((u32::from(self.dropped[0]) & 0x7f) << 11)
+            | ((u32::from(self.dropped[1]) & 0x7f) << 18)
+    }
+
+    /// Whether this entry has been defeated at least once (the original's detail-page gate
+    /// `(word & 0x3ff) != 0`).
+    pub fn known(&self) -> bool {
+        self.defeated != 0
+    }
+}
+
+/// Read-only view of the 308 bestiary entries of a slot.
+#[derive(Debug, Clone, Copy)]
+pub struct MonsterTable<'a>(&'a [u8]);
+
+impl MonsterTable<'_> {
+    pub fn len(&self) -> usize {
+        self.0.len() / 4
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn get(&self, index: usize) -> Option<MonsterEntry> {
+        if index >= self.len() {
+            return None;
+        }
+        Some(MonsterEntry::from_word(u32_at(self.0, index * 4)))
+    }
+}
+
+/// Read-only view of the 176-byte records block (`GameState+0x7540`).
+///
+/// The first 104 bytes (`main`) hold two time structs and the counters overlay 8 displays;
+/// the last 72 bytes (`summary`) are the second block (`func_020ac4f8`'s timers, the
+/// first-completion snapshot written by trigger action `0x83`, and the rank/percentage word
+/// `GameState+0x75e0`). The bytes beyond the typed fields stay opaque and are preserved by
+/// [`SlotMut`]'s field setters.
+#[derive(Debug, Clone, Copy)]
+pub struct RecordsView<'a>(pub &'a [u8]);
+
+impl<'a> RecordsView<'a> {
+    /// Raw bytes of the block (176 bytes).
+    pub fn bytes(&self) -> &'a [u8] {
+        self.0
+    }
+
+    fn word(&self, offset: usize) -> u32 {
+        u32_at(self.0, offset)
+    }
+
+    /// The first time struct (`+0x00`, [`Slot::play_time`] reads the same bytes).
+    pub fn play_time(&self) -> (u16, u8, u8) {
+        (u16_at(self.0, 0), self.0[2], self.0[3])
+    }
+
+    /// The second time struct (`+0x04`): the multiplayer timer
+    /// (`func_020103f0` vs `func_020104cc`, updated when the save writer's flag is set;
+    /// overlay 8 reads it only in multiplayer). The demo save has zero.
+    pub fn multiplayer_time(&self) -> (u16, u8, u8) {
+        (u16_at(self.0, 4), self.0[6], self.0[7])
+    }
+
+    /// `+0x08` bits 0–23: battle victories.
+    pub fn battle_victories(&self) -> u32 {
+        self.word(0x08) & 0x00ff_ffff
+    }
+
+    /// `+0x08` bits 24–31: quests completed.
+    pub fn quests_completed(&self) -> u8 {
+        (self.word(0x08) >> 24) as u8
+    }
+
+    /// `+0x0c` bits 14–27: grottoes completed.
+    pub fn grottoes_completed(&self) -> u16 {
+        ((self.word(0x0c) >> 14) & 0x3fff) as u16
+    }
+
+    /// `+0x10` bits 0–8: accolades earnt.
+    pub fn accolades_earned(&self) -> u16 {
+        (self.word(0x10) & 0x1ff) as u16
+    }
+
+    /// `+0x10` bits 9–22: guests canvassed.
+    pub fn guests_canvassed(&self) -> u16 {
+        ((self.word(0x10) >> 9) & 0x3fff) as u16
+    }
+
+    /// `+0x10` bits 23–31: alchenomicon entries.
+    pub fn alchenomicon_found(&self) -> u16 {
+        (self.word(0x10) >> 23) as u16
+    }
+
+    /// `+0x14` bits 0–8: distinct monsters defeated.
+    pub fn monsters_defeated(&self) -> u16 {
+        (self.word(0x14) & 0x1ff) as u16
+    }
+
+    /// `+0x14` bits 9–17: item list entries.
+    pub fn item_list_found(&self) -> u16 {
+        ((self.word(0x14) >> 9) & 0x1ff) as u16
+    }
+
+    /// `+0x14` bits 18–28: wardrobe entries.
+    pub fn wardrobe_found(&self) -> u16 {
+        ((self.word(0x14) >> 18) & 0x7ff) as u16
+    }
+
+    /// The second block (`+0x68..+0xb0`, 72 bytes), kept opaque: its timers and compact
+    /// counters are not displayed by the main records page and its first-completion snapshot
+    /// (`+0x28` within it) is written once by trigger action `0x83`.
+    pub fn summary(&self) -> &'a [u8] {
+        &self.0[0x68..]
+    }
+
+    /// The bytes of the main block that no typed reader covers (`+0x18..+0x68`).
+    pub fn opaque(&self) -> &'a [u8] {
+        &self.0[0x18..0x68]
     }
 }
 

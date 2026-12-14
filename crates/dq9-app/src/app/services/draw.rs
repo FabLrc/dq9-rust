@@ -389,6 +389,41 @@ impl Services {
                     cursor = Some(self.cursor);
                 }
             }
+            Screen::Records => {
+                title.extend_from_slice(b"Battle Records");
+                rows = self.records_rows();
+                cursor = Some(self.cursor);
+                footer.extend_from_slice(b"Enter: open   X: back");
+            }
+            Screen::Bestiary => {
+                title.extend_from_slice(b"Defeated Monster List");
+                rows = self.bestiary_rows();
+                if let Some(entry) = self
+                    .record_data
+                    .as_ref()
+                    .and_then(|data| data.entry(self.cursor as u16 + 1))
+                {
+                    footer = entry.name.clone();
+                }
+                cursor = Some(self.cursor);
+                footer.extend_from_slice(b"   Enter: details   X: back");
+            }
+            Screen::BestiaryDetail => {
+                title.extend_from_slice(
+                    format!(
+                        "Bestiary {}{}",
+                        self.selected_bestiary,
+                        if self.bestiary_page { "  (2)" } else { "" }
+                    )
+                    .as_bytes(),
+                );
+                rows = self.bestiary_detail_rows();
+                cursor = None;
+                footer = self.bestiary_description();
+                if self.bestiary_has_second_page() {
+                    footer.extend_from_slice(b"   Enter: page 2/1");
+                }
+            }
             Screen::Vocation => {
                 let view = self.vocation_view(party);
                 title = view.title;
