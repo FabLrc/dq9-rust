@@ -12,6 +12,7 @@ pub mod dialogue;
 pub mod facility;
 pub mod font;
 pub mod gpc2;
+pub mod grotto;
 pub mod hero;
 pub mod item;
 pub mod level;

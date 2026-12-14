@@ -19,16 +19,16 @@ the game grabs the keyboard automatically. ROM and save files stay local: nothin
 The demo is public, experimental and needs a recent browser with WebGPU or WebGL 2.
 
 <!-- coverage:start -->
-[![Ported](https://img.shields.io/badge/ported-2.6%25%20of%20functions-orange)](docs/roadmap.md)
+[![Ported](https://img.shields.io/badge/ported-2.7%25%20of%20functions-orange)](docs/roadmap.md)
 
-**Progress: 2.6%** of game functions ported (317 / 12,056), 3.1% of the code (79 KB / 2,505 KB).
+**Progress: 2.7%** of game functions ported (329 / 12,056), 3.2% of the code (82 KB / 2,505 KB).
 Computed by `cargo dq9re coverage` from the `port:` markers in the code (definition in `docs/roadmap.md`).
 
 <details><summary>Per-module detail</summary>
 
 | Module | Functions ported | Code ported |
 |---|---:|---:|
-| ARM9 | 278 / 5,464 (5.0%) | 68 KB / 826 KB (8.2%) |
+| ARM9 | 290 / 5,464 (5.3%) | 71 KB / 826 KB (8.5%) |
 | ITCM | 0 / 34 (0.0%) | 0 KB / 6 KB (0.0%) |
 | ov_000 | 1 / 826 (0.1%) | 1 KB / 190 KB (0.1%) |
 | ov_001 | 1 / 515 (0.1%) | 1 KB / 70 KB (0.0%) |

@@ -9,6 +9,7 @@ pub mod encounter;
 pub mod facility;
 pub mod field;
 pub mod fx;
+pub mod grotto;
 pub mod lighting;
 pub mod movement;
 pub mod party;
