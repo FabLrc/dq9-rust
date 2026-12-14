@@ -18,22 +18,28 @@
 //! and resets only that one to level 1, no experience, one more mark held to ten. The screen
 //! writes the **live** member, like every field-menu screen: it writes no save.
 //!
-//! **Not modelled**: the three event flags that gate the visit (`0x799` opens the Abbey,
-//! `0x796` offers revocation, `0x113F + v` unlocks the advanced vocation `v`), the lines
-//! (this screen says port text, not `str_dam`), mode 1 (`<DAMA_SATORI>`, no English talk line
-//! uses it), curses (the live status word has no model), the per-vocation equipment blocks
-//! and the bag moves of a change, the Priest spell 26 / Mage spell 0 taught by it, the first
-//! revocation's medal (18043 to 18054), the `0x118B + v` flag and the titles at ten marks.
-//! The vocation list is the Abbey's own order, 1 to 6 then 7, 9, 8, 12, 10, 11.
+//! The gates are read in `VocationVisit` when the talk line ends and modelled here
+//! (`dq9_core::state::abbey`): flag `0x799` clear ends the visit at step 0 (mode 1 skips that
+//! test), flag `0x796` chooses the Change Vocation/Revocate menu or the member list directly,
+//! and `ov_003::02156054` adds each advanced vocation `v` only when `0x113F + v` is set.
+//! Mode 1 (`<DAMA_SATORI>`, code 10) skips the menu and, for a party of one, the member list;
+//! no talk line of the European ROM carries it.
+//!
+//! **Not modelled**: the lines (this screen says port text, not `str_dam`), curses (the live
+//! status word has no model), the per-vocation equipment blocks and the bag moves of a change,
+//! the Priest spell 26 / Mage spell 0 taught by it, the first revocation's medal (18043 to
+//! 18054), the `0x118B + v` flag and the titles at ten marks. The vocation list is the Abbey's
+//! own order, 1 to 6 then 7, 9, 8, 12, 10, 11.
 
 use anyhow::{Context as _, Result};
 use dq9_core::party::{Party, REVOCATION_LEVEL, VocationError};
+use dq9_core::state::abbey;
 use dq9_formats::table::{Table, Value};
 
 use super::skillup::View;
 use super::tables::archive_member;
 use super::{Effect, Screen, Services};
-use crate::talk::Button;
+use crate::talk::{Button, VocationVisit};
 
 /// The Abbey's order of the twelve vocations (`0x0217f304`'s table for the gated six, after
 /// the ungated 1 to 6).
@@ -104,6 +110,28 @@ pub(super) enum Stage {
 pub(super) struct State {
     pub(super) stage: Stage,
     pub(super) cursor: usize,
+    /// The gates step 0 read once; `ov_003::02156054` builds the list from them and the
+    /// visit does not re-read them.
+    pub(super) gates: abbey::Gates,
+    /// Whether step 0 entered the Change Vocation/Revocate menu: only mode 0 with flag
+    /// `0x796`. Without it the member list's Back ends the visit (step 2's line 3).
+    pub(super) menu: bool,
+}
+
+/// The work of `ov_003::02156054`: the Abbey's order, the advanced six kept only when their
+/// own flag is set (1 to 6 are written straight in).
+fn offered(gates: abbey::Gates) -> impl Iterator<Item = u8> {
+    ORDER
+        .into_iter()
+        .filter(move |&vocation| gates.offers(vocation))
+}
+
+/// The cursor step 0 puts on the member's vocation, or 0 when the list cannot hold it (a
+/// held advanced vocation whose flag is clear).
+fn vocation_cursor(gates: abbey::Gates, vocation: u8) -> usize {
+    offered(gates)
+        .position(|offered| offered == vocation)
+        .unwrap_or(0)
 }
 
 impl Services {
@@ -116,17 +144,53 @@ impl Services {
         Ok(())
     }
 
-    /// Opens the Abbey on its menu. Kept out of a talk tag: `crate::talk::ServiceTag` has no
-    /// Abbey variant and the tag would go through `talk.rs` (`docs/re/facility.md`).
+    /// Opens the Abbey at step 0's decision (`ov_003::021560e4`): the visit ends on its
+    /// refusal line when flag `0x799` is clear (mode 1 takes its own branch before that test),
+    /// the menu appears only with flag `0x796`, and mode 1 skips the menu and, for a solo
+    /// party, the member list (`+0x1fb` is set when the party has more than one member).
     #[cfg_attr(not(all(test, windows)), allow(dead_code))]
-    pub(super) fn open_vocation(&mut self, rom: &[u8], party: &mut Party) -> Result<()> {
+    pub(super) fn open_vocation(
+        &mut self,
+        rom: &[u8],
+        party: &mut Party,
+        visit: VocationVisit,
+    ) -> Result<()> {
         self.ensure_data(rom)?;
         self.ensure_vocation(rom)?;
         self.apply_levels(party);
         self.cursor = 0;
+        if !visit.master && !visit.gates.open {
+            // Step 0 substep 2 reads `0x799`; clear, it sets the line and the done step. The
+            // task still starts: a refusal line, not a hidden service.
+            self.show_notice(
+                "Alltrades Abbey is not open yet.".into(),
+                super::NoticeNext::Close,
+            );
+            return Ok(());
+        }
+        let stage = if visit.master {
+            if party.members.len() > 1 {
+                Stage::Members { revoke: false }
+            } else {
+                Stage::Vocations { member: 0 }
+            }
+        } else if visit.gates.revocation {
+            Stage::Menu
+        } else {
+            Stage::Members { revoke: false }
+        };
+        let cursor = match stage {
+            Stage::Vocations { member } => {
+                let vocation = party.members.get(member).map(|m| m.vocation).unwrap_or(0);
+                vocation_cursor(visit.gates, vocation)
+            }
+            _ => 0,
+        };
         self.vocation = Some(State {
-            stage: Stage::Menu,
-            cursor: 0,
+            stage,
+            cursor,
+            gates: visit.gates,
+            menu: !visit.master && visit.gates.revocation,
         });
         self.screen = Screen::Vocation;
         Ok(())
@@ -151,12 +215,17 @@ impl Services {
     }
 
     fn show_port_text(&mut self, text: String) {
+        self.show_notice(text, super::NoticeNext::Return);
+    }
+
+    /// A line of the Abbey's port text; `next` says where the key after it goes.
+    fn show_notice(&mut self, text: String, next: super::NoticeNext) {
         self.notice = Some(super::Notice {
             text: text.into_bytes(),
             values: Vec::new(),
             target: None,
             vocation: None,
-            next: super::NoticeNext::Return,
+            next,
             return_screen: Screen::Vocation,
         });
         self.screen = Screen::Notice;
@@ -183,6 +252,7 @@ impl Services {
                     state = State {
                         stage: Stage::Members { revoke: false },
                         cursor: 0,
+                        ..state
                     };
                 }
                 Button::Confirm => {
@@ -190,6 +260,7 @@ impl Services {
                         state = State {
                             stage: Stage::Members { revoke: true },
                             cursor: 0,
+                            ..state
                         };
                     } else {
                         self.vocation = Some(state);
@@ -230,38 +301,48 @@ impl Services {
                                     member: state.cursor,
                                 },
                                 cursor: 1,
+                                ..state
                             };
                         } else if fallen {
                             // The original ends the visit on line 49; the row is greyed and a
                             // key on it changes nothing here.
                         } else {
-                            let cursor = ORDER
-                                .iter()
-                                .position(|&v| v == member.vocation)
-                                .unwrap_or(0);
+                            let cursor = vocation_cursor(state.gates, member.vocation);
                             state = State {
                                 stage: Stage::Vocations {
                                     member: state.cursor,
                                 },
                                 cursor,
+                                ..state
                             };
                         }
                     }
                     Button::Cancel => {
-                        state = State {
-                            stage: Stage::Menu,
-                            cursor: 0,
-                        };
+                        if state.menu {
+                            state = State {
+                                stage: Stage::Menu,
+                                cursor: 0,
+                                ..state
+                            };
+                        } else {
+                            // Step 2's Back ends the visit (line 3, then the done step).
+                            self.close();
+                            return Effect::None;
+                        }
                     }
                 }
             }
             Stage::Vocations { member } => {
-                let rows = ORDER.len();
+                let list: Vec<u8> = offered(state.gates).collect();
+                let rows = list.len().max(1);
                 match button {
                     Button::Up => state.cursor = (state.cursor + rows - 1) % rows,
                     Button::Down => state.cursor = (state.cursor + 1) % rows,
                     Button::Confirm => {
-                        let vocation = ORDER[state.cursor.min(rows - 1)];
+                        let Some(&vocation) = list.get(state.cursor.min(rows - 1)) else {
+                            self.vocation = Some(state);
+                            return Effect::None;
+                        };
                         let Some(target) = party.members.get_mut(member) else {
                             self.vocation = Some(state);
                             return Effect::None;
@@ -278,6 +359,7 @@ impl Services {
                                 state = State {
                                     stage: Stage::Members { revoke: false },
                                     cursor: member,
+                                    ..state
                                 };
                                 self.vocation = Some(state);
                                 self.show_port_text(format!(
@@ -301,6 +383,7 @@ impl Services {
                         state = State {
                             stage: Stage::Members { revoke: false },
                             cursor: member,
+                            ..state
                         };
                     }
                 }
@@ -324,6 +407,7 @@ impl Services {
                             state = State {
                                 stage: Stage::Members { revoke: true },
                                 cursor: member,
+                                ..state
                             };
                             self.vocation = Some(state);
                             self.show_port_text("Vocation revoked.".into());
@@ -341,12 +425,14 @@ impl Services {
                     state = State {
                         stage: Stage::Members { revoke: true },
                         cursor: member,
+                        ..state
                     };
                 }
                 Button::Cancel => {
                     state = State {
                         stage: Stage::Members { revoke: true },
                         cursor: member,
+                        ..state
                     };
                 }
             },
@@ -360,6 +446,8 @@ impl Services {
         let state = self.vocation.unwrap_or(State {
             stage: Stage::Menu,
             cursor: 0,
+            gates: abbey::Gates::default(),
+            menu: false,
         });
         let title_label = self.label(line::TITLE);
         let mut title = if title_label.is_empty() {
@@ -405,7 +493,7 @@ impl Services {
                     .get(member)
                     .map(|target| target.vocation)
                     .unwrap_or(0);
-                for &vocation in &ORDER {
+                for vocation in offered(state.gates) {
                     let level = party
                         .members
                         .get(member)

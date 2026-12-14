@@ -216,6 +216,62 @@ pub fn item_obtained_flag(compendium: u16) -> Option<u16> {
         .flatten()
 }
 
+/// Alltrades Abbey's visit gates: `ov_003::021560e4`'s step 0 reads flags `0x799` and
+/// `0x796`, and `ov_003::02156054` builds the vocation list from the flags `0x113F + v`.
+pub mod abbey {
+    /// `Flags_Test(0x799)`: the Abbey is open. Trigger action `0xdf` sets it
+    /// (`docs/re/trigger.md`); clear, step 0's greeting ends the visit (`021560e4` substep 2).
+    pub const OPEN: i32 = 0x799;
+    /// `Flags_Test(0x796)`: revocation is offered. Set, step 0 goes to the two-row menu
+    /// (Change Vocation / Revocate); clear, it opens the member list directly for a change
+    /// (`021560e4` substep 9).
+    pub const REVOCATION: i32 = 0x796;
+    /// Base of the advanced vocations' unlock flags, `0x113F + v` (`ov_003::02156054`).
+    pub const VOCATION_FLAG: i32 = 0x113F;
+
+    /// The six advanced vocations in the Abbey's own list order (the table at `0x0217f304`).
+    pub const ADVANCED: [u8; 6] = [7, 9, 8, 12, 10, 11];
+
+    /// What step 0 reads once, before the list is built.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct Gates {
+        /// Flag [`OPEN`]: the Abbey is open.
+        pub open: bool,
+        /// Flag [`REVOCATION`]: the visit's menu offers Revocate.
+        pub revocation: bool,
+        /// Bit `v` (1 to 12) is `Flags_Test(0x113F + v)`, the advanced vocations' unlock.
+        pub unlocked: u16,
+    }
+
+    impl Gates {
+        /// Reads the three gates through `Flags_Test` (`flag(index)`), from the save's event
+        /// block or the live trigger state.
+        pub fn read(flag: impl Fn(i32) -> bool) -> Self {
+            let mut unlocked = 0;
+            for &vocation in &ADVANCED {
+                if flag(VOCATION_FLAG + i32::from(vocation)) {
+                    unlocked |= 1u16 << vocation;
+                }
+            }
+            Self {
+                open: flag(OPEN),
+                revocation: flag(REVOCATION),
+                unlocked,
+            }
+        }
+
+        /// Whether vocation `v` is on the list: 1 to 6 always, the advanced six only when
+        /// their flag is set. The Guardian (0) is never offered.
+        pub fn offers(&self, vocation: u8) -> bool {
+            match vocation {
+                1..=6 => true,
+                7..=12 => self.unlocked & (1u16 << vocation) != 0,
+                _ => false,
+            }
+        }
+    }
+}
+
 /// Flag action `0x6b` sets when the session predicate holds (`Trig_RunAction` case 7,
 /// `0x02061c14`: `Flags_Set(manager, manager+0x8c, *(u32*)0x02063008)`, and that word is
 /// `0x113a`). The runtime has no wireless session: it is the host of a solo game.
@@ -1494,6 +1550,50 @@ mod tests {
         assert_eq!(back.tracks, live.tracks);
         assert_eq!(back.quests, live.quests);
         assert_eq!(back.track, live.track);
+    }
+
+    /// `ov_003::021560e4`'s step 0 reads the Abbey's three gates: `0x799` (open), `0x796`
+    /// (revocation on the menu) and `0x113F + v` (an advanced vocation on the list).
+    #[test]
+    fn the_abbey_gates_read_the_three_flags() {
+        let closed = abbey::Gates::read(|_| false);
+        assert!(!closed.open && !closed.revocation);
+        assert!(
+            (1..=6).all(|v| closed.offers(v)),
+            "1 to 6 are always offered"
+        );
+        assert!(!closed.offers(0), "the Guardian is never offered");
+        assert!(
+            abbey::ADVANCED.iter().all(|&v| !closed.offers(v)),
+            "the advanced six need their flag"
+        );
+
+        let mut flags = std::collections::BTreeSet::new();
+        flags.insert(abbey::OPEN);
+        flags.insert(abbey::REVOCATION);
+        flags.insert(abbey::VOCATION_FLAG + 7);
+        flags.insert(abbey::VOCATION_FLAG + 10);
+        let gates = abbey::Gates::read(|index| flags.contains(&index));
+        assert!(gates.open && gates.revocation);
+        assert!(gates.offers(7) && gates.offers(10));
+        assert!(!gates.offers(9) && !gates.offers(8));
+        assert!(!gates.offers(12) && !gates.offers(11));
+    }
+
+    /// The gates are global flags of the saved event block: a played session's `0x799` and
+    /// `0x113F + v` are written into the block and read back from it.
+    #[test]
+    fn the_abbey_gates_round_trip_through_the_event_block() {
+        let base = GameState::from_save(&Save::parse(&played_save()).unwrap()).unwrap();
+        let mut live = crate::field::saved_state(&base);
+        live.flags.insert(abbey::OPEN);
+        live.flags.insert(abbey::REVOCATION);
+        live.flags.insert(abbey::VOCATION_FLAG + 7);
+        let played =
+            GameState::from_play(&live, &base, base.map, base.clock, base.party.clone()).unwrap();
+        let gates = abbey::Gates::read(|index| played.events().global_flag(index));
+        assert!(gates.open && gates.revocation && gates.offers(7));
+        assert!(!gates.offers(9));
     }
 
     #[test]

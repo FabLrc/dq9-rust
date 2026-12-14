@@ -453,7 +453,7 @@ queues it (`ov_017::021c1350`); the task dispatcher `ov_017::021a3544` case `0x2
 
 | step | function | what happens | `str_dam` lines |
 |---|---|---|---|
-| 0 | `ov_003::021560e4` | loads `str_dam`, `bm_dama`, `str_daj`; flag `0x799` clear → too soon, done; flag `0x796` set → the two-row menu, else the Yes/No question; mode 1 picks the leader and skips the who-list | 0, 1; 0, 2; 0, 4 |
+| 0 | `ov_003::021560e4` | loads `str_dam`, `bm_dama`, `str_daj`; flag `0x799` clear → too soon, done (mode 0 only); flag `0x796` set → the two-row menu, else the member list for a change; mode 1 skips the menu and, for a lone member, the who-list | 0, 1; 0, 2; 0, 4 |
 | 1 | `ov_003::02156ad4` | window 2: Change Vocation → step 2/3, Revocate → step 4 (or line 66 when no member is at level 99); B → 5 | 4, 5 |
 | 2 | `ov_003::02156d40` | the who-list (windows 3–5, a party of 2–4) or the leader alone; the chosen member: fallen → 49, cursed → 8, else 9 and step 3; B → 7 | 6, 3, 49, 8, 9, 7 |
 | 3 | `ov_003::0215704c` | window 6: the twelve vocations with a description panel; the vocation held is listed and refused (48); B → 7; Yes/No (10/11) then the prayer (12) and the ceremony; after the change, HP/MP filled and line 13 | 9, 48, 7, 10, 11, 12, 13 |
@@ -477,11 +477,30 @@ the event flags `0x113F + v` (`ov_003::02156054`; the table at `0x0217f304` is
 `[7, 9, 8, 12, 10, 11, 0]`, `build/evidence/j5-vocations/vocation-order-0217f304.txt`,
 `f7d76b89afec`).
 
-**The port's entry.** Tag code 9 is `talk::ServiceTag::Vocation` (`talk::service_tag`). No
-English line using it carries words, so `Talk::start` hands the tag over without opening the
+**The gates step 0 reads.** `ov_003::021560e4` keeps the mode in bit 0 of `svc+0x1fc`
+(`ov_003::02154720`) and reads the literals at `0x02156a90` = **`0x799`** and
+`0x02156ad0` = **`0x796`** (`build/evidence/j5-abbey-gates/gate-words-02156a90.txt`,
+`14a4d3e6f55a`). Mode 0: substep 2 tests `0x799` and, clear, sets the line and the done step
+(the visit starts and ends; a refusal line, not a hidden service); substep 9 tests `0x796` and
+enters the two-row menu when set, the member list (`02156d40`) when clear — so a clear
+`0x796` hides **Revocate**, not the visit. Mode 1 takes its branch before the `0x799` test, so
+`<DAMA_SATORI>` does not require the Abbey to be open; `ov_003::02154720` sets `+0x1fb` when
+the party count is not 1, and mode 1 then asks who (step 2), otherwise it picks the leader
+(`func_020100a8`) and goes straight to the list (step 3). The list itself is
+`ov_003::02156054`: vocations 1–6 written in, then the table at `0x0217f304` — 7, 9, 8, 12,
+10, 11 — each appended only when `Flags_Test(0x113F + v)` holds
+(`build/evidence/j5-abbey-gates/list-gate-02156054.c`,
+`greet-gates-021560e4.c`; `flags 7 → 0x1146`, `9 → 0x1148`, `8 → 0x1147`, `12 → 0x114b`,
+`10 → 0x1149`, `11 → 0x114a`).
+
+**The port's entry.** Tag code 9 is `talk::ServiceTag::Vocation(VocationVisit)`
+(`talk::service_tag`); code 10 (`<DAMA_SATORI>`) is the same variant with `master = true`.
+No line using either carries words, so `Talk::start` hands the tag over without opening the
 message window — the same bare-tag branch as a lone `<BANK>` (`bare_service`) — and
-`Services::open` calls `open_vocation`, the port of `ov_003::02154af4`'s screen.
-`<DAMA_SATORI>` (code 10, mode 1) parses to nothing. The real lines are NPC 17's (the Jack of
+`Services::open` calls `open_vocation`, the port of `ov_003::02154af4`'s screen. `Talk::start`
+fills the tag's `gates` from the live trigger state (`dq9_core::state::abbey::Gates::read`:
+`0x799`, `0x796`, `0x113F + v`), and `open_vocation` models step 0's three decisions. The
+real lines are NPC 17's (the Jack of
 Alltrades): **record 0 of `X02G0`**, record 1 of `X02F0`, records 0 and 2 to 4 of `X02G0`
 and `X02K0`, and records 0, 2, 3, 5 and 6 of `X02Q0` (record 4 there is a story line), each
 exactly `<DAMA>`

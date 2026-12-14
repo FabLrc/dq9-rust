@@ -6,9 +6,10 @@
 use super::actions::consume_held;
 use super::open::validate_inn_messages;
 use super::*;
-use crate::talk::ServiceTag;
+use crate::talk::{ServiceTag, VocationVisit};
 use dq9_core::battle::Random;
 use dq9_core::party::{BAG_CAPACITY, Bag, Party};
+use dq9_core::state::abbey;
 use dq9_render::ui::{Atlas, Image, Quad};
 
 fn party() -> Party {
@@ -1619,6 +1620,8 @@ fn the_confession_draws_one_page_at_a_time() {
 /// `func_0206f550`'s table; the line
 /// says nothing else, so the conversation hands it over without a window and [`Services::open`]
 /// shows the screen `ov_003::02154af4` drives (`docs/re/facility.md`, § "Alltrades Abbey").
+///
+/// The tag carries the live gates: `0x799` clear refuses on a line, `0x796` chooses the menu.
 #[test]
 fn the_abbeys_talk_tag_opens_the_vocation_screen() {
     let Some(rom) = testrom::load() else {
@@ -1631,18 +1634,55 @@ fn the_abbeys_talk_tag_opens_the_vocation_screen() {
     let track = state.track;
     state.tracks[track].chapter = 7; // letter `G`: the archive `X02G0`
     state.tracks[track].step = 1; // record 0's range, 1..=99
+    let mut party = party();
+    let clock = DayClock::new(0.0, true);
+
+    // Flag 0x799 clear: the tag still starts the task, whose step 0 ends on its line.
     // Record 0's slot is 193 (`group 2`, `context == 193`), the Abbey's own talk zone.
     talk.start(rom, "X02I00", &mut state, 17, 193)
         .expect("NPC 17 of X02G0 speaks its tag");
     assert!(!talk.is_active(), "a lone tag opens no window");
-    assert_eq!(talk.take_service(), Some(ServiceTag::Vocation));
+    let closed = talk.take_service().expect("the tag");
+    assert_eq!(
+        closed,
+        ServiceTag::Vocation(VocationVisit {
+            master: false,
+            gates: abbey::Gates::read(|index| state.flags.contains(&index)),
+        })
+    );
+    assert!(!closed_vocation_gates(closed).open, "0x799 is clear");
     assert!(talk.take_ended().is_none(), "the end waits for the screen");
-
     let mut services = Services::default();
-    let mut party = party();
-    let clock = DayClock::new(0.0, true);
     services
-        .open(ServiceTag::Vocation, rom, &mut party, &clock)
+        .open(closed, rom, &mut party, &clock)
+        .expect("the Abbey's tables load");
+    assert_eq!(
+        services.screen,
+        Screen::Notice,
+        "a refusal line, not a screen"
+    );
+    talk.finish_service();
+    assert!(
+        talk.take_ended().is_some(),
+        "the line ends the conversation"
+    );
+
+    // 0x799 and 0x796 set: the menu opens, as the story-gated Abbey does.
+    state.flags.insert(abbey::OPEN);
+    state.flags.insert(abbey::REVOCATION);
+    talk.start(rom, "X02I00", &mut state, 17, 193)
+        .expect("NPC 17 of X02G0 speaks its tag");
+    let tag = talk.take_service().expect("the tag");
+    assert_eq!(
+        tag,
+        ServiceTag::Vocation(VocationVisit {
+            master: false,
+            gates: abbey::Gates::read(|index| state.flags.contains(&index)),
+        })
+    );
+    let mut services = Services::default();
+    services
+        .open(tag, rom, &mut party, &clock)
         .expect("the vocation screen opens on the Abbey's tables");
     assert_eq!(services.screen, Screen::Vocation);
     assert_eq!(
@@ -1656,4 +1696,12 @@ fn the_abbeys_talk_tag_opens_the_vocation_screen() {
         .take_ended()
         .expect("the conversation ends after the screen");
     assert_eq!((ended.npc, ended.context, ended.answer), (17, 193, None));
+}
+
+/// The gates a [`ServiceTag::Vocation`] carries (tests only).
+fn closed_vocation_gates(tag: ServiceTag) -> abbey::Gates {
+    match tag {
+        ServiceTag::Vocation(visit) => visit.gates,
+        other => panic!("not the Abbey's tag: {other:?}"),
+    }
 }

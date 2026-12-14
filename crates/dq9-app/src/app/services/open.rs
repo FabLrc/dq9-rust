@@ -101,7 +101,7 @@ impl Services {
             ServiceTag::Inn(number) => self.open_inn(number, rom, clock)?,
             ServiceTag::Church(number) => self.open_church(number, rom, party)?,
             ServiceTag::Bank => self.open_bank(rom, party)?,
-            ServiceTag::Vocation => self.open_vocation(rom, party)?,
+            ServiceTag::Vocation(visit) => self.open_vocation(rom, party, visit)?,
             ServiceTag::Party => self.open_partners(rom, party)?,
         }
         Ok(())

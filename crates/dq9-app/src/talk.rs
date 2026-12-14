@@ -213,11 +213,45 @@ impl HeroIdentity {
     }
 }
 
+/// Alltrades Abbey's tag: the mode `<DAMA>` or `<DAMA_SATORI>` selects, and the gates the
+/// visit's step 0 reads (`ov_003::021560e4`, `ov_003::02156054`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VocationVisit {
+    /// `<DAMA_SATORI>` (code 10 of `func_0206f550`'s table): mode 1, bit 0 of `svc+0x1fc`.
+    /// Step 0 asks no gate and skips the Change Vocation/Revocate menu.
+    pub master: bool,
+    /// The live story flags [`Talk::start`] read; the parser leaves every gate open.
+    pub gates: dq9_core::state::abbey::Gates,
+}
+
+impl VocationVisit {
+    /// Every gate open, and mode 0: `service_tag` does not read flags, and
+    /// [`Talk::start`] replaces this with the live state's before handing the tag over.
+    pub const fn all_open() -> Self {
+        Self {
+            master: false,
+            gates: dq9_core::state::abbey::Gates {
+                open: true,
+                revocation: true,
+                unlocked: 0x1ffe,
+            },
+        }
+    }
+
+    /// Mode 1 (`<DAMA_SATORI>`, code 10), every gate open like [`Self::all_open`].
+    pub const fn mode_one() -> Self {
+        Self {
+            master: true,
+            gates: Self::all_open().gates,
+        }
+    }
+}
+
 /// A service tag ending a talk line (`func_0206f550`, wiki *Text events*): `<INN=n>`,
-/// `<CHURCH=n>`, `<SHOP=n>`, `<BANK>`, `<LUIDA>` and `<DAMA>`. The compiler drops the inn,
-/// church and shop tags from the displayed text (`dq9_formats::message::SKIPPED`); the
-/// conversation keeps every tag here so that the application opens the facility once the
-/// window closes.
+/// `<CHURCH=n>`, `<SHOP=n>`, `<BANK>`, `<LUIDA>`, `<DAMA>` and `<DAMA_SATORI>`. The compiler
+/// drops the inn, church and shop tags from the displayed text
+/// (`dq9_formats::message::SKIPPED`); the conversation keeps every tag here so that the
+/// application opens the facility once the window closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServiceTag {
     /// `<INN=n>` opens `str_in<n − 1>`.
@@ -232,12 +266,24 @@ pub enum ServiceTag {
     /// `<DAMA>`, tag code 9 of the same table: no number; `func_0206f6cc` case 9 calls
     /// `ov_017::021c12fc`, which queues Alltrades Abbey's service record `0x2e` (mode 0) and
     /// whose step dispatcher `ov_003::02154af4` is `Services::open_vocation`'s screen.
-    /// `<DAMA_SATORI>` (code 10, mode 1) is no English talk line and stays unparsed.
-    Vocation,
+    /// `<DAMA_SATORI>` (code 10) is the same task in mode 1, and no talk line of the European
+    /// ROM carries it.
+    Vocation(VocationVisit),
     /// `<LUIDA>`, tag code 5: Patty's Party Planning Place (`ov_017::021b65e0` mode 0,
     /// service `0x17`). Opens `str_lui` and `bm_lui` (`docs/re/party.md`,
     /// § "Recruitment — Patty's Party Planning Place").
     Party,
+}
+
+impl ServiceTag {
+    /// Replaces the Abbey's gates with the live story flags: `ov_003::021560e4`'s step 0
+    /// reads them when the visit starts, after the talk line ends. Other tags are unchanged.
+    fn with_gates(self, gates: dq9_core::state::abbey::Gates) -> Self {
+        match self {
+            Self::Vocation(visit) => Self::Vocation(VocationVisit { gates, ..visit }),
+            other => other,
+        }
+    }
 }
 
 /// Whether a talk line is only a service tag with no words to say: the 48 bank lines
@@ -247,7 +293,8 @@ pub enum ServiceTag {
 fn bare_service(text: &[u8]) -> Option<ServiceTag> {
     match text.trim_ascii() {
         b"<BANK>" => Some(ServiceTag::Bank),
-        b"<DAMA>" => Some(ServiceTag::Vocation),
+        b"<DAMA>" => Some(ServiceTag::Vocation(VocationVisit::all_open())),
+        b"<DAMA_SATORI>" => Some(ServiceTag::Vocation(VocationVisit::mode_one())),
         b"<LUIDA>" => Some(ServiceTag::Party),
         _ => None,
     }
@@ -256,8 +303,9 @@ fn bare_service(text: &[u8]) -> Option<ServiceTag> {
 /// The first service tag of a talk line, as `func_0206f550` strips it: the table's prefixes
 /// are tried at every `<` in the text, so the earliest tag in the line wins. Tags are matched
 /// as written on the cartridge (upper case); `<INN=`, `<CHURCH=` and `<SHOP=` read their
-/// number up to `>` (a tag with no digits names nothing), `<BANK>`, `<LUIDA>` and `<DAMA>`
-/// carry none.
+/// number up to `>` (a tag with no digits names nothing), `<BANK>`, `<LUIDA>`, `<DAMA>` and
+/// `<DAMA_SATORI>` carry none. `<DAMA>` is not a prefix of `<DAMA_SATORI>` (its `>` is
+/// required), so the table's longer slot 10 is still reachable.
 pub fn service_tag(text: &[u8]) -> Option<ServiceTag> {
     let mut rest = text;
     // Another tag (`<PAGE>`, `<,>`…) or a stray `<` is stepped over.
@@ -270,6 +318,7 @@ pub fn service_tag(text: &[u8]) -> Option<ServiceTag> {
             (b"<SHOP=".as_slice(), 3),
             (b"<DAMA>".as_slice(), 4),
             (b"<LUIDA>".as_slice(), 5),
+            (b"<DAMA_SATORI>".as_slice(), 6),
         ] {
             if !rest.starts_with(prefix) {
                 continue;
@@ -278,10 +327,13 @@ pub fn service_tag(text: &[u8]) -> Option<ServiceTag> {
                 return Some(ServiceTag::Bank);
             }
             if kind == 4 {
-                return Some(ServiceTag::Vocation);
+                return Some(ServiceTag::Vocation(VocationVisit::all_open()));
             }
             if kind == 5 {
                 return Some(ServiceTag::Party);
+            }
+            if kind == 6 {
+                return Some(ServiceTag::Vocation(VocationVisit::mode_one()));
             }
             let mut number = 0u32;
             let mut read = false;
@@ -931,8 +983,11 @@ impl Talk {
         // `<END_R_TURN>`); the compiled script decides, so a tag of a branch the answer did
         // not take cannot release it.
         self.turn_back = false;
-        self.service = service_tag(text);
-        if let Some(bare) = bare_service(text) {
+        // `ov_003::021560e4`'s step 0 and `ov_003::02156054` read these flags when the
+        // service starts, after the line: read them here, where the live state is known.
+        let gates = dq9_core::state::abbey::Gates::read(|index| state.flags.contains(&index));
+        self.service = service_tag(text).map(|tag| tag.with_gates(gates));
+        if let Some(bare) = bare_service(text).map(|tag| tag.with_gates(gates)) {
             // `TalkTask_Update` (`ov_017::021b8e8c`) state 1, the branch after `Talk_SelectLine`:
             // a line that records a service tag has `func_0206f6cc` start the service and goes to
             // state 8, which only waits for the screen fade and ends the task; the message
@@ -2601,23 +2656,25 @@ mod saved_dialogue_tests {
 /// The service tags of `func_0206f550`'s table (`0x020f0afc`) as `service_tag` reads them.
 #[cfg(test)]
 mod tag_tests {
-    use super::{ServiceTag, bare_service, service_tag};
+    use super::{ServiceTag, VocationVisit, bare_service, service_tag};
 
-    /// `<DAMA>` (code 9) names the abbey; `<DAMA_SATORI>` (code 10, mode 1) is no facility.
+    /// `<DAMA>` (code 9) and `<DAMA_SATORI>` (code 10, mode 1) name the same Abbey task.
     #[test]
-    fn the_abbey_tag_parses_and_the_satori_mode_does_not() {
-        assert_eq!(service_tag(b"<DAMA>"), Some(ServiceTag::Vocation));
-        assert_eq!(
-            service_tag(b"*: Very well.\n<ADD><DAMA>"),
-            Some(ServiceTag::Vocation)
-        );
-        assert_eq!(service_tag(b"<DAMA_SATORI>"), None);
+    fn the_abbey_tags_parse_in_their_two_modes() {
+        let abbey = ServiceTag::Vocation(VocationVisit::all_open());
+        let master = ServiceTag::Vocation(VocationVisit::mode_one());
+        assert_eq!(service_tag(b"<DAMA>"), Some(abbey));
+        assert_eq!(service_tag(b"*: Very well.\n<ADD><DAMA>"), Some(abbey));
+        assert_eq!(service_tag(b"<DAMA_SATORI>"), Some(master));
         assert_eq!(service_tag(b"<DAMA"), None);
+        // The longest table slot still matches: `<DAMA>`'s `>` is not `<DAMA_`.
+        assert_eq!(service_tag(b"<DAMA_SATORI><END>"), Some(master));
         // The earliest tag of the line wins, as the strip tries its table at every `<`.
         assert_eq!(service_tag(b"<BANK><DAMA>"), Some(ServiceTag::Bank));
-        assert_eq!(service_tag(b"<DAMA><BANK>"), Some(ServiceTag::Vocation));
+        assert_eq!(service_tag(b"<DAMA><BANK>"), Some(abbey));
         // A lone tag has no words to show; a tag behind words keeps its window.
-        assert_eq!(bare_service(b" <DAMA>\n"), Some(ServiceTag::Vocation));
+        assert_eq!(bare_service(b" <DAMA>\n"), Some(abbey));
+        assert_eq!(bare_service(b"<DAMA_SATORI>"), Some(master));
         assert_eq!(bare_service(b"<DAMA><END>"), None);
         assert_eq!(bare_service(b"<BANK>"), Some(ServiceTag::Bank));
     }
