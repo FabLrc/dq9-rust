@@ -2829,3 +2829,113 @@ fn a_monster_that_left_the_battle_is_never_targeted_again() {
         "the fled monster is not drawn again"
     );
 }
+
+/// Egg On as the EU record carries it (`dq9re action 168`): kind 15, `+0x30` 1, aimed at its own
+/// side (`+0x08` bits 8–9 = 2) and reach 8, one ally. 330 is the same record with a step of 2.
+fn egg_on(step: i16) -> Skill {
+    let mut action = Action::new(168, 15, Amount::Blow { multiplier: 1.0 });
+    action.reach = Reach::One;
+    action.stat_step = step;
+    Skill {
+        number: 168,
+        action: Ok(action),
+        aims: 2,
+        reach: 8,
+        handlers: [0, 0],
+        turn_class: 0,
+        acts_first: false,
+        kind: 15,
+        hit_code: 0,
+    }
+}
+
+/// A battle of `monsters` Egg On users (all in one group, selector 0) against a hero that
+/// survives the round.
+fn egg_on_battle(monsters: usize, seed: u64) -> Battle {
+    let mut skills = BTreeMap::new();
+    skills.insert(168, egg_on(1));
+    let mut monster = attack_buff_monster();
+    monster.ways = [168; 6];
+    monster.selector = 0;
+    monster.ai_mode = 0;
+    let mut f = Fighter::new(Side::Party);
+    f.hp = 1000;
+    f.max_hp = 1000;
+    f.agility = 1;
+    let setup = BattleSetup {
+        monsters: (0..monsters).map(|_| monster.clone()).collect(),
+        skills,
+        set_battle: true,
+    };
+    Battle::new(setup, vec![PartyMember::new(f)], Surprise::None, seed).unwrap()
+}
+
+/// Reach 8's default pick (`func_ov000_02153d78`, `0x02153d78`, from `func_ov000_02154a04`):
+/// one standing monster **other than the caster**, drawn by `NextRandomMax` over the filtered
+/// list; alone, the caster with no draw. `func_ov000_0215fbe0`'s two draws follow either way.
+#[test]
+fn reach_eight_picks_another_monster_with_one_draw_and_the_caster_alone_draws_nothing() {
+    let mut seen = [false; 3];
+    for seed in 0..64u64 {
+        let mut battle = egg_on_battle(3, seed);
+        let before = battle.generator_state();
+        let targets = battle
+            .generic_pick(Who::Monster(0), &egg_on(1))
+            .expect("reach 8 is a battle reach");
+        assert_eq!(targets.len(), 1, "seed {seed}: one ally");
+        let Who::Monster(picked) = targets[0] else {
+            panic!("seed {seed}: a monster")
+        };
+        assert_ne!(picked, 0, "seed {seed}: the caster is excluded");
+        seen[picked] = true;
+
+        // One draw over the two others, then the two of `func_ov000_0215fbe0`: no more.
+        let mut expected = Random::new(before);
+        let k = expected.next_max(2) as usize;
+        assert_eq!(picked, 1 + k, "seed {seed}");
+        expected.next_between(3, 4);
+        expected.next_between(6, 8);
+        assert_eq!(battle.generator_state(), expected.state(), "seed {seed}");
+    }
+    assert!(!seen[0] && seen[1] && seen[2], "{seen:?}");
+
+    // Alone: the caster, and the pick spends no draw at all.
+    let mut battle = egg_on_battle(1, 7);
+    let before = battle.generator_state();
+    let targets = battle.generic_pick(Who::Monster(0), &egg_on(1)).unwrap();
+    assert_eq!(targets, [Who::Monster(0)]);
+    let mut expected = Random::new(before);
+    expected.next_between(3, 4);
+    expected.next_between(6, 8);
+    assert_eq!(battle.generator_state(), expected.state());
+}
+
+/// `0xDB` is the one action the metal zeroing spares from its aim test (`0x021e77a4`:
+/// `aim == 1 || number == 0xDB`). It aims at its own side (the EU record's `+0x08` bits 8–9 are
+/// 2), yet a metal body's damage is zeroed and the coin adds its draw.
+#[test]
+fn action_db_is_zeroed_against_a_metal_body_although_it_aims_at_its_own_side() {
+    let mut action = metal_blow();
+    action.number = 0xDB;
+    action.aims_at_opponents = false;
+    let mut seen = [false; 2];
+    for seed in 0..100u64 {
+        let metal = resolve_action(
+            &mut Random::new(seed),
+            &party(),
+            &action,
+            &[metal_monster()],
+            0,
+        )
+        .unwrap();
+        let got = &metal.targets[0];
+        assert!(got.landed && !got.critical, "seed {seed}");
+        assert!((0..=1).contains(&got.amount), "seed {seed}: {}", got.amount);
+        seen[got.amount as usize] = true;
+        let plain =
+            resolve_action(&mut Random::new(seed), &party(), &action, &[monster()], 0).unwrap();
+        assert!(plain.targets[0].amount >= 30, "seed {seed}");
+        assert_eq!(metal.draws, plain.draws + 1, "seed {seed}: the coin");
+    }
+    assert_eq!(seen, [true; 2], "0 and 1 both come out");
+}

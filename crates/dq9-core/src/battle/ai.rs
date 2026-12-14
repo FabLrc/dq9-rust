@@ -318,7 +318,8 @@ impl Battle {
     ///
     /// Aimed at the opponents: one of the standing party for reach 2 and 5 (the weighted pick),
     /// all of them for 3 and 4. Aimed at its own side: one standing monster by `NextRandomMax`
-    /// for reach 2, the caster's group for 4, all for 3. Reach 1 is the caster.
+    /// for reach 2, **one other than the caster** for reach 8 (the caster itself when no other
+    /// stands), the caster's group for 4, all for 3. Reach 1 is the caster.
     pub(super) fn generic_pick(
         &mut self,
         caster: Who,
@@ -348,6 +349,24 @@ impl Battle {
                         .map(|&i| Who::Monster(i))
                         .into_iter()
                         .collect()
+                }
+                // `func_ov000_02153d78`: one standing monster other than the caster, by
+                // `NextRandomMax` over that filtered list; alone, the caster with no draw.
+                (2, 8) => {
+                    let Who::Monster(j) = caster else {
+                        return Err(Unsupported::PartyReach(skill.reach));
+                    };
+                    let others: Vec<usize> = monsters.iter().copied().filter(|&i| i != j).collect();
+                    if others.is_empty() {
+                        vec![caster]
+                    } else {
+                        let k = self.rng.next_max(others.len() as i32) as usize;
+                        others
+                            .get(k)
+                            .map(|&i| Who::Monster(i))
+                            .into_iter()
+                            .collect()
+                    }
                 }
                 (2, 4) => {
                     let Who::Monster(j) = caster else {

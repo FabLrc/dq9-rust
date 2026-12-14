@@ -61,11 +61,11 @@ before any draw** with `Unsupported`: damage handlers 1..66 (inventoried in "The
 past slot 0" below), riders other than the kind-1 instant-death rider 20, a party
 member's scaling
 accuracy, a tension level above 4, a guard level above 3, a trait `0x11d` critical, an
-elemental weapon, the accuracy die of four, a reach the model does not establish
-(8, which Egg On 168 and 330 carry), and the actions the code
+elemental weapon, the accuracy die of four, reach 6 and 7, and the actions the code
 singles out by number (`0x1B`, `0x48`, `0x70`, `0xAF`, `0x79`, `0x395`, `0x1FF`, `0x200`, `0x20B`,
-`0x20C`). Tension is modelled (below, "Tension") — its multiplier, its flat bonus, the
-maximum's half, the rise (kind 15) and the spend.
+`0x20C`). Reach 8 is modelled now as one ally (below, "Reach 8: one ally"). Tension is modelled
+(below, "Tension") — its multiplier, its flat bonus, the maximum's half, the rise (kind 15) and
+the spend.
 A metal body is not refused any more: its rules are below. Metal Slash `0x40`, Metalicker `0x7E`
 and Quadraslash `0x205` are refused by the damage handler they carry; Needle Shot `0x82` is
 modelled, its rider 20 being the instant-death effect modelled in "The metal body". The
@@ -444,8 +444,8 @@ back through `func_02088220` (EU `0x02088230`) or `func_02088150` (EU `0x0208816
   | action | name | `+0x30` | reach | MP | opening | rule |
   |---|---|---|---|---|---|---|
   | 161 | Psyche Up | 1 | 1 (the actor) | 0 | 0x30 | adds one level |
-  | 168 | Egg On | 1 | 8 (not established) | 0 | 0x6B | adds one level; still refused by its reach |
-  | 330 | — | 2 | 8 | 0 | 0x6B | adds two; still refused by its reach |
+  | 168 | Egg On | 1 | 8 (one ally) | 0 | 0x6B | adds one level |
+  | 330 | — | 2 | 8 (one ally) | 0 | 0x6B | adds two |
   | 337 | — | 3 | 1 | 0 | 0x30 | **sets** the level to 3 |
   | 338 | — | 4 | 1 | 0 | 0x30 | **sets** the level to 4 (the maximum) |
   | 567 | — | 1 | 3 (everyone) | 0 | 0x19B | adds one to each target |
@@ -476,7 +476,8 @@ back through `func_02088220` (EU `0x02088230`) or `func_02088150` (EU `0x0208816
 The port reports the rise per target (`ActionOutcome::tension_rises`, `None` for another kind
 or a miss) and `Battle::resolve` writes it to `Status::tension_level`; the next action carrying
 `+0x10` bit 13 multiplies by it and clears it. The handler's messages, its status bits and the
-`func_0208810c` gate are not modelled; Egg On 168 and 330 keep their reach-8 refusal.
+`func_0208810c` gate are not modelled; Egg On 168 and 330 now take the ally their reach 8 names
+(below, "Reach 8: one ally").
 
 Tests (`battle/tests.rs`): `a_kind_fifteen_action_raises_the_level_by_its_step` (0→1, 1→2,
 2→3, +2), `the_tension_rise_caps_at_four_and_only_the_step_to_it_draws` (0–2 add no draw; at 3
@@ -487,9 +488,52 @@ target level, no draw),
 `a_rejected_kind_fifteen_action_raises_nothing` (MP 255, no target),
 `the_risen_level_is_used_and_spent_by_the_next_blow`, and
 `a_battle_raises_then_spends_the_hero_s_tension` (the whole round, then the spend). On the ROM,
-`the_six_kind_fifteen_records_carry_the_rise_and_its_step` pins the six numbers and the `+0x30`
-of the four records the model resolves (161, 337, 338, 567; 168 and 330 are pinned as their
-reach-8 refusals), and that the oracle's records (1, 2, 12, 16, 18, 30) are none kind 15.
+`the_six_kind_fifteen_records_carry_the_rise_and_its_step` pins the six numbers, their reach
+nibbles and their `+0x30` (1 on 161, 168 and 567; 2 on 330; 3 and 4 on 337/338), and that the
+oracle's records (1, 2, 12, 16, 18, 30) are none kind 15.
+
+### Reach 8: one ally (batch `battle-reach-8`)
+
+Reach 8 (`actdt` `+0x14` bits 28–31, the `+0x17` high nibble) is a **target class**, not a
+distance or a row selector: one creature on the caster's own side. Seven EU records carry it,
+all with aim 2 (`+0x08` bits 8–9): 146 Whipping Boy, 168 Egg On, 183 H-Pathy, 184 M-Pathy, 219
+(`0xDB`), 330 and 929. The kernel's `Reach` maps it to one target: the resolve loop reads the
+reach only for the shared critical, and `func_ov024_021ea4d0` (`0x021ea4d0`) grants that to
+reaches 3 and 4 alone. The side is the aim's, not the reach's.
+
+- **The AI default pick** (`func_ov000_02154a04`, `0x02154a04`): aim 2 with reach 8 calls
+  `func_ov000_02153d78` (`0x02153d78`), which builds the standing own-side list
+  (`func_ov000_0215eb1c`), drops the caster's index, then draws `NextRandomMax(count)` over what
+  is left (disassembly `0x02153df0`–`0x02153e28`); alone, the caster with no draw. Aim 2 with
+  reach 2 (`func_ov000_02153d10`, `0x02153d10`) draws over the whole side, caster included.
+- **The re-pick** (`func_ov000_02153f98`, `0x02153f98`): reach 8 filters the caster out of the
+  candidate list and draws `NextRandomMax` on it; reach 2 draws over the whole side.
+- **A party command** (`func_ov000_021540fc`, `0x021540fc`): aims 2 with reach 7 or 8 keeps the
+  ally chosen at the command (`iVar7 + 2`), and `func_ov000_02153cc0` replaces a fallen one with
+  the actor. `round.rs::party_targets` already modelled `(2, 2 | 7 | 8)`; reach 7 has no EU
+  record.
+- **The `0xDB` exception** (`ov_024::021e6a90`, `0x021e77a4`–`0x021e7820`): the metal body's
+  zeroing tests `aim == 1 || number == 0xDB`, because `0xDB` is a kind-1 blow aimed at its own
+  side. A non-critical blow on a metal body is set to 0 and the coin leaves 0 or 1.
+- **Egg On's rise**: kind 15 with `+0x30` 1 (168) or 2 (330), so it raises the ally the reach
+  names ("Tension" above). The other reach-8 kinds (13, 14 and 0) keep their own refusals or
+  rules; the reach alone no longer stops any of them.
+- **The ROM's users**: monsters 37, 51, 52 and 53 carry Egg On (53 also carries 330), and all
+  four are AI mode 2 (`+0x10` bits 3–4), which the flow refuses before any target
+  (`Unsupported::AiMode`); no way of this ROM therefore reaches the default pick with reach 8
+  today. The AI arm is the original rule and is pinned by the unit test; the ROM test exercises
+  the command path (a party action on the chosen ally). A scripted or later way would take the
+  same rule unchanged.
+
+Tests: `battle/tests.rs`
+`reach_eight_picks_another_monster_with_one_draw_and_the_caster_alone_draws_nothing` (three
+users: never the caster, both others over 64 seeds, one `NextRandomMax(2)` then
+`func_ov000_0215fbe0`'s two draws; alone, the caster and no pick draw) and
+`action_db_is_zeroed_against_a_metal_body_although_it_aims_at_its_own_side` (0 or 1 with the
+coin's extra draw over 100 seeds); `tests/battle_rom.rs`
+`the_reach_eight_records_are_one_ally_actions_and_egg_on_targets_the_other_monster` (the seven
+records and their aim, `0xDB`'s record, the four mode-2 Egg On users, and a party Egg On raising
+the chosen ally to level 1 while the caster stays at 0).
 
 Tests (`battle/tests.rs`, `v4-tension`): `tension_multiplies_the_damage_and_adds_a_flat_bonus_by_side` (each
 level by side, level 0 unchanged, no extra draw),
@@ -688,8 +732,8 @@ decompilation and its disassembly (evidence `build/evidence/v4-metal-rules/accur
    metal rules themselves are modelled, and the "+x against metal" and needle flags
    are the `Fighter` inputs `metal_bonus` and `poison_needle`, filled from the equipped weapon's
    record by `Character::fighter` (`party.rs`, `func_ov017_021b3780` + `func_02085128` /
-   `func_020851d8`). Still absent, named: action `0xDB`'s zeroing
-   without the aim gate (its reach 8 is refused anyway). Action `0x61`'s second blow is modelled
+   `func_020851d8`). Action `0xDB`'s zeroing is modelled now with the code's own
+   `aim == 1 || number == 0xDB` gate (below, "Reach 8: one ally"). Action `0x61`'s second blow is modelled
    now (the next section). The combo gate has no second bit: neither the code nor the data reads bit 26
    (above, "The combo gate is bit 27 alone"). The weapon's
    element is modelled now (above, "The weapon's element"): on the ROM's metal bodies it is an
@@ -1094,7 +1138,9 @@ battle can move. **[unknown]**: action 329's name (the `actname` string is empty
   `+0x0E` in mode 2, and by 0 in mode 0 (and above `0xa0`). Modelled: **0**, the default pick
   (`func_ov000_02154a04`: reach 1 the actor; aimed at the opponents reach 2 and 5 one of the standing
   party by the weighted pick, 3 and 4 all of them; aimed at its own side reach 2 a standing monster
-  by `NextRandomMax`, 4 its group, 3 all; then `func_ov000_0215fbe0`), and **112**, Flee (usable only
+  by `NextRandomMax`, **reach 8 one standing monster other than the caster** (`NextRandomMax` over
+  the rest, the caster alone with no draw; below, "Reach 8: one ally"), 4 its group, 3 all; then
+  `func_ov000_0215fbe0`), and **112**, Flee (usable only
   when the mean attack + defence of the whole party, the fallen included, summed in a `short`, is at
   least three times the monster's own: `func_ov024_021f418c`). Any other handler is
   `Unsupported::TargetHandler`.

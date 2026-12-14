@@ -239,7 +239,8 @@ impl Fighter {
 pub enum Reach {
     /// 1: the actor (Defend, Psyche Up).
     Actor,
-    /// 2: one target (Heal, Frizz, Crack, Zam).
+    /// 2: one target (Heal, Frizz, Crack, Zam); 8 has the same shape on the caster's own side
+    /// (Egg On 168/330, `0xDB`), the caster excluded when the pick is made.
     One,
     /// 3: everyone (Multiheal, Bang, the breaths). The critical is rolled once for the action.
     All,
@@ -250,11 +251,18 @@ pub enum Reach {
 }
 
 impl Reach {
-    /// The reach of a nibble; 0, 6, 7, 8 and above are not established or not battle reaches.
+    /// The reach of a nibble; 0, 6, 7 and 9 and above are not established or not battle reaches.
+    ///
+    /// 8 is a **target class**, not a distance: one creature on the caster's side, the caster
+    /// excluded when the pick is made (`func_ov000_02153d78`, `0x02153d78`, reached from
+    /// `func_ov000_02154a04` and `func_ov000_02153f98`; a party command takes the chosen ally,
+    /// `func_ov000_021540fc`). Its shape in the kernel is one target, so it maps to
+    /// [`Reach::One`]; the side comes from the action's aim (`+0x08` bits 8–9), and the critical
+    /// is rolled per target as on reach 2 (`ov_024::021ea4d0` tests 3 and 4 alone).
     pub fn from_nibble(nibble: u8) -> Result<Self, Unsupported> {
         match nibble {
             1 => Ok(Self::Actor),
-            2 => Ok(Self::One),
+            2 | 8 => Ok(Self::One),
             3 => Ok(Self::All),
             4 => Ok(Self::Group),
             5 => Ok(Self::Attack),
@@ -482,7 +490,7 @@ pub enum Unsupported {
     /// A kind other than the ones the resolver models (see `MODELLED_KINDS`; 15 is the tension
     /// rise).
     Kind(u8),
-    /// A reach that is not 1 to 5.
+    /// A reach that is not 1 to 5 or 8.
     Reach(u8),
     /// A damage handler (slots 1 to 66).
     DamageHandler(u16),

@@ -417,11 +417,12 @@ fn final_amount(
         damage = 1.0;
     }
     // The metal body (`0x021e77a4`, read through `func_ov000_02156068(battle, target, 0, 1)`): an
-    // action that aims at the opponents and works on metal has its damage set to exactly 0 unless
-    // the blow is a critical or the action is `0x205` / `0x82`. The coin below then makes it 0 or
-    // 1 — the site's "the others deal 0 or 1".
+    // action that aims at the opponents, **or is `0xDB`** (aimed at its own side, the code singles
+    // it out by number), and works on metal has its damage set to exactly 0 unless the blow is a
+    // critical or the action is `0x205` / `0x82`. The coin below then makes it 0 or 1 — the
+    // site's "the others deal 0 or 1".
     if target.metal_body
-        && action.aims_at_opponents
+        && (action.aims_at_opponents || action.number == 0xDB)
         && action.works_on_metal
         && !critical
         && !needle

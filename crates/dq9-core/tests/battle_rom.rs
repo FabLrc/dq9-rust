@@ -960,26 +960,32 @@ fn the_six_kind_fifteen_records_carry_the_rise_and_its_step() {
         rises,
         [(161, 1), (168, 8), (330, 8), (337, 1), (338, 1), (567, 3)]
     );
-    // The kind is modelled now: the four records whose reach is a battle reach (1 the actor, 3
-    // everyone) resolve, and their `+0x30` is the rise. Egg On 168 and 330 still stop at their
-    // reach 8, which the model does not establish.
-    for (number, step) in [(161u16, 1i16), (337, 3), (338, 4), (567, 1)] {
-        let action = tables
-            .actions
-            .skill(number)
-            .unwrap()
+    // The kind is modelled: every record now builds its action. Egg On 168 and 330 carry reach 8
+    // (one ally, mapped to one target) and their `+0x30` is the rise; 337 and 338 set the level.
+    for (number, step, reach) in [
+        (161u16, 1i16, 1u8),
+        (168, 1, 8),
+        (330, 2, 8),
+        (337, 3, 1),
+        (338, 4, 1),
+        (567, 1, 3),
+    ] {
+        let skill = tables.actions.skill(number).unwrap();
+        assert_eq!(skill.reach, reach, "action {number}'s reach nibble");
+        let action = skill
             .action
             .unwrap_or_else(|error| panic!("action {number}: {error:?}"));
         assert_eq!(action.kind, 15, "action {number}");
         assert_eq!(action.stat_step, step, "action {number}'s +0x30");
         assert_eq!(action.mp_cost, 0, "action {number} costs no MP");
-    }
-    for number in [168u16, 330] {
-        assert_eq!(
-            tables.actions.skill(number).unwrap().action,
-            Err(Unsupported::Reach(8)),
-            "action {number} is refused by its reach, not its kind"
-        );
+        if reach == 8 {
+            assert_eq!(
+                action.reach,
+                dq9_core::battle::Reach::One,
+                "action {number}: reach 8 is one target in the kernel"
+            );
+            assert_eq!(skill.aims, 2, "action {number} aims at its own side");
+        }
     }
     let absolute: Vec<u16> = [161u16, 337, 338, 567]
         .into_iter()
@@ -1013,6 +1019,116 @@ fn the_six_kind_fifteen_records_carry_the_rise_and_its_step() {
         let action = tables.actions.skill(number).unwrap().action.unwrap();
         assert_ne!(action.kind, 15, "oracle action {number}");
     }
+}
+
+/// Reach 8 is a target class, not a distance: the seven EU records that carry it all aim at
+/// their own side (`+0x08` bits 8–9 = 2). Egg On's users are monsters 37, 51, 52 and 53, all AI
+/// mode 2 (refused upstream), so the pick is pinned by the unit test and a party command shows
+/// the ally the reach names taking the rise.
+#[test]
+fn the_reach_eight_records_are_one_ally_actions_and_egg_on_targets_the_other_monster() {
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let data = Data::load(&rom);
+    let tables = data.tables();
+
+    let mut reach_eight: Vec<(u16, u8)> = (0..0x600u16)
+        .filter_map(|number| tables.actions.skill(number))
+        .filter(|skill| skill.reach == 8)
+        .map(|skill| (skill.number, skill.aims))
+        .collect();
+    reach_eight.sort_unstable();
+    assert_eq!(
+        reach_eight,
+        [
+            (146, 2),
+            (168, 2),
+            (183, 2),
+            (184, 2),
+            (219, 2),
+            (330, 2),
+            (929, 2)
+        ]
+    );
+    for (number, _) in &reach_eight {
+        let action = tables
+            .actions
+            .skill(*number)
+            .unwrap()
+            .action
+            .unwrap_or_else(|error| panic!("action {number}: {error:?}"));
+        assert_eq!(
+            action.reach,
+            dq9_core::battle::Reach::One,
+            "action {number}"
+        );
+    }
+    // 0xDB: kind 1, works on metal (`+0x10` bit 24) and aimed at its own side — the zeroing
+    // singles it out by number (`0x021e77a4`).
+    let db = tables.actions.skill(0xDB).unwrap();
+    assert_eq!((db.kind, db.aims, db.reach), (1, 2, 8));
+    let db = db.action.unwrap();
+    assert!(db.works_on_metal && !db.aims_at_opponents);
+    assert_eq!(db.number, 0xDB);
+
+    // The ROM's Egg On users are monsters 37, 51, 52 and 53, and 53 also carries 330; all four
+    // are AI mode 2 (`+0x10` bits 3–4), which the flow refuses before any target (`AiMode(2)`),
+    // so no way of this ROM reaches the default pick with reach 8 today. The pick itself is
+    // pinned by the unit test; the command path is exercised below.
+    let users: Vec<u16> = tables
+        .monsters
+        .monsters
+        .iter()
+        .filter(|monster| monster.ways.contains(&168) || monster.ways.contains(&330))
+        .map(|monster| monster.number)
+        .collect();
+    assert_eq!(users, [37, 51, 52, 53]);
+    for number in &users {
+        let record = tables.monsters.find(*number).unwrap();
+        assert_eq!((record.word_10 >> 3) & 3, 2, "monster {number}'s AI mode");
+    }
+    assert!(tables.monsters.find(53).unwrap().ways.contains(&330));
+
+    // A party command with reach 8 takes the chosen ally (`func_ov000_021540fc`) and Egg On
+    // raises that ally's tension by its `+0x30`; the caster's level stays.
+    let mut second = hero();
+    second.fighter.agility = 1;
+    let setup = BattleSetup::set_battle(&tables, &[(1, 1)]).unwrap();
+    let mut battle = Battle::new(setup, vec![hero(), second], Surprise::None, 0x51).unwrap();
+    let egg_on = tables.actions.skill(168).unwrap();
+    let report = battle
+        .round(
+            &[
+                Command::Act {
+                    skill: egg_on,
+                    target: Target::Party(1),
+                },
+                Command::Defend,
+            ],
+            &mut Random::new(5),
+        )
+        .unwrap();
+    assert!(
+        report.events.iter().any(|event| matches!(
+            event,
+            Event::Acted {
+                who: Who::Party(0),
+                action: 168,
+                ..
+            }
+        )),
+        "the hero's Egg On resolves"
+    );
+    assert_eq!(
+        battle.status(Who::Party(1)).tension_level,
+        1,
+        "the chosen ally takes the rise"
+    );
+    assert_eq!(
+        battle.status(Who::Party(0)).tension_level,
+        0,
+        "the caster is not its own target"
+    )
 }
 
 /// The scope of the grudge rule and of enrage, counted on the ROM's 438 records: `+0x10` bit 26
