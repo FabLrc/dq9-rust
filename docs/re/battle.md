@@ -1392,6 +1392,43 @@ reward and the UI read one number. Test:
 `Party::award_with` the battle's counter and `itembtlprm.nat`, so the ×1.05 shoes bonus
 (`func_0208539c`) reaches the game; a single member still takes the whole total.
 
+### The party's live status word at the fight's exit (batch `battle-status-writeback`)
+
+The field's down flag is bit 0 of the member's **live** status word (`+0x130` word 0,
+`0x020391ac`; `docs/re/movement.md`, "The party's companions"), not `hp == 0`. The battle writes
+it twice in the original:
+
+- **Per hit** (`func_020482e0`, `0x020482e0`, `arm9.c:58676`): a lethal blow sets the HP to 0
+  and the word to `1 | (word & 4)` (bit 0 set, every other bit but the kept bit 2 cleared); a
+  non-lethal zero leaves the HP at 1 and the word alone (`param_3` 0). `party::Status::damage`
+  models it, but the kernel keeps its own fighters, so a KO reaches the party only at the exit.
+- **At the exit** (`func_02048b0c`, EU `0x02048b1c`, `arm9.c:59211`): the battle's own exit
+  `func_ov000_021688dc` calls it for every party member (`ov_000.c:15082`). It writes the live
+  HP and MP (`+4`, `+6`) from the battle record's (`+0`, `+2`), then rebuilds the live word
+  from record `+0x14`: word 0 set to 0, bit 1 → `| 2`, bit 0 → `= 1`, bit 2 → `| 4`. Bit 0 of
+  the record is the battle's death flag: the damage applicator `func_ov000_0215a004`
+  (`ov_000.c:4903`) subtracts the HP and, when it reaches 0, resets the record through
+  `func_02088e80` (`0x02088e80`), which sets `+0x14 = 1` (keeping bit 2) and clears `+0x18`.
+  So a member the fight fells leaves the battle down.
+
+The port holds no battle record beside the fighter: `Character::settle_battle`
+(`crates/dq9-core/src/party.rs`) takes the record's death flag as the HP 0 the app's HP
+write-back left (`Fight::write_back`, `crates/dq9-app/src/battle/fight.rs`), keeps bits 1 and 2
+(poison and the kept curse; the port models no battle poison write) and sets or clears bit 0.
+`App::settle_battle` calls it on every member once the outcome's party is in, before the
+wipe-out; `app/map.rs` then feeds the bits to `PartyField::step` (`0x020391ac`).
+The wipe-out (`func_02010604`, EU `0x02010614`, `arm9.c:11320`) revives every member whose bit 0
+is set through `func_02048150(member, 0, 1)` — HP filled and every bit but the kept one
+cleared — and `func_020482bc` (`0x020482bc`, MP to the maximum); the church's Resurrection
+calls the same `func_02048150` (`facility/church.rs`). **[hypothesis]** record bits 1 and 2 are
+the live word's own (no writer of a party record's `+0x14` other than `func_02088e80` and the
+snapshot restore `ov_017::021c6ca0` was read), and the battle's per-hit word write leaves no
+observable state the port must replay before the exit. Tests:
+`party::trail_tests::a_battle_knockout_writes_the_live_word_the_field_and_church_read`,
+`tests/battle_rom.rs::a_battle_ko_writes_the_live_status_word_the_field_and_church_read`,
+`app::fight::battle_status_tests::a_won_fight_leaves_a_fallen_member_down` and the church's
+`a_resurrection_fills_hp_clears_poison_and_keeps_the_curse`.
+
 ### Chapter 2 coverage (`tests/battle_rom.rs`, `chapter_two_coverage_…`)
 
 Monsters of `encfld`/`encbtl` for `F01` (20001) and the Hexagon floors (7102–7104), set battle 2

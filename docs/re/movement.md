@@ -301,17 +301,18 @@ block's `+0xA8`, bit 0 only). Model: `party::Status` (`DOWN`, `KEPT`, `damage`,
 record's saved `+0x13E` byte, which `Character::from_record` seeds it from.
 `PartyField::step`'s `down` argument is that bit, leader first (two members down space their
 queue wider); `app/map.rs` and the `--screenshot` preview compute it from each member's
-`status`, never from `hp == 0`. The battle's own fighters still leave the live word alone (a
-battle's lethal damage writes the HP and the battle's status block, not `party::Status`), so
-a member knocked out by a fight reads standing in the field until that path is wired; the
-church's Resurrection clears the word.
+`status`, never from `hp == 0`. The battle now writes the word at its exit
+(`func_02048b0c`, `Character::settle_battle`; `docs/re/battle.md`, "The party's live status
+word at the fight's exit"), so a member knocked out by a fight reads down in the field; the
+church's Resurrection and a wipe-out (`func_02010604` → `func_02048150`) clear it.
 
 A party of one has no companion and its path is unchanged. Tests:
 `dq9-core` `party::trail_tests` (spacing, stop, sharp turns, speeds, catch-up, the chain on a
 flat floor, an airborne companion copying the leader's angle, a state-2 member mirrored through
 the chain, a formation snap and walk with both members down, the formation walk's advance and
 end, a down member against a dead one, the status word against `hp == 0`, the field-task
-gate), `party::tests` `the_record_status_flags_seed_the_live_word_at_load`, `crates/dq9-core/tests/type9.rs`
+gate), `party::tests` `the_record_status_flags_seed_the_live_word_at_load`,
+`a_battle_knockout_writes_the_live_word_the_field_and_church_read`, `crates/dq9-core/tests/type9.rs`
 (the type-9 trigger: three walking frames, the side bit, the missing link, the default no-op,
 and the `.bmbl` reader on `D07M01`/`M01`) and `app/map/tests.rs`
 `the_party_follows_the_leader_and_a_party_of_one_does_not`.
@@ -358,11 +359,13 @@ the earlier `build/evidence/field-follower-angle/` `trail-tests.txt`
 - The field-task list itself: the port has no node walk, so `set_field_tasks` takes the one
   task the field queues — the type-1 warp's door task (`ov_017::0219cd98`, task 8) — and the
   list is empty on every other frame.
-- The battle's live word: `battle`'s fighters keep their own HP and status block, so a
-  member knocked out in a fight keeps `Character::status` clear until the battle writes the
-  party's `Status` (outside this batch). The church's Resurrection clears the word through
-  `Status::restore` (`facility/church.rs`); the field's heal (`func_02048228`) is not called
-  by any service yet.
+- The battle's live word is written at the fight's exit, not per hit: `battle`'s fighters keep
+  their own HP and status block, and `App::settle_battle` rebuilds each member's `Status` from
+  the HP the write-back left (`func_02048b0c`, `Character::settle_battle`). Record bits 1 and 2
+  are assumed to be the live word's own (no other party-record `+0x14` writer was read). The
+  church's Resurrection and a wipe-out clear the word through `Status::restore`
+  (`facility/church.rs`, `func_02010604`); the field's heal (`func_02048228`) is still not
+  called by any service.
 - The wall-push of `0x0218df50`/`0x0218dfd8` (leader) and of the companions against each other,
   as for the hero.
 

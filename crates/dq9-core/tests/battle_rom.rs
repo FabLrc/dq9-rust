@@ -336,6 +336,68 @@ fn the_hexagoon_beats_a_level_one_hero() {
     assert_eq!(lost, 10);
 }
 
+/// The fight's exit sync (`func_02048b0c`, `0x02048b0c`, EU `0x02048b1c`): the live status
+/// word the field (`0x020391ac`) and the church read is rebuilt from the battle's death flag.
+/// The Hexagoon fells the level-1 hero, whose app write-back leaves the member down; the
+/// church's Resurrection (`func_02048150`) clears the same word and fills the HP. A won slime
+/// fight leaves it standing (a non-lethal hit writes no bit).
+#[test]
+fn a_battle_ko_writes_the_live_status_word_the_field_and_church_read() {
+    use dq9_core::facility::church::{MemberStatus, Service, cure};
+    use dq9_core::party::Party;
+
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let data = Data::load(&rom);
+    let tables = data.tables();
+
+    // The lost fight: `Fight::write_back` copies the fighter's HP, then the app syncs.
+    let mut member = Character::hero();
+    member.max_hp = 40;
+    member.hp = 40;
+    let record = scenario::battle(&rom, 2).unwrap();
+    let groups: Vec<(u16, u8)> = record
+        .monsters
+        .iter()
+        .map(|&(m, n)| (m as u16, n as u8))
+        .collect();
+    let setup = BattleSetup::set_battle(&tables, &groups).unwrap();
+    let mut battle = Battle::new(setup, vec![hero()], Surprise::None, 0).unwrap();
+    let mut world = Random::new(0);
+    play_attacking("hexagoon", &tables, &mut battle, &mut world).unwrap();
+    assert_eq!(battle.result(), Some(BattleResult::Lost));
+    member.set_hp(battle.party()[0].fighter.hp.max(0) as u16);
+    member.settle_battle();
+    assert_eq!(member.hp, 0);
+    assert!(
+        member.status.is_down(),
+        "the field's down flag is bit 0 of the live word"
+    );
+
+    // Resurrection: HP filled and every bit but the kept one cleared.
+    let mut state = Party::new_game();
+    state.members = vec![member];
+    state.gold = 100;
+    let mut statuses = [MemberStatus::default()];
+    cure(Service::Resurrection, &mut state, &mut statuses, 0).unwrap();
+    assert_eq!(state.members[0].hp, state.members[0].max_hp);
+    assert!(!state.members[0].status.is_down());
+
+    // The won slime fight: the hero stands, so the word stays clear.
+    let mut member = Character::hero();
+    member.max_hp = 40;
+    member.hp = 40;
+    let mut world = Random::new(0x1000);
+    let setup = BattleSetup::encounter(&tables, &[(1, 1)], &mut world).unwrap();
+    let mut battle = Battle::new(setup, vec![hero()], Surprise::None, 0x2000).unwrap();
+    play_attacking("slime", &tables, &mut battle, &mut world).unwrap();
+    assert_eq!(battle.result(), Some(BattleResult::Won));
+    member.set_hp(battle.party()[0].fighter.hp.max(0) as u16);
+    member.settle_battle();
+    assert!(member.hp > 0, "the slime cannot fell a 40 HP member");
+    assert!(!member.status.is_down());
+}
+
 /// Flight from an encounter is a percentage on the world's generator: the hero (deftness 12,
 /// 10 + 0 = 10, held to the first floor, 25) gets away on some seeds and not on others, and
 /// the outcome is `NextRandomMax(100) < 25` of the world's generator. A set battle refuses it.

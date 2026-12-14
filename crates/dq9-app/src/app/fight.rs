@@ -322,6 +322,13 @@ impl App {
                     ));
                 }
                 self.party = outcome.party;
+                // The battle's exit sync (`func_02048b0c`, EU `0x02048b1c`, called per member
+                // by `func_ov000_021688dc`): the live word's bit 0 follows the battle's death
+                // flag, the HP the write-back left at 0, so a felled member reads down in the
+                // field (`0x020391ac`) and the church's Resurrection clears the same word.
+                for member in &mut self.party.members {
+                    member.settle_battle();
+                }
             }
             None => {
                 if let Some(number) = request.number {
@@ -356,15 +363,20 @@ impl App {
         self.settle_roaming(result);
     }
 
-    /// A wiped-out party (`func_02010604`, wiki *Travel*, "A wipe-out"): every fallen member
-    /// gets up with full HP and MP, the purse is halved (rounding down; the bank is spared)
-    /// and the party comes round on the revival map, at its start point. What the priest
-    /// says there (`chur_messet.bin`) and a set battle's own revival map (trigger action 180)
-    /// are not modelled.
+    /// A wiped-out party (`func_02010604`, EU `0x02010614`, wiki *Travel*, "A wipe-out"):
+    /// every member whose live word bit 0 is set gets up with full HP and MP, the purse is
+    /// halved (rounding down; the bank is spared) and the party comes round on the revival
+    /// map, at its start point. What the priest says there (`chur_messet.bin`) and a set
+    /// battle's own revival map (trigger action 180) are not modelled.
     fn wipe_out(&mut self) {
+        // `func_02010604`'s loop: a member whose word bit 0 is set is revived by
+        // `func_02048150(member, 0, 1)` — the HP filled and every bit but the kept one
+        // cleared — and its MP filled (`func_020482bc`, `0x020482bc`).
         for member in &mut self.party.members {
-            if member.hp == 0 {
-                member.hp = member.max_hp;
+            if member.status.is_down() {
+                let mut word = member.status;
+                word.restore(member, 0);
+                member.status = word;
                 member.mp = member.max_mp;
             }
         }
@@ -742,3 +754,46 @@ fn cast_ability(
 
 #[cfg(all(test, windows))]
 mod tests;
+
+/// The battle's exit sync reaches the field's down flag (`func_02048b0c`): a fight whose
+/// member fell leaves the live word's bit 0 set, the bit `app/map.rs` feeds to `PartyField`
+/// (`0x020391ac`) and the church's Resurrection clears (`func_02048150`).
+#[cfg(all(test, windows))]
+mod battle_status_tests {
+    use crate::app::App;
+    use crate::app::test_support::map_options;
+    use crate::battle::Resolved;
+    use crate::battle::fight::Outcome;
+    use dq9_core::battle::{BattleResult, Surprise};
+
+    #[test]
+    fn a_won_fight_leaves_a_fallen_member_down() {
+        let Some(rom) = testrom::load() else { return };
+        let mut app = App::new_headless(map_options("1100", (1, 2, 1, true)), Some(rom.to_vec()));
+        let request = Resolved {
+            stage: 0,
+            monsters: vec![],
+            track: 0,
+            number: None,
+            record: None,
+            surprise: Surprise::None,
+        };
+        let mut party = app.party.clone();
+        party.members[0].hp = 0;
+        let outcome = Outcome {
+            result: BattleResult::Won,
+            rounds: 1,
+            experience: 0,
+            gold: 0,
+            drops: Vec::new(),
+            level_ups: Vec::new(),
+            party,
+        };
+        app.settle_battle(&request, Some(outcome));
+        assert!(
+            app.party.members[0].status.is_down(),
+            "the write-back leaves the KO'd member down in the field"
+        );
+        assert_eq!(app.party.members[0].hp, 0, "HP 0 stays HP 0");
+    }
+}

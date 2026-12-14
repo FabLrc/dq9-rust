@@ -733,6 +733,25 @@ impl Character {
         self.mp = mp.min(self.max_mp);
     }
 
+    /// The battle's exit sync (`func_02048b0c`, EU `0x02048b1c`, `arm9.c:59211`): rebuilds
+    /// the live status word (`+0x130` word 0) from the battle record (`+0x138`). The original,
+    /// called for every party member by the battle's exit `func_ov000_021688dc`
+    /// (`ov_000.c:15082`), writes word 0 to 0, then record `+0x14` bit 1 → `| 2`, bit 0 →
+    /// `= 1`, bit 2 → `| 4`; its HP and MP (`+4`, `+6`) take the record's `+0` and `+2`.
+    ///
+    /// The port holds no battle record beside the fighter: the record's death flag is the
+    /// fighter's HP 0 (the battle's damage applicator `func_ov000_0215a004`, `ov_000.c:4903`,
+    /// resets the record through `func_02088e80`, `0x02088e80`, when the HP reaches 0), so the
+    /// caller writes the HP and MP first ([`Character::set_hp`], [`Character::set_mp`]) and
+    /// this sets bit 0 from the HP. Bits 1 and 2 (poison and the kept curse) are the live
+    /// word's own: the port models no battle poison write, and `func_02048150` keeps bit 2.
+    pub fn settle_battle(&mut self) {
+        let kept = self.status.word() & !Status::DOWN;
+        self.status = Status::from_record(u32::from(
+            kept | if self.hp == 0 { Status::DOWN } else { 0 },
+        ));
+    }
+
     /// The battle numbers of this member: the level table's attributes plus what is worn,
     /// through [`ItemStats`] and `itembtlprm.nat` ([`BattleParams`]). The caller has applied
     /// [`Character::apply_level_tables`] (a restored save leaves `stats` empty otherwise).
@@ -3100,6 +3119,42 @@ mod trail_tests {
         assert_eq!(member.hp, 0);
         assert!(!Status::default().is_down());
         assert!(Status::from_record(1).is_down());
+    }
+
+    #[test]
+    fn a_battle_knockout_writes_the_live_word_the_field_and_church_read() {
+        // `func_02048b0c` (EU `0x02048b1c`), the battle's exit sync: the live word's bit 0
+        // follows the battle record's death flag, the fighter's HP 0 in the port.
+        let mut member = Character::hero();
+        member.max_hp = 40;
+        member.hp = 0;
+        member.status = Status::from_record(Status::KEPT as u32);
+        member.settle_battle();
+        assert_eq!(member.status.word(), Status::DOWN | Status::KEPT);
+        assert!(
+            member.status.is_down(),
+            "the field's down flag (0x020391ac) is this bit, not the HP"
+        );
+
+        // A standing member keeps the saved poison (bit 1) and the kept curse (bit 2); the
+        // death bit is clear whatever the record's other flags.
+        member.hp = 17;
+        member.status = Status::from_record((Status::KEPT | 0b010) as u32);
+        member.settle_battle();
+        assert_eq!(member.status.word(), Status::KEPT | 0b010);
+        assert!(!member.status.is_down());
+
+        // A non-lethal hit leaves the HP above 0 and never sets the bit (`func_020482e0`'s
+        // `param_3` true with a smaller amount, or false with a zero).
+        let mut member = Character::hero();
+        member.max_hp = 40;
+        member.hp = 40;
+        let mut status = Status::default();
+        assert_eq!(status.damage(&mut member, 39, true), 39);
+        assert_eq!(member.hp, 1);
+        assert!(!status.is_down());
+        member.settle_battle();
+        assert!(!member.status.is_down());
     }
 
     #[test]
