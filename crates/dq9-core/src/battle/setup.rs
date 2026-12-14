@@ -199,9 +199,16 @@ fn skill(r: &ActionRecord<'_>, ranges: &Ranges) -> Skill {
         a.damage_handler = u16::from(r.damage_handler);
         a.scales_accuracy = r.scales == 1;
         a.accuracy_monster = r.monster_chance;
+        a.accuracy_party_low = r.party_accuracy_low;
+        a.accuracy_party_high = r.party_accuracy_high;
+        a.scaled_low = r.scaled_low;
+        a.scaled_high = r.scaled_high;
+        a.scales_magical_might = r.scales_magical_might;
+        a.scales_magical_mending = r.scales_magical_mending;
         a.spoilt = r.spoilt;
         a.halved_by_defending = r.halved_by_defending;
         a.stat_step = r.stat_change;
+        a.stat_change_rider = r.stat_change_rider;
         a.multi_target_falloff = r.weakens;
         a.attack_buff_applies = r.word_10 >> 9 & 1 != 0;
         a.weapon_element = r.weapon_element;
@@ -350,15 +357,24 @@ impl BattleSetup {
             // Its level is the same word's bits 0–6 (`func_ov000_02159dbc`): the dealer's level
             // of the tension flat bonus.
             let level = name.map_or(0, |n| i32::from(n.level));
-            // Action 2, the fall-back every way rule ends on, is always needed.
-            for &way in record.ways.iter().chain(&[2]) {
+            // Action 2, the fall-back every way rule ends on, is always needed; the flow's
+            // internal status actions (skipped turn, wear-off lines, confused choices) are
+            // loaded when the tables carry them.
+            for &way in record
+                .ways
+                .iter()
+                .chain(&[2])
+                .chain(&super::round::FLOW_ACTIONS)
+            {
                 if let Entry::Vacant(slot) = skills.entry(way) {
-                    slot.insert(
-                        tables
-                            .actions
-                            .skill(way)
-                            .ok_or(SetupError::UnknownAction(way))?,
-                    );
+                    if let Some(skill) = tables.actions.skill(way) {
+                        slot.insert(skill);
+                    } else if way != 2 {
+                        // A hand-built or partial table: the flow's internal action is absent.
+                        continue;
+                    } else {
+                        return Err(SetupError::UnknownAction(way));
+                    }
                 }
             }
             for _ in 0..count {

@@ -1031,8 +1031,8 @@ fn unsupported_rules_are_refused_before_any_draw() {
         Unsupported::ActionNumber(0x48)
     );
     let mut status = blow();
-    status.kind = 6;
-    assert_eq!(refuse(&party(), &status, &monster()), Unsupported::Kind(6));
+    status.kind = 11;
+    assert_eq!(refuse(&party(), &status, &monster()), Unsupported::Kind(11));
     // Rider 20 is the instant-death rider (`func_ov024_021e4604`): accepted. Every other rider
     // stays refused before the draw.
     let mut rider = blow();

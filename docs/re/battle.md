@@ -408,12 +408,13 @@ this port has no bounce. There is **no decay with the rounds**. The port reports
 `resolve_action` itself reads its fighter and leaves the clearing to its caller.
 
 **B13 — the immunity at the maximum.** The maximum is **not** a plain stat: five statuses test
-the `0x1000000` flag in their "may take it" predicate and refuse a fighter at the maximum. All
-five are facts of the EU ARM9, each read in its setter's gate:
+the `0x1000000` flag (the port's `Status::tension_level == 4`) in their "may take it" predicate
+and refuse a fighter at the maximum. All five are facts of the EU ARM9, each read in its
+setter's gate:
 
 | status | setter (bit) | gate |
 |---|---|---|
-| poison (`+0x14` bit 1) | `func_02088560` | `func_02088540` |
+| poison (`+0x14` bit 1) | `func_02088560` / `func_02088624` | `func_02088540` / `func_020885e0` |
 | sleep (`+0x14` bit 4) | `func_02088338` | `func_0208830c` |
 | confusion (`+0x14` bit 5) | `func_020883cc` | `func_020883ac` |
 | paralysis (`+0x14` bit 3) | `func_0208826c` | `func_0208824c` |
@@ -421,11 +422,11 @@ five are facts of the EU ARM9, each read in its setter's gate:
 
 The lost turn is the one exception pair: `func_02088418` still lets it land from actions
 **`0x1FC`** and **`0x20F`** (`iRam02088480` = 527 = `0x20F`) — the "two abilities" of the
-encyclopedia, the coups of `Ability-Handlers.md` § "The lost turn". **The port cannot carry
-B13**: its `Status` holds the chapter 2 levels, dazzle and the guard, and none of the five
-statuses exists (no sleep, paralysis, confusion, poison or lost-turn state, and no action of
-chapter 2 sets one), so there is nothing for the immunity to refuse. The facts are recorded
-here for the batch that adds them; `Unsupported::Tension` now refuses only a level above 4.
+encyclopedia, the coups of `Ability-Handlers.md` § "The lost turn"; `func_02088474` clears the
+maximum and the level as those two land. **Modelled since the batch `battle-statuses`** (below,
+"The five statuses"): the five statuses exist in `Status`, their gates read the tension level,
+and `Unsupported::Tension` still refuses only a level above 4. Reaching level 4 through the
+kind-15 rise clears both poisons (`func_02088150`: `+0x14` bit 1 and `+0x22` bits 0–1).
 
 **The rise (batch `v4-psyche-up`).** The kind-15 handler is `ov_024::021dc93c`, the fifteenth
 entry of the kind table whose base pointer is the word at `0x021ec3c0` (entry 15 = the handler,
@@ -1414,7 +1415,8 @@ it twice in the original:
 The port holds no battle record beside the fighter: `Character::settle_battle`
 (`crates/dq9-core/src/party.rs`) takes the record's death flag as the HP 0 the app's HP
 write-back left (`Fight::write_back`, `crates/dq9-app/src/battle/fight.rs`), keeps bits 1 and 2
-(poison and the kept curse; the port models no battle poison write) and sets or clears bit 0.
+(poison and the kept curse; the kernel's `Status::poison` is not yet written back into the party
+record) and sets or clears bit 0.
 `App::settle_battle` calls it on every member once the outcome's party is in, before the
 wipe-out; `app/map.rs` then feeds the bits to `PartyField::step` (`0x020391ac`).
 The wipe-out (`func_02010604`, EU `0x02010614`, `arm9.c:11320`) revives every member whose bit 0
@@ -1700,6 +1702,85 @@ then a party member's trait die of four (refused); then, for a scaling action, a
 `+0x14` bits 0–6 times the target's resistance to the landing element `+ 0.5f`, truncated; then
 the dazzle die of eight (only while dazzled); it lands under the accuracy. A party member's
 scaling accuracy (a stat-scaled or drawn value) stays `Unsupported::AccuracyScaling`.
+
+### The five statuses (batch `battle-statuses`)
+
+Sleep, paralysis, confusion, poison/envenomation and the lost turn, read on the European
+decompilation and the EU tables (`arm9.c` `func_02088…`, `ov_000.c` `0215833c`/`0215858c`/
+`021599f4`/`0215a23c`, `ov_024.c` kinds 6–27, EU addresses; the overlay ones equal the USA's).
+`Status` in `battle/round.rs` carries them; action kinds 6, 7, 8, 9, 10, 20, 21, 24 and 27 are
+modelled; `Fighter` copies the sleep/confusion flags for the wake roll and `Action` carries the
+records' party accuracy fields and the rider short.
+
+**Application.** Four status actions are kind handlers reached through `RollAccuracy`
+(`ov_000::02156648`): their records carry `scales = 1`, a party accuracy range (`+0x14` bits
+7–13 and 14–20) and a landing element; the chance is `party accuracy (interpolated by magical
+might or mending between `+0x04` bits 12–31 when `+0x10` bit 14/15 is set, or drawn between
+the two bounds) × target resistance (`func_ov000_02156b38`, status `+0x3e + element − 1`) +
+0.5`, truncated; a monster uses `+0x14` bits 0–6. The status resistance elements are 10 sleep
+(`+0x47`), 13 confusion (`+0x4a`), 16 poison (`+0x4d`) and 17 paralysis (`+0x4e`), matching the
+records' `+0x18` bits 27–31 (`resist_element`).
+
+| kind | handler (EU) | rule |
+|---|---|---|
+| 6 poison | `ov_024::021dbaf4` | `+0x30` under 1: `func_020885e0` refuses the dead, tension max and an already envenomated target, sets plain poison (`func_02088624`); `+0x30` 1 or more: `func_02088540` refuses dead/tension max and sets envenomation (`func_02088560`), overwriting plain poison. |
+| 7 cure poison | `ov_024::021dbc64` | landed: either poison cleared (`func_02088644`); only when one was set (the applied counter). |
+| 8 sleep | `ov_024::021dbd84` | `func_0208830c` refuses dead, paralysis and tension max; `func_02088338` clears tension, lost turn and guard, sets `+0x5d` count 1, `+0x80` second 0, bit 4. |
+| 9 wake | `ov_024::021dbf18` | landed sleeper woken (`func_02088390`: count, second and bit 4 cleared). |
+| 10 lost turn | `ov_024::021dc0b8` | landed, dispatches rider 1 (`ov_024::021e2bd0`); on kind 10 there is **no** chance or resistance test. `func_02088418` refuses dead, tension max except actions `0x1FC`/`0x20F`, paralysis and the same source kind; `func_02088474` clears guard, tension (maximum too on those two) and any old lost turn, sets bit 19 and the source (`+0x22` bits 2–5, the action's `+0x32` short, 2–8). |
+| 20 cure paralysis | `ov_024::021dd6f0` | landed: `func_020882dc` clears bit 3, `+0x5c` and `+0x7f`. |
+| 21 confusion | `ov_024::021dd828` | `func_020883ac` refuses dead and tension max; `func_020883cc` clears guard and sets `+0x5e` count 3, `+0x81` second 0, bit 5 (set anew on one already confused). |
+| 24 paralysis | `ov_024::021ddc80` | `func_0208824c` refuses dead and tension max; `func_0208826c` clears tension, lost turn, sleep, confusion and guard, sets `+0x5c` count 3, `+0x7f` second 0, bit 3. The handler zeroes the message for action 915 (`uRam021dde04` = 915). |
+| 27 cure confusion | `ov_024::021de124` | landed: `func_020883fc` clears bit 5, `+0x5e` and `+0x81`. |
+
+The other status clearers in the code are the cure-all (`func_ov024_021eae14`) and the
+resurrection's poison clear; those kinds are still not modelled.
+
+**Rousing.** `func_ov000_02157288`, after a kind-1 blow that dealt damage with `+0x10` bit 11,
+always spends `NextRandomMax(100)`: asleep rouses a party member with 1.0 and a monster with
+0.5 (`func_02074968`), else confused 0.5 and 0.25 (`func_02074978`), otherwise 0; on a success
+sleep and confusion are both cleared (`func_02088390`, `func_020883fc`). `ActionOutcome::roused`
+reports it and `Battle::resolve` clears the two statuses.
+
+**Turn start and actions.** `func_ov000_0215833c` draws `NextRandomMax(100)` for every actor
+(the port's existing status die) and, in priority order paralysis (`+0x7f`), sleep (`+0x80`),
+confusion (`+0x81`), takes the active status whose second count is above 0 one less and, when
+the table by the decremented count is above `draw / 100`, clears it and spends the turn on its
+own line (actions 900 paralysis, 901 sleep, 938 confusion). Paralysis and confusion read
+`0x02182ad4` (`1.0, 0.875, 0.75, 0.625`), sleep reads `0x02182bd4` (`1.0, 0.875, 0.625,
+0.375`). `func_ov000_02155f9c(actor, 0)` takes the turn away from a paralysed, sleeping or
+lost-turn actor (action `0x1F7`, 503); a lost turn marks `+0x3b` bit 1 and the tick
+`func_ov000_0215858c` clears bit 19 after that action, so it lasts one turn. A confused actor
+draws its action with `func_ov000_0215f67c`: `NextRandomMax(2)`; when 0 and at least two of its
+side stand, action 219 (`0xDB`, the Attack at another standing ally — the party's reach-8 pick
+`func_ov000_02153f98` excludes the actor, the monster's `02153d78`); otherwise `NextRandomMax(4)`
+among 221 `0xDD`, 915 `0x393`, 222 `0xDE`, 918 `0x396` for the party, or 221/915/222/916
+`0x394` plus 917 `0x395` (Flee) for a monster where `func_020a3694` allows flight
+(`!set_battle`). Action 917's kind-0 handler removes the combatant like `0xE1`.
+
+**Run-down and the round's end.** `func_ov000_021599f4` takes one pass off the first active of
+paralysis, sleep and confusion (in that order), and at 0 starts its second count at 4; the
+attack/defence/agility/dazzle run-down is unchanged. `func_ov000_0215e6e8` clears the guard and
+calls `func_ov000_0215a23c`: only **envenomation** is tolled in battle, `max_hp >> 4` held to
+1..=999 (`iRam0215a888` = 999), for the standing party and monsters; plain poison has no toll in
+the battle code (only cures, the AI and Victimiser's damage handler 13 read it). The end is
+checked again after the toll (`Battle::round_end_poison`).
+
+**Tests.** `battle/flow_tests.rs`: `the_status_kinds_apply_and_their_cures_clear_them`,
+`poison_weak_and_strong_follow_the_gates`, `b13_the_five_statuses_respect_the_tension_maximum`,
+`status_turns_skip_and_wear_off_at_the_turn_start`, `a_lost_turn_lasts_one_turn_and_clears_after_it`,
+`confusion_targets_another_party_member`, `envenomation_tolls_a_sixteenth_and_caps_it`,
+`the_wake_roll_rouses_sleep_and_confusion_with_the_sides_chances`,
+`party_scaling_accuracy_uses_magical_might_and_resistance`; real ROM:
+`tests/battle_rom.rs::the_five_statuses_apply_and_clear_on_the_chapter_two_rom`. The 306 oracle
+vectors are unchanged (`tests/battle_oracle.rs`).
+
+**What remains open.** Rider-based added effects on kind-1 blows (riders 4 poison, 7 sleep, 10
+confusion, 11 paralysis, 1 the lost turn's chance and `+0x4c` resistance) and the same riders
+on kinds 3/4/5/9 are refused/absent; the weapon/equipment `func_ov024_021e4c04` added effects
+and the curse lost-turn roll stay absent; the cured-status kinds outside these (Mens Sana,
+cure-all, resurrection) stay unmodelled; action 915's stuck-in-place quirk is modelled through
+its kind-24 record; the status messages are not emitted.
 
 ### Statuses' run-down
 

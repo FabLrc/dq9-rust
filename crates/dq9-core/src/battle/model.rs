@@ -185,6 +185,13 @@ pub struct Fighter {
     /// clears it). What sets it is **[unknown]**; the kernel reads it as an input and does not
     /// write the cleared bit back (the resolver reads its fighters).
     pub instant_death_guard: bool,
+    /// Asleep (status `+0x14` bit 4, `func_020882f8`): read only by the wake roll
+    /// (`func_ov000_02157288`), which rouses a party member with probability 1 and a monster
+    /// with 0.5 (`func_02074968`). The battle copies it from its [`Status`](super::Status).
+    pub asleep: bool,
+    /// Confused (status `+0x14` bit 5, `func_ov000_021543f4`): read only by the wake roll,
+    /// probability 0.5 for the party and 0.25 for a monster (`func_02074978`).
+    pub confused: bool,
 }
 
 impl Fighter {
@@ -221,6 +228,8 @@ impl Fighter {
             poison_needle: false,
             instant_death_resistance: 0,
             instant_death_guard: false,
+            asleep: false,
+            confused: false,
         }
     }
 
@@ -374,6 +383,19 @@ pub struct Action {
     pub scales_accuracy: bool,
     /// `+0x14` bits 0–6: a monster's chance with the action, in a hundred (`func_ov000_02156648`).
     pub accuracy_monster: u8,
+    /// `+0x14` bits 7–13: a party member's least accuracy with it, in a hundred (`func_ov000_02156648`).
+    pub accuracy_party_low: u8,
+    /// `+0x14` bits 14–20: a party member's most accuracy with it, in a hundred.
+    pub accuracy_party_high: u8,
+    /// `+0x04` bits 12–21: the user's number at which a scaling accuracy leaves its least
+    /// (`func_ov000_02156648`).
+    pub scaled_low: u16,
+    /// `+0x04` bits 22–31: the user's number at which a scaling accuracy reaches its most.
+    pub scaled_high: u16,
+    /// `+0x10` bit 14: a party member's scaling accuracy uses magical might (`func_ov000_02156648`).
+    pub scales_magical_might: bool,
+    /// `+0x10` bit 15: a party member's scaling accuracy uses magical mending.
+    pub scales_magical_mending: bool,
     /// `+0x10` bit 3: spoilt by a status on the attacker. While dazzled, a die of eight misses on
     /// 0 to 4 (`func_ov000_02156648`, `0x02156a90`).
     pub spoilt: bool,
@@ -385,6 +407,9 @@ pub struct Action {
     /// 161, Egg On 168 and 567; 2 on 330), except on the two [`TENSION_ABSOLUTE_ACTIONS`], whose
     /// short is the level to **reach** (3 and 4). `docs/re/battle.md`, "Tension".
     pub stat_step: i16,
+    /// `+0x32`: the rider's short (the source kind of a lost turn, 2 to 8, on a kind-10 action;
+    /// the sort of dazzle on kind 19, cosmetic).
+    pub stat_change_rider: i16,
     /// `+0x10` bit 17: strikes several, weakening as it goes. The action's targets are
     /// multiplied by the rank table `0x020e88e0` in the order of the resolution
     /// (`ResolveAction`, `ov_024::021eb5d0` `0x021ec6ec`): 1.0, 0.8, 0.6, 0.4, 0.2, the index
@@ -443,9 +468,16 @@ impl Action {
             damage_handler: 0,
             scales_accuracy: false,
             accuracy_monster: 0,
+            accuracy_party_low: 0,
+            accuracy_party_high: 0,
+            scaled_low: 0,
+            scaled_high: 0,
+            scales_magical_might: false,
+            scales_magical_mending: false,
             spoilt: false,
             halved_by_defending: false,
             stat_step: 0,
+            stat_change_rider: 0,
             multi_target_falloff: false,
             attack_buff_applies: false,
             weapon_element: false,
@@ -566,17 +598,16 @@ impl fmt::Display for Unsupported {
 impl Error for Unsupported {}
 
 /// Actions the code singles out by number whose rules are not modelled: Kamikazee `0x1B`, Thunder
-/// Thrust `0x48`, Hatchet Man `0x70`, Double-Edged Slash `0xAF`, `0x79` (four fifths), `0x395`
-/// (the monsters' second flight) and the four that draw before any target (`0x1FF`, `0x200`,
-/// `0x20B`, `0x20C`).
+/// Thrust `0x48`, Hatchet Man `0x70`, Double-Edged Slash `0xAF`, `0x79` (four fifths) and the
+/// four that draw before any target (`0x1FF`, `0x200`, `0x20B`, `0x20C`).
 ///
 /// Metal Slash `0x40`, Metalicker `0x7E`, Needle Shot `0x82` and Quadraslash `0x205` left this
 /// list with the metal rules (`docs/re/battle.md`). Metal Slash, Metalicker and Quadraslash are
 /// still refused on the damage handler they carry (`2` on 64 and 126, `66` on 517); Needle Shot
 /// is modelled, its rider `20` being the instant-death rider the kind-1 handler dispatches.
-const SPECIAL_ACTIONS: [u16; 10] = [
-    0x1B, 0x48, 0x70, 0xAF, 0x79, 0x395, 0x1FF, 0x200, 0x20B, 0x20C,
-];
+/// `0x395` (917, the monsters' second flight, also a confused monster's choice) is modelled as
+/// the kind-0 removal like `0xE1`.
+const SPECIAL_ACTIONS: [u16; 9] = [0x1B, 0x48, 0x70, 0xAF, 0x79, 0x1FF, 0x200, 0x20B, 0x20C];
 
 /// The rider slot the kind-1 handler (`ov_024::021da9e0`) dispatches only on a clean hit:
 /// slot 20 (`0x14`) is the instant-death effect (`func_ov024_021e4604`), whose chance the
@@ -589,9 +620,12 @@ pub(crate) const RIDER_INSTANT_DEATH: u8 = 20;
 pub const TENSION_ABSOLUTE_ACTIONS: [u16; 2] = [0x151, 0x152];
 
 /// The kinds the resolver and the battle apply: 0 nothing (and the monsters' flight), 1 damage,
-/// 2 heal, 3 attack level, 4 defence, 5 agility, 12 a call for backup, 15 the tension rise,
-/// 19 dazzle, 57 damage to MP.
-const MODELLED_KINDS: [u8; 10] = [0, 1, 2, 3, 4, 5, 12, 15, 19, 57];
+/// 2 heal, 3 attack level, 4 defence, 5 agility, 6 poison/envenomation, 7 cure poison, 8 sleep,
+/// 9 wake, 10 a lost turn (its rider 1), 12 a call for backup, 15 the tension rise, 19 dazzle,
+/// 20 cure paralysis, 21 confusion, 24 paralysis, 27 cure confusion, 57 damage to MP.
+const MODELLED_KINDS: [u8; 19] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 19, 20, 21, 24, 27, 57,
+];
 
 /// Checks everything the resolver cannot answer, before any draw.
 pub fn validate(actor: &Fighter, action: &Action, targets: &[Fighter]) -> Result<(), Unsupported> {
@@ -607,11 +641,9 @@ pub fn validate(actor: &Fighter, action: &Action, targets: &[Fighter]) -> Result
     if action.damage_handler != 0 {
         return Err(Unsupported::DamageHandler(action.damage_handler));
     }
-    if action.rider != 0 && action.rider != RIDER_INSTANT_DEATH {
+    let lost_turn_rider = action.kind == 10 && action.rider == 1;
+    if action.rider != 0 && action.rider != RIDER_INSTANT_DEATH && !lost_turn_rider {
         return Err(Unsupported::Rider(action.rider));
-    }
-    if action.scales_accuracy && actor.side != Side::Monster {
-        return Err(Unsupported::AccuracyScaling);
     }
     if action.trait_accuracy_die && actor.side == Side::Party && actor.accuracy_die_trait {
         return Err(Unsupported::AccuracyTrait);

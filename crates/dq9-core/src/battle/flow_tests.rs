@@ -949,3 +949,540 @@ mod tactics {
         );
     }
 }
+
+// ---- The five statuses (sleep, paralysis, confusion, poison/envenomation, lost turn) ----
+
+fn flow_skill(number: u16) -> Skill {
+    let mut action = Action::new(number, 0, Amount::Blow { multiplier: 1.0 });
+    action.reach = Reach::Actor;
+    let mut skill = Skill::from_action(action);
+    skill.number = number;
+    skill.kind = 0;
+    skill.aims = 2;
+    skill.reach = 1;
+    skill
+}
+
+fn with_flow_skills(mut setup: BattleSetup) -> BattleSetup {
+    for number in [0x1F7, 900, 901, 938, 221, 222, 918, 916, 917, 915] {
+        setup.skills.insert(number, flow_skill(number));
+    }
+    let mut attack = Action::new(219, 1, Amount::Blow { multiplier: 1.0 });
+    attack.reach = Reach::One;
+    attack.critical_percent = 0;
+    let mut skill = Skill::from_action(attack);
+    skill.number = 219;
+    skill.kind = 1;
+    skill.aims = 2;
+    skill.reach = 8;
+    setup.skills.insert(219, skill);
+    setup
+}
+
+/// A status attack whose accuracy is 100 for either side (the landing element's resistance
+/// decides). `reach` 3 is everyone on the other side.
+fn status_attack(number: u16, kind: u8, landing_element: u8, stat: i16) -> Skill {
+    let mut action = Action::new(number, kind, Amount::Blow { multiplier: 1.0 });
+    action.landing_element = landing_element;
+    action.stat_step = stat;
+    action.scales_accuracy = true;
+    action.scales_magical_might = true;
+    action.scaled_low = 0;
+    action.scaled_high = 10;
+    action.accuracy_monster = 100;
+    action.accuracy_party_low = 100;
+    action.accuracy_party_high = 100;
+    action.critical_percent = 0;
+    let mut skill = Skill::from_action(action);
+    skill.number = number;
+    skill.kind = kind;
+    skill.aims = 1;
+    skill.reach = 3;
+    skill
+}
+
+fn lost_turn_attack(number: u16, source: i16) -> Skill {
+    let mut action = Action::new(number, 10, Amount::Blow { multiplier: 1.0 });
+    action.rider = 1;
+    action.stat_change_rider = source;
+    action.critical_percent = 0;
+    let mut skill = Skill::from_action(action);
+    skill.number = number;
+    skill.kind = 10;
+    skill.aims = 1;
+    skill.reach = 2;
+    skill
+}
+
+/// A cure of one side's own member: kind 7, 9, 20 or 27, aimed at the party.
+fn cure_skill(number: u16, kind: u8) -> Skill {
+    let action = Action::new(number, kind, Amount::Blow { multiplier: 1.0 });
+    let mut skill = Skill::from_action(action);
+    skill.number = number;
+    skill.kind = kind;
+    skill.aims = 2;
+    skill.reach = 2;
+    skill
+}
+
+fn status_battle(
+    monsters: Vec<Monster>,
+    party: Vec<PartyMember>,
+    seed: u64,
+    extra: &[Skill],
+) -> Battle {
+    let mut setup = with_flow_skills(setup(monsters, false));
+    for skill in extra {
+        setup.skills.insert(skill.number, skill.clone());
+    }
+    Battle::new(setup, party, Surprise::None, seed).unwrap()
+}
+
+fn healer_hero(element: Option<u8>) -> PartyMember {
+    let mut h = hero(200, 1);
+    h.fighter.mp = 99;
+    if let Some(element) = element {
+        h.fighter.resistances[usize::from(element) - 1] = 0;
+    }
+    h
+}
+
+fn act(skill: Skill, target: Target) -> Command {
+    Command::Act { skill, target }
+}
+
+#[test]
+fn the_status_kinds_apply_and_their_cures_clear_them() {
+    // The monster of chapter 2 casts one status action on the whole party; hero 0 (resistance
+    // 100) takes it, hero 1 is made immune to its element and cures hero 0 after the monster's
+    // action (its agility is lower, the monster's 1000).
+    for (kind, landing, clearing_kind, cure_number, applied) in [
+        (6u8, 16u8, 7u8, 35u16, 0u8),
+        (8, 10, 9, 37, 1),
+        (21, 13, 27, 404, 2),
+        (24, 17, 20, 36, 3),
+    ] {
+        let status = status_attack(1000 + u16::from(kind), kind, landing, 1);
+        let cure = cure_skill(cure_number, clearing_kind);
+        let mut monster = slime(0, 500, 1000);
+        let action_number = status.number;
+        monster.ways = [action_number; 6];
+        let party = vec![healer_hero(None), healer_hero(Some(landing))];
+        let mut battle = status_battle(vec![monster], party, 7, &[status, cure.clone()]);
+        let mut world = Random::new(1);
+        let active = |b: &Battle| {
+            let s = b.status(Who::Party(0));
+            match applied {
+                0 => s.poison != Poison::None,
+                1 => s.asleep(),
+                2 => s.confused(),
+                _ => s.paralysed(),
+            }
+        };
+        for _ in 0..80 {
+            if active(&battle) {
+                break;
+            }
+            battle
+                .round(&[Command::Defend, Command::Defend], &mut world)
+                .unwrap();
+        }
+        assert!(active(&battle), "kind {kind} never applied");
+        if kind == 6 {
+            assert_eq!(
+                battle.status(Who::Party(0)).poison,
+                Poison::Envenomated,
+                "action +0x30 above 0 envenomates"
+            );
+        }
+        battle
+            .round(
+                &[Command::Defend, act(cure.clone(), Target::Party(0))],
+                &mut world,
+            )
+            .unwrap();
+        assert!(
+            !active(&battle),
+            "kind {kind} was not cleared by kind {clearing_kind}"
+        );
+    }
+}
+
+#[test]
+fn poison_weak_and_strong_follow_the_gates() {
+    let weak = status_attack(229, 6, 16, 0);
+    let strong = status_attack(271, 6, 16, 1);
+    let cure = cure_skill(35, 7);
+    let mut hero = hero(200, 1);
+    hero.fighter.mp = 99;
+    hero.fighter.agility = 999;
+    let monster = slime(0, 500, 1);
+
+    // Weak poison sets `Poison`, and the weak action refuses one already envenomated.
+    let mut battle = status_battle(
+        vec![monster.clone()],
+        vec![hero.clone()],
+        3,
+        &[weak.clone(), strong.clone(), cure.clone()],
+    );
+    let mut world = Random::new(2);
+    battle
+        .round(&[act(weak.clone(), Target::Monster(0))], &mut world)
+        .unwrap();
+    assert_eq!(battle.status(Who::Monster(0)).poison, Poison::Poison);
+    battle
+        .round(&[act(strong.clone(), Target::Monster(0))], &mut world)
+        .unwrap();
+    assert_eq!(
+        battle.status(Who::Monster(0)).poison,
+        Poison::Envenomated,
+        "envenomation overwrites poison"
+    );
+    battle
+        .round(&[act(weak.clone(), Target::Monster(0))], &mut world)
+        .unwrap();
+    assert_eq!(
+        battle.status(Who::Monster(0)).poison,
+        Poison::Envenomated,
+        "weak poison does not replace envenomation"
+    );
+    let _ = cure;
+}
+
+#[test]
+fn b13_the_five_statuses_respect_the_tension_maximum() {
+    let cases = [
+        (status_attack(229, 6, 16, 0), 0u8),
+        (status_attack(270, 6, 16, 1), 0),
+        (status_attack(53, 8, 10, 0), 1),
+        (status_attack(51, 21, 13, 0), 2),
+        (status_attack(272, 24, 17, 0), 3),
+    ];
+    for (skill, which) in cases {
+        let mut hero = hero(200, 1);
+        hero.fighter.mp = 99;
+        hero.fighter.agility = 999;
+        let monster = slime(0, 500, 1);
+        let mut battle = status_battle(vec![monster], vec![hero], 5, std::slice::from_ref(&skill));
+        battle.monster_status[0].tension_level = 4;
+        let mut world = Random::new(9);
+        battle
+            .round(&[act(skill, Target::Monster(0))], &mut world)
+            .unwrap();
+        let s = battle.status(Who::Monster(0));
+        match which {
+            0 => assert_eq!(s.poison, Poison::None),
+            1 => assert!(!s.asleep()),
+            2 => assert!(!s.confused()),
+            _ => assert!(!s.paralysed()),
+        }
+    }
+    // A lost turn refuses the maximum except from 0x1FC and 0x20F; those two clear the tension
+    // maximum and the level (`func_02088418` / `func_02088474`).
+    for (number, source, allowed) in [(92u16, 2i16, false), (508, 5, true), (527, 4, true)] {
+        let skill = lost_turn_attack(number, source);
+        let mut hero = hero(200, 1);
+        hero.fighter.agility = 999;
+        let mut battle = status_battle(
+            vec![slime(0, 500, 1)],
+            vec![hero],
+            5,
+            std::slice::from_ref(&skill),
+        );
+        battle.monster_status[0].tension_level = 4;
+        let mut world = Random::new(9);
+        battle
+            .round(&[act(skill, Target::Monster(0))], &mut world)
+            .unwrap();
+        let s = battle.status(Who::Monster(0));
+        if allowed {
+            assert_eq!(s.tension_level, 0, "action {number} clears the maximum");
+            // The monster acts after the hero and spends the lost turn (503) in the same round,
+            // so its tick clears the bit; the tension clear remains the witness.
+        } else {
+            assert_eq!(s.tension_level, 4);
+            assert!(s.lost_turn.is_none());
+        }
+    }
+}
+
+#[test]
+fn status_turns_skip_and_wear_off_at_the_turn_start() {
+    // Sleep count 1, paralysis count 3: the holder's action is 0x1F7 and the count runs down.
+    for (set, cleared_action, which) in [(0u8, 901u16, 0u8), (1, 900, 1)] {
+        let mut monster = slime(0, 500, 1);
+        // The monster spends a harmless 0x1F7 turn so its Attack cannot wake the sleeper.
+        monster.ways = [0x1F7; 6];
+        let mut battle = status_battle(vec![monster], vec![hero(200, 1), hero(200, 1)], 11, &[]);
+        let s = &mut battle.party_status[0];
+        if set == 0 {
+            s.sleep_count = 1;
+            s.sleep_second = 0;
+        } else {
+            s.paralysis_count = 3;
+            s.paralysis_second = 0;
+        }
+        let mut world = Random::new(1);
+        let report = battle
+            .round(&[attack(0), Command::Defend], &mut world)
+            .unwrap();
+        assert!(
+            report.events.iter().any(|e| matches!(
+                e,
+                Event::Acted {
+                    who: Who::Party(0),
+                    action: 0x1F7,
+                    ..
+                }
+            )),
+            "the statused actor lost its turn ({which}): {:?}",
+            report.events
+        );
+        let s = battle.status(Who::Party(0));
+        if set == 0 {
+            assert_eq!((s.sleep_count, s.sleep_second), (0, 4));
+        } else {
+            assert_eq!((s.paralysis_count, s.paralysis_second), (2, 0));
+        }
+        // With a second count running, a turn-start draw can clear it and spend the turn on
+        // 901/900; over seeds both the clear and the failed roll appear.
+        let mut saw_clear = false;
+        let mut saw_stay = false;
+        for seed in 0..128u64 {
+            let mut monster = slime(0, 500, 1);
+            monster.ways = [0x1F7; 6];
+            let mut battle =
+                status_battle(vec![monster], vec![hero(200, 1), hero(200, 1)], seed, &[]);
+            let s = &mut battle.party_status[0];
+            if set == 0 {
+                s.sleep_count = 0;
+                s.sleep_second = 4;
+            } else {
+                s.paralysis_count = 0;
+                s.paralysis_second = 4;
+            }
+            let mut world = Random::new(1);
+            let report = battle
+                .round(&[attack(0), Command::Defend], &mut world)
+                .unwrap();
+            if report.events.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Acted { who: Who::Party(0), action, .. } if *action == cleared_action
+                )
+            }) {
+                saw_clear = true;
+                let s = battle.status(Who::Party(0));
+                assert!(!(if set == 0 { s.asleep() } else { s.paralysed() }));
+            } else {
+                saw_stay = true;
+            }
+        }
+        assert!(saw_clear && saw_stay, "both wear-off outcomes over seeds");
+    }
+}
+
+#[test]
+fn a_lost_turn_lasts_one_turn_and_clears_after_it() {
+    let mut battle = status_battle(vec![slime(0, 500, 1000)], vec![hero(200, 1)], 4, &[]);
+    battle.monster_status[0].lost_turn = Some(5);
+    let mut world = Random::new(1);
+    let report = battle.round(&[Command::Defend], &mut world).unwrap();
+    assert!(report.events.iter().any(|e| matches!(
+        e,
+        Event::Acted {
+            who: Who::Monster(0),
+            action: 0x1F7,
+            ..
+        }
+    )));
+    assert!(battle.status(Who::Monster(0)).lost_turn.is_none());
+    let report = battle.round(&[Command::Defend], &mut world).unwrap();
+    assert!(report.events.iter().any(|e| matches!(
+        e,
+        Event::Acted {
+            who: Who::Monster(0),
+            action: 1,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn confusion_targets_another_party_member() {
+    let attack = attack(0);
+    let mut saw_confused_attack = false;
+    for seed in 0..128u64 {
+        let mut battle = status_battle(
+            vec![slime(0, 5000, 1)],
+            vec![hero(500, 1000), hero(500, 1)],
+            seed,
+            &[],
+        );
+        battle.party_status[0].confusion_count = 3;
+        let mut world = Random::new(1);
+        let report = battle
+            .round(&[attack.clone(), Command::Defend], &mut world)
+            .unwrap();
+        if let Some(Event::Acted {
+            who: Who::Party(0),
+            action: 219,
+            outcomes,
+        }) = report.events.iter().find(|e| {
+            matches!(
+                e,
+                Event::Acted {
+                    who: Who::Party(0),
+                    action: 219,
+                    ..
+                }
+            )
+        }) {
+            assert_eq!(outcomes.len(), 1);
+            let target = outcomes[0].0;
+            assert_eq!(
+                target,
+                Who::Party(1),
+                "219 picks another standing party member"
+            );
+            saw_confused_attack = true;
+            break;
+        }
+    }
+    assert!(saw_confused_attack, "a confused turn attacked an ally");
+}
+
+#[test]
+fn envenomation_tolls_a_sixteenth_and_caps_it() {
+    // Party: max 100 → 6 (100 >> 4); weak poison does not toll.
+    let mut party = hero(200, 1);
+    party.fighter.defence = 1000;
+    let mut battle = status_battle(
+        vec![slime(0, 500, 1), slime(0, 500, 1)],
+        vec![party],
+        8,
+        &[],
+    );
+    battle.party[0].fighter.hp = 100;
+    battle.party[0].fighter.max_hp = 100;
+    battle.party_status[0].poison = Poison::Envenomated;
+    battle.monster_status[0].poison = Poison::Poison;
+    battle.monster_status[1].poison = Poison::Envenomated;
+    battle.monsters[1].fighter.max_hp = 500;
+    battle.monsters[1].fighter.hp = 500;
+    let mut world = Random::new(1);
+    battle.round(&[Command::Defend], &mut world).unwrap();
+    assert_eq!(battle.party[0].fighter.hp, 94);
+    assert_eq!(
+        battle.monsters[0].fighter.hp, 500,
+        "plain poison has no toll"
+    );
+    assert_eq!(battle.monsters[1].fighter.hp, 469);
+
+    // Minimum 1: max 8 (8 >> 4 = 0) still costs 1; a fatal toll wins the battle at the round's
+    // end.
+    let mut party = hero(200, 1);
+    party.fighter.defence = 1000;
+    let mut battle = status_battle(vec![slime(0, 1, 1)], vec![party], 8, &[]);
+    battle.monsters[0].fighter.max_hp = 8;
+    battle.monsters[0].fighter.hp = 1;
+    battle.monster_status[0].poison = Poison::Envenomated;
+    let report = battle.round(&[Command::Defend], &mut world).unwrap();
+    assert_eq!(battle.monsters[0].fighter.hp, 0);
+    assert_eq!(battle.result(), Some(BattleResult::Won));
+    assert!(report.events.contains(&Event::End(BattleResult::Won)));
+}
+
+fn status_party_fighter() -> Fighter {
+    let mut f = Fighter::new(Side::Party);
+    f.hp = 100;
+    f.max_hp = 100;
+    f.attack = 100;
+    f.defence = 50;
+    f
+}
+
+fn status_monster_fighter() -> Fighter {
+    let mut f = Fighter::new(Side::Monster);
+    f.hp = 1000;
+    f.max_hp = 1000;
+    f.attack = 50;
+    f.defence = 0;
+    f
+}
+
+#[test]
+fn the_wake_roll_rouses_sleep_and_confusion_with_the_sides_chances() {
+    let action = plain_attack(1);
+    for (party_target, asleep, confused, expected) in [
+        (true, true, false, 100),
+        (false, true, false, 50),
+        (true, false, true, 50),
+        (false, false, true, 25),
+        (false, false, false, 0),
+    ] {
+        let mut target = if party_target {
+            status_party_fighter()
+        } else {
+            status_monster_fighter()
+        };
+        target.asleep = asleep;
+        target.confused = confused;
+        let mut actor = status_monster_fighter();
+        actor.asleep = false;
+        actor.confused = false;
+        let mut roused = 0i32;
+        let seeds = 400u64;
+        for seed in 0..seeds {
+            let outcome = resolve_action(
+                &mut Random::new(seed),
+                &actor,
+                &action,
+                std::slice::from_ref(&target),
+                0,
+            )
+            .unwrap();
+            roused += i32::from(outcome.roused[0]);
+        }
+        let pct = roused * 100 / seeds as i32;
+        assert!(
+            (pct - expected).abs() <= 12,
+            "{pct}% roused, expected about {expected}%"
+        );
+    }
+}
+
+#[test]
+fn party_scaling_accuracy_uses_magical_might_and_resistance() {
+    let mut action = plain_attack(1);
+    action.scales_accuracy = true;
+    action.scales_magical_might = true;
+    action.scaled_low = 50;
+    action.scaled_high = 999;
+    action.accuracy_party_low = 50;
+    action.accuracy_party_high = 100;
+    action.landing_element = 2;
+    let mut target = status_monster_fighter();
+    target.resistances[1] = 50;
+    for (might, expected) in [(50, 25), (999, 50)] {
+        let mut actor = status_party_fighter();
+        actor.magical_might = might;
+        let mut hits = 0i32;
+        for seed in 0..400u64 {
+            let outcome = resolve_action(
+                &mut Random::new(seed),
+                &actor,
+                &action,
+                std::slice::from_ref(&target),
+                0,
+            )
+            .unwrap();
+            hits += i32::from(outcome.targets[0].landed);
+        }
+        let pct = hits * 100 / 400;
+        assert!(
+            (pct - expected).abs() <= 12,
+            "magical might {might}: {pct}% hit, expected about {expected}%"
+        );
+    }
+}

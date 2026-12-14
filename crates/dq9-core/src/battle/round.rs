@@ -245,6 +245,21 @@ enum Plan {
     Tactic(Box<TacticKit>),
 }
 
+/// The two poisons of status `+0x14` bit 1 with `+0x22`'s low two bits
+/// (`func_02088624` / `func_02088560`, EU `0x02088634` / `0x02088570`): `1` plain poison,
+/// `2` envenomation. Only envenomation is tolled at a round's end
+/// (`func_ov000_0215a23c`); plain poison is a marker for cures and damage handlers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Poison {
+    /// `+0x14` bit 1 clear, `+0x22` bits 0–1 at 0.
+    #[default]
+    None,
+    /// `+0x14` bit 1 set, `+0x22` bits 0–1 at 1 (`func_02088624`).
+    Poison,
+    /// `+0x14` bit 1 set, `+0x22` bits 0–1 at 2 (`func_02088560`).
+    Envenomated,
+}
+
 /// What a combatant's battle status holds of the chapter 2 actions (`[combatant + 0x138]` in the
 /// original; `docs/re/battle.md`, "Statuses"). Levels are held to two either way; a count is the
 /// passes the status still holds, a second count the wear-off rolls once it has run out.
@@ -283,9 +298,63 @@ pub struct Status {
     /// `ov_024::021dc93c` (a die of two on the step to 4), and an action carrying `+0x10` bit 13
     /// clears it, whatever it came to (`0x021ed48c`).
     pub tension_level: u8,
+    /// Poison or envenomation (`+0x14` bit 1, `+0x22` bits 0–1).
+    pub poison: Poison,
+    /// Passes the sleep still holds (`+0x5d`, one at the write, `func_02088338`).
+    pub sleep_count: u8,
+    /// Wear-off rolls left at sleep (`+0x80`).
+    pub sleep_second: u8,
+    /// Passes the paralysis still holds (`+0x5c`, three at the write, `func_0208826c`).
+    pub paralysis_count: u8,
+    /// Wear-off rolls left at paralysis (`+0x7f`).
+    pub paralysis_second: u8,
+    /// Passes the confusion still holds (`+0x5e`, three at the write, `func_020883cc`).
+    pub confusion_count: u8,
+    /// Wear-off rolls left at confusion (`+0x81`).
+    pub confusion_second: u8,
+    /// A lost turn's source kind (`+0x14` bit 19, `+0x22` bits 2–5, `func_02088474`); `None`
+    /// while the bit is clear.
+    pub lost_turn: Option<u8>,
 }
 
 impl Status {
+    /// Whether the sleep bit (`+0x14` bit 4) is set.
+    pub fn asleep(&self) -> bool {
+        self.sleep_count > 0 || self.sleep_second > 0
+    }
+
+    /// Whether the paralysis bit (`+0x14` bit 3) is set.
+    pub fn paralysed(&self) -> bool {
+        self.paralysis_count > 0 || self.paralysis_second > 0
+    }
+
+    /// Whether the confusion bit (`+0x14` bit 5) is set.
+    pub fn confused(&self) -> bool {
+        self.confusion_count > 0 || self.confusion_second > 0
+    }
+
+    /// Whether the lost-turn bit (`+0x14` bit 19) is set.
+    pub fn losing_turn(&self) -> bool {
+        self.lost_turn.is_some()
+    }
+
+    /// Clear the sleep state (both counts, `func_02088390`).
+    fn clear_sleep(&mut self) {
+        self.sleep_count = 0;
+        self.sleep_second = 0;
+    }
+
+    /// Clear the paralysis state (both counts, `func_020882dc`).
+    fn clear_paralysis(&mut self) {
+        self.paralysis_count = 0;
+        self.paralysis_second = 0;
+    }
+
+    /// Clear the confusion state (both counts, `func_020883fc`).
+    fn clear_confusion(&mut self) {
+        self.confusion_count = 0;
+        self.confusion_second = 0;
+    }
     /// The attack multiplier of a level (`CalculateAttackBuffMultiplier`, `0x020745fc`):
     /// `1.0 + 0.25 × level`, linear both ways — 1.25 and 1.5 up, 0.75 and 0.5 down. The routine
     /// has no arm by the sign (`_fmul(0x3e800000 = 0.25)` then `_fadd(1.0)`), unlike defence and
@@ -406,6 +475,13 @@ const SURPRISE_ROLL: i32 = 0x42;
 /// builders (`func_ov000_02153e78` and `func_ov000_0215eb1c`, `0x0215eb1c`'s `if (iVar8 ==
 /// param_3) return iVar8;`), the size of the eight-`u16` list it fills.
 const TARGET_LIST_MAX: usize = 8;
+
+/// Internal actions the flow substitutes or draws for statuses: the skipped turn `0x1F7` (503,
+/// `func_ov000_0215767c`), the wear-off lines 900/901/938 (`func_ov000_0215833c`) and the
+/// confused-turn choices 219 `0xDB`, 221 `0xDD`, 222 `0xDE`, 915 `0x393`, 916 `0x394`, 917
+/// `0x395`, 918 `0x396` (`func_ov000_0215f67c`). Loaded into the skills map by `BattleSetup`.
+pub(crate) const FLOW_ACTIONS: [u16; 11] =
+    [0x1F7, 900, 901, 938, 219, 221, 222, 915, 918, 916, 917];
 
 impl Battle {
     /// A battle of `setup` against `party` (one to four members), the battle's generator seeded
@@ -562,6 +638,8 @@ impl Battle {
         fighter.guard_level = status.guard;
         fighter.dazzled = status.dazzle_count > 0;
         fighter.tension_level = status.tension_level;
+        fighter.asleep = status.asleep();
+        fighter.confused = status.confused();
         if status.defence_level != 0 {
             fighter.defence =
                 super::damage::round_up(fighter.defence as f32 * status.defence_multiplier());
@@ -748,61 +826,80 @@ impl Battle {
                 report.events.push(Event::Skipped(record.who));
                 continue;
             }
-            // `func_ov000_0215833c`: the actor's status die, `NextRandomMax(100)`, comes before
-            // the targets are settled (which is `ResolveAction`'s head).
-            // A party member under a tactic (`Plan::Tactic`) draws its wants first, in its own
-            // arm below (`func_ov000_0215767c` runs `func_ov024_021f8f20` before this roll); a
-            // Follow Orders member (the hero always) draws nothing more.
+            // `func_ov000_0215833c`: the actor's turn-start status die, `NextRandomMax(100)`,
+            // drawn whatever its state. A party member under a tactic draws its wants first
+            // (`func_ov000_0215767c` runs `func_ov024_021f8f20` before this roll).
+            let mut tactic_turn: Option<(Target, Skill)> = None;
+            if let Plan::Tactic(kit) = &record.plan {
+                let Who::Party(member) = record.who else {
+                    unreachable!()
+                };
+                let choice = self.tactic_turn(member, kit)?;
+                let skill = if choice.action == kit.attack.number {
+                    kit.attack.clone()
+                } else {
+                    kit.spells
+                        .iter()
+                        .find(|s| s.number == choice.action)
+                        .cloned()
+                        .ok_or(BattleError::Invalid("the tactic chose an action it lacks"))?
+                };
+                report.events.push(Event::Chose {
+                    who: record.who,
+                    action: choice.action,
+                    targets: vec![match choice.target {
+                        Target::Party(a) => Who::Party(a),
+                        Target::Monster(j) => Who::Monster(j),
+                    }],
+                });
+                tactic_turn = Some((choice.target, skill));
+            }
+            let status_draw = self.rng.next_max(100) as f32 / 100.0;
+            // `func_ov000_0215833c`: a paralysis, sleep or confusion whose second count runs
+            // takes one off it; the chance by the decremented count against the turn-start draw
+            // clears it and spends the turn on the status's own line (900/901/938).
+            if let Some(number) = self.turn_start_status(record.who, status_draw) {
+                let skill = self.skill(number)?;
+                let targets = self.status_action_targets(record.who, &skill)?;
+                self.resolve(record.who, &skill, targets, turn, &mut report, world)?;
+                continue;
+            }
+            // `func_ov000_02155f9c`: paralysis, sleep and a lost turn take the turn away.
+            if self.cannot_act(record.who) {
+                let skill = self.skill(0x1F7)?;
+                let targets = self.status_action_targets(record.who, &skill)?;
+                self.resolve(record.who, &skill, targets, turn, &mut report, world)?;
+                continue;
+            }
+            // `func_ov000_0215767c` -> `func_ov000_0215f67c`: a confused actor's action is drawn.
+            if self.status(record.who).confused() {
+                let number = self.confused_action(record.who);
+                let skill = self.skill(number)?;
+                let targets = self.status_action_targets(record.who, &skill)?;
+                self.resolve(record.who, &skill, targets, turn, &mut report, world)?;
+                continue;
+            }
             let (skill, targets, item) = match &record.plan {
                 Plan::Idle => continue,
                 Plan::Party {
                     skill,
                     target,
                     item,
-                } => {
-                    self.rng.next_max(100);
-                    (
-                        skill.clone(),
-                        self.party_targets(record.who, skill, *target)?,
-                        *item,
-                    )
-                }
-                Plan::Tactic(kit) => {
-                    let Who::Party(member) = record.who else {
-                        unreachable!()
-                    };
-                    // `func_ov000_0215767c`: the tactics AI runs first, then the status roll.
-                    let choice = self.tactic_turn(member, kit)?;
-                    let skill = if choice.action == kit.attack.number {
-                        kit.attack.clone()
-                    } else {
-                        kit.spells
-                            .iter()
-                            .find(|s| s.number == choice.action)
-                            .cloned()
-                            .ok_or(BattleError::Invalid("the tactic chose an action it lacks"))?
-                    };
-                    report.events.push(Event::Chose {
-                        who: record.who,
-                        action: choice.action,
-                        targets: vec![match choice.target {
-                            Target::Party(a) => Who::Party(a),
-                            Target::Monster(j) => Who::Monster(j),
-                        }],
-                    });
-                    self.rng.next_max(100);
-                    (
-                        skill.clone(),
-                        self.party_targets(record.who, &skill, choice.target)?,
-                        false,
-                    )
+                } => (
+                    skill.clone(),
+                    self.party_targets(record.who, skill, *target)?,
+                    *item,
+                ),
+                Plan::Tactic(_) => {
+                    let (target, skill) = tactic_turn.expect("a tactic's turn was chosen above");
+                    let targets = self.party_targets(record.who, &skill, target)?;
+                    (skill, targets, false)
                 }
                 Plan::Monster { action, targets } => {
                     let Who::Monster(j) = record.who else {
                         unreachable!()
                     };
                     let skill = self.skill(*action)?;
-                    self.rng.next_max(100);
                     let settled = self.monster_targets(j, &skill, targets)?;
                     (skill, settled, false)
                 }
@@ -815,12 +912,141 @@ impl Battle {
             }
             self.resolve(record.who, &skill, targets, turn, &mut report, world)?;
         }
-        // `func_ov000_0215e6e8`: the round's end clears the guard level for everyone.
+        // `func_ov000_0215e6e8`: the round's end clears the guard level for everyone, then
+        // `func_ov000_0215a23c` tolls envenomation and the end is checked.
         for status in self.party_status.iter_mut().chain(&mut self.monster_status) {
             status.guard = 0;
         }
+        if self.result.is_none() {
+            self.round_end_poison(&mut report);
+        }
         self.round += 1;
         Ok(report)
+    }
+
+    /// `func_ov000_0215833c`: the turn-start status roll. The die was drawn before; the first
+    /// active of paralysis (`+0x7f`), sleep (`+0x80`) and confusion (`+0x81`) whose second count
+    /// runs takes one off, and clears the status (and returns the action number of its line, 900,
+    /// 901 or 938, which spends the turn) where the chance by the decremented count is above the
+    /// draw. Paralysis and confusion read `0x02182ad4`, sleep reads `0x02182bd4`.
+    fn turn_start_status(&mut self, who: Who, draw: f32) -> Option<u16> {
+        let mut status = *self.status(who);
+        if status.paralysed() {
+            if status.paralysis_second > 0 {
+                status.paralysis_second -= 1;
+                if wear_off_chance(WEAR_OFF_CHANCE, status.paralysis_second) > draw {
+                    status.clear_paralysis();
+                    *self.status_mut(who) = status;
+                    return Some(900);
+                }
+            }
+            *self.status_mut(who) = status;
+        } else if status.asleep() {
+            if status.sleep_second > 0 {
+                status.sleep_second -= 1;
+                if wear_off_chance(DAZZLE_WEAR_OFF_CHANCE, status.sleep_second) > draw {
+                    status.clear_sleep();
+                    *self.status_mut(who) = status;
+                    return Some(901);
+                }
+            }
+            *self.status_mut(who) = status;
+        } else if status.confused() {
+            if status.confusion_second > 0 {
+                status.confusion_second -= 1;
+                if wear_off_chance(WEAR_OFF_CHANCE, status.confusion_second) > draw {
+                    status.clear_confusion();
+                    *self.status_mut(who) = status;
+                    return Some(938);
+                }
+            }
+            *self.status_mut(who) = status;
+        }
+        None
+    }
+
+    /// `func_ov000_02155f9c` with its third argument 0: dead/gone, paralysis, sleep and a lost
+    /// turn take the actor's action away (the command becomes `0x1F7`, 503). Confusion is not
+    /// here; it picks the action in [`Battle::confused_action`].
+    fn cannot_act(&self, who: Who) -> bool {
+        let status = self.status(who);
+        status.paralysed() || status.asleep() || status.losing_turn()
+    }
+
+    /// `func_ov000_0215f67c`: a confused actor's action. One `NextRandomMax(2)`; when it is 0
+    /// and at least two of the actor's side stand, action 219 `0xDB` (an Attack at another
+    /// standing ally). Otherwise one draw among 221/915/222/918 (`+0xDD`, `0x393`, `0xDE`,
+    /// `0x396`) for the party, or 221/915/222/916 (`0x394`) plus 917 (`0x395`, Flee) for a
+    /// monster where the battle allows flight (`!set_battle`, `func_020a3694`).
+    fn confused_action(&mut self, who: Who) -> u16 {
+        let first = self.rng.next_max(2);
+        let party = matches!(who, Who::Party(_));
+        let standing = if party {
+            self.party_standing().len()
+        } else {
+            self.monsters_standing().len()
+        };
+        if first == 0 && standing >= 2 {
+            return 0xDB;
+        }
+        let choices: &[u16] = if party {
+            &[0xDD, 0x393, 0xDE, 0x396]
+        } else if self.set_battle {
+            &[0xDD, 0x393, 0xDE, 0x394]
+        } else {
+            &[0xDD, 0x393, 0xDE, 0x394, 0x395]
+        };
+        let index = self.rng.next_max(choices.len() as i32) as usize;
+        choices.get(index).copied().unwrap_or(0xDD)
+    }
+
+    /// The targets of an internal or confused action (503, the wear-off lines, the confused
+    /// choices): the normal targeting of its side, with the confused party's pick of
+    /// `func_ov000_02153f98` in [`Battle::party_targets`] and the monster's `0215d78` in
+    /// [`Battle::monster_targets`]'s default pick.
+    fn status_action_targets(&mut self, who: Who, skill: &Skill) -> Result<Vec<Who>, BattleError> {
+        match who {
+            Who::Party(i) => self.party_targets(who, skill, Target::Party(i)),
+            Who::Monster(j) => Ok(self.monster_targets(j, skill, &[])?),
+        }
+    }
+
+    /// `func_ov000_0215a23c`'s toll at the round's end: every standing combatant with
+    /// envenomation loses `max_hp >> 4`, held to 1..=999 (`iRam0215a888` = 999), and the battle's
+    /// end is checked again. Plain poison has no toll in the battle code.
+    fn round_end_poison(&mut self, report: &mut RoundReport) {
+        for i in 0..self.party.len() {
+            if self.alive(Who::Party(i)) && self.status(Who::Party(i)).poison == Poison::Envenomated
+            {
+                let toll = (self.party[i].fighter.max_hp >> 4).clamp(1, 999);
+                let hp = &mut self.party[i].fighter.hp;
+                *hp = (*hp - toll).max(0);
+            }
+        }
+        let mut killed = Vec::new();
+        for j in 0..self.monsters.len() {
+            if self.alive(Who::Monster(j))
+                && self.status(Who::Monster(j)).poison == Poison::Envenomated
+            {
+                let toll = (self.monsters[j].fighter.max_hp >> 4).clamp(1, 999);
+                let hp = &mut self.monsters[j].fighter.hp;
+                let before = *hp;
+                *hp = (*hp - toll).max(0);
+                if before > 0 && *hp <= 0 {
+                    killed.push(j);
+                }
+            }
+        }
+        for j in killed {
+            self.register_kill(j);
+        }
+        if self.party_standing().is_empty() {
+            self.result = Some(BattleResult::Lost);
+            report.events.push(Event::End(BattleResult::Lost));
+        } else if self.monsters_standing().is_empty() {
+            self.result = Some(BattleResult::Won);
+            report.events.push(Event::End(BattleResult::Won));
+        }
     }
 
     /// `func_ov000_0215f7a8`: whether the members in `fleeing` get away, and the percentage the
@@ -977,6 +1203,39 @@ impl Battle {
         let Who::Party(actor) = who else {
             unreachable!()
         };
+        // `func_ov000_021540fc` -> `func_ov000_02153f98`: a confused party actor ignores the
+        // chosen target. Reach 2 picks a standing party member by `NextRandomMax`; reach 8 one
+        // other than the actor (the actor itself when alone); every other reach is the actor.
+        if self.status(who).confused() {
+            let targets: Vec<Who> = match skill.reach {
+                2 => {
+                    let standing = self.party_standing();
+                    let k = self.rng.next_max(standing.len() as i32) as usize;
+                    standing
+                        .get(k)
+                        .copied()
+                        .map(Who::Party)
+                        .into_iter()
+                        .collect()
+                }
+                8 => {
+                    let others: Vec<usize> = self
+                        .party_standing()
+                        .into_iter()
+                        .filter(|&i| i != actor)
+                        .collect();
+                    if others.is_empty() {
+                        vec![who]
+                    } else {
+                        let k = self.rng.next_max(others.len() as i32) as usize;
+                        others.get(k).copied().map(Who::Party).into_iter().collect()
+                    }
+                }
+                _ => vec![who],
+            };
+            self.hit_draws(skill.hit_code)?;
+            return Ok(targets);
+        }
         let fighter = &self.party[actor].fighter;
         let reach = match (skill.reach, fighter.weapon_reach) {
             (5, WeaponReach::All) => 3,
@@ -1139,7 +1398,19 @@ impl Battle {
                 // kind-15 records) writes the level its handler read from the target's
                 // `[status + 0x24]`; the next action that uses tension spends it below.
                 if let Some(Some(level)) = outcome.tension_rises.get(index) {
-                    self.status_mut(victim).tension_level = *level;
+                    let status = self.status_mut(victim);
+                    status.tension_level = *level;
+                    // `func_02088150` at the maximum also clears both poisons (`+0x14` bit 1 and
+                    // `+0x22` bits 0–1).
+                    if *level == 4 {
+                        status.poison = Poison::None;
+                    }
+                }
+                if outcome.roused.get(index).copied().unwrap_or(false) {
+                    // `func_ov000_02157288`: roused, sleep and confusion are both cleared.
+                    let status = self.status_mut(victim);
+                    status.clear_sleep();
+                    status.clear_confusion();
                 }
                 self.apply_kind(
                     victim,
@@ -1286,6 +1557,120 @@ impl Battle {
                 status.dazzle_count = 4;
                 status.dazzle_second = 0;
             }
+            6 if standing => {
+                // `ov_024::021dbaf4`: a weak action (`+0x30` under 1) poisons through
+                // `func_020885e0` (dead, tension maximum and already envenomated refuse);
+                // `+0x30` 1 or more envenomates through `func_02088540` (dead and maximum
+                // refuse), overwriting any poison (`func_02088624` / `func_02088560`).
+                let status = self.status_mut(victim);
+                if status.tension_level == 4 {
+                    return Ok(());
+                }
+                if action.stat_step < 1 {
+                    if status.poison == Poison::Envenomated {
+                        return Ok(());
+                    }
+                    status.poison = Poison::Poison;
+                } else {
+                    status.poison = Poison::Envenomated;
+                }
+            }
+            7 if standing => {
+                // `ov_024::021dbc64`: Squelch/the antidotal herb cure either poison on a landed
+                // pass.
+                let status = self.status_mut(victim);
+                if status.poison != Poison::None {
+                    status.poison = Poison::None;
+                }
+            }
+            8 if standing => {
+                // `ov_024::021dbd84`: `func_0208830c` refuses the dead, the paralysed and one
+                // at the maximum of tension; `func_02088338` clears tension, the lost turn, the
+                // guard and sets sleep count 1.
+                let status = self.status_mut(victim);
+                if status.paralysed() || status.tension_level == 4 {
+                    return Ok(());
+                }
+                status.tension_level = 0;
+                status.lost_turn = None;
+                status.guard = 0;
+                status.sleep_count = 1;
+                status.sleep_second = 0;
+            }
+            9 if standing => {
+                // `ov_024::021dbf18`: a sleeper woken (`func_02088390`).
+                let status = self.status_mut(victim);
+                if status.asleep() {
+                    status.clear_sleep();
+                }
+            }
+            10 if standing => {
+                // `ov_024::021dc0b8` dispatches rider 1 on a landed pass; the lost-turn rider
+                // (`ov_024::021e2bd0`) takes no chance on kind 10. `func_02088418` refuses the
+                // maximum of tension except for actions 0x1FC/0x20F, a paralysed target and the
+                // same source kind; `func_02088474` clears the guard, the old lost turn and
+                // the tension (maximum too on those two actions) and sets bit 19 with the
+                // source in `+0x22` bits 2–5.
+                if action.rider != 1 {
+                    return Ok(());
+                }
+                let status = self.status_mut(victim);
+                if status.tension_level == 4 && !matches!(action.number, 0x1FC | 0x20F) {
+                    return Ok(());
+                }
+                if status.paralysed() {
+                    return Ok(());
+                }
+                let source = (action.stat_change_rider as u16 & 0x0f) as u8;
+                if status.lost_turn == Some(source) {
+                    return Ok(());
+                }
+                status.guard = 0;
+                status.tension_level = 0;
+                status.lost_turn = Some(source);
+            }
+            20 if standing => {
+                // `ov_024::021dd6f0`: Tingle frees one paralysed (`func_020882dc`).
+                let status = self.status_mut(victim);
+                if status.paralysed() {
+                    status.clear_paralysis();
+                }
+            }
+            21 if standing => {
+                // `ov_024::021dd828`: `func_020883ac` refuses the dead and the maximum of
+                // tension; `func_020883cc` clears the guard and sets confusion count 3
+                // (re-set on one already confused).
+                let status = self.status_mut(victim);
+                if status.tension_level == 4 {
+                    return Ok(());
+                }
+                status.guard = 0;
+                status.confusion_count = 3;
+                status.confusion_second = 0;
+            }
+            24 if standing => {
+                // `ov_024::021ddc80`: `func_0208824c` refuses the dead and the maximum of
+                // tension; `func_0208826c` clears tension, sleep, confusion, the lost turn and
+                // the guard and sets paralysis count 3.
+                let status = self.status_mut(victim);
+                if status.tension_level == 4 {
+                    return Ok(());
+                }
+                status.tension_level = 0;
+                status.lost_turn = None;
+                status.clear_sleep();
+                status.clear_confusion();
+                status.guard = 0;
+                status.paralysis_count = 3;
+                status.paralysis_second = 0;
+            }
+            27 if standing => {
+                // `ov_024::021de124`: the angel bell cures confusion (`func_020883fc`).
+                let status = self.status_mut(victim);
+                if status.confused() {
+                    status.clear_confusion();
+                }
+            }
             12 => {
                 // `func_ov024_021dc2a0`: the caller adds another of its kind while the battle
                 // holds room for it (five monsters, eight for the one monster 266).
@@ -1339,6 +1724,9 @@ impl Battle {
     /// where the chance by the decremented count is above the draw. Dazzle reads its own table.
     pub(super) fn tick_status(&mut self, who: Who) {
         let mut status = *self.status(who);
+        // `func_ov000_0215858c`'s first block clears a lost turn (and its source) after the
+        // lost-turn action (`+0x3b` bit 1, set when `func_ov000_02155f9c` took the action).
+        status.lost_turn = None;
         // `func_ov000_0215858c`'s blocks run dazzle before defence and agility.
         if status.dazzle_second > 0 {
             status.dazzle_second -= 1;
@@ -1384,6 +1772,28 @@ impl Battle {
     /// three-status loop.
     pub(super) fn decrement_status(&mut self, who: Who) {
         let status = self.status_mut(who);
+        // `func_ov000_021599f4`'s first loop holds the first active of paralysis, sleep and
+        // confusion (in that order): one count less, and at 0 the second count at four.
+        if status.paralysed() {
+            if status.paralysis_count > 0 {
+                status.paralysis_count -= 1;
+                if status.paralysis_count == 0 {
+                    status.paralysis_second = 4;
+                }
+            }
+        } else if status.asleep() {
+            if status.sleep_count > 0 {
+                status.sleep_count -= 1;
+                if status.sleep_count == 0 {
+                    status.sleep_second = 4;
+                }
+            }
+        } else if status.confused() && status.confusion_count > 0 {
+            status.confusion_count -= 1;
+            if status.confusion_count == 0 {
+                status.confusion_second = 4;
+            }
+        }
         for (count, second) in [
             (&mut status.attack_count, &mut status.attack_second),
             (&mut status.defence_count, &mut status.defence_second),

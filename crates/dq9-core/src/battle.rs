@@ -45,7 +45,8 @@ pub use monster::init_monster_hp;
 pub use random::{CRand, FloatDraw, Random};
 pub use resolve::{ActionOutcome, TargetOutcome, resolve_action};
 pub use round::{
-    Battle, BattleError, Command, Event, PartyMember, RoundReport, Status, Surprise, Target, Who,
+    Battle, BattleError, Command, Event, PartyMember, Poison, RoundReport, Status, Surprise,
+    Target, Who,
 };
 pub use setup::{ActionTables, BattleSetup, Monster, SetupError, Skill, Tables};
 

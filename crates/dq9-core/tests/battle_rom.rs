@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use dq9_core::battle::{
     ActionTables, Battle, BattleError, BattleResult, BattleSetup, CRand, Command, Event, Fighter,
-    PartyMember, Random, RoundReport, Side, Skill, Surprise, Tables, Target, Unsupported, Who,
-    resolve_action, validate,
+    PartyMember, Poison, Random, RoundReport, Side, Skill, Surprise, Tables, Target, Unsupported,
+    Who, resolve_action, validate,
 };
 use dq9_core::party::Character;
 use dq9_core::scenario;
@@ -2468,4 +2468,123 @@ fn the_tactics_choose_differently_on_the_roms_tables_and_actions() {
     assert!(rows[4].iter().all(|&a| a == 1));
     assert_eq!(rows[3], vec![30, 1, 30, 30]);
     assert!(rows[0].iter().all(|&a| a != 30));
+}
+
+/// The five statuses on the real chapter-2 data: the bodkin archer (monster 23, whose status
+/// resistances are not zero: 10 sleep 75, 13 confusion 100, 16 poison 100, 17 paralysis 100)
+/// casts the action on the party, and a second, immune party member cures the first; the lost
+/// turn is applied by Roaring Tirade 508 (kind 10, rider 1) and spent on 0x1F7 in the same
+/// round. The statuses are the kernel's `Status`, the actions and the monster the EU ROM's.
+#[test]
+fn the_five_statuses_apply_and_clear_on_the_chapter_two_rom() {
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let data = Data::load(&rom);
+    let tables = data.tables();
+
+    for (apply_number, element, cure_number, which) in [
+        (271u16, 16u8, 35u16, 0u8), // Venom Mist (envenomation) / Squelch
+        (54, 10, 37, 1),            // Kasnooze / Cock-a-doodle-doo
+        (566, 13, 404, 2),          // Fuddle Dance / angel bell
+        (272, 17, 36, 3),           // Burning Breath / Tingle
+    ] {
+        let apply_skill = tables.actions.skill(apply_number).unwrap();
+        let cure_skill = tables.actions.skill(cure_number).unwrap();
+        let mut setup = BattleSetup::set_battle(&tables, &[(23, 1)]).unwrap();
+        // All six ways are the status action so the monster chooses it; mode 0 uses the
+        // default target pick (`func_ov000_02154a04`) rather than the record's own handler.
+        setup.monsters[0].ways = [apply_number; 6];
+        setup.monsters[0].ai_mode = 0;
+        setup.skills.insert(apply_number, apply_skill);
+
+        let mut target_hero = enduring_hero();
+        target_hero.fighter.mp = 99;
+        let mut healer = enduring_hero();
+        healer.fighter.mp = 99;
+        healer.fighter.agility = 1;
+        healer.fighter.resistances[usize::from(element) - 1] = 0;
+
+        let mut world = Random::new(1);
+        let mut battle = Battle::new(setup, vec![target_hero, healer], Surprise::None, 7).unwrap();
+        let active = |b: &Battle| {
+            let s = b.status(Who::Party(0));
+            match which {
+                0 => s.poison == Poison::Envenomated,
+                1 => s.asleep(),
+                2 => s.confused(),
+                _ => s.paralysed(),
+            }
+        };
+        for _ in 0..200 {
+            if active(&battle) {
+                break;
+            }
+            battle
+                .round(&[Command::Defend, Command::Defend], &mut world)
+                .unwrap();
+        }
+        assert!(
+            active(&battle),
+            "action {apply_number} never applied ({which})"
+        );
+
+        // The monster (agility 11) acts before the healer (agility 1); the healer's cure lands
+        // after it, so a re-application in the same round is cleared too.
+        battle
+            .round(
+                &[
+                    Command::Defend,
+                    Command::Act {
+                        skill: cure_skill,
+                        target: Target::Party(0),
+                    },
+                ],
+                &mut world,
+            )
+            .unwrap();
+        assert!(
+            !active(&battle),
+            "cure {cure_number} did not clear status {which}"
+        );
+    }
+
+    // A lost turn: the hero acts first (agility 999), Roaring Tirade 508 (0x1FC) sets bit 19 on
+    // the monster, and its own turn is spent on action 0x1F7 and clears it.
+    let setup = BattleSetup::set_battle(&tables, &[(23, 1)]).unwrap();
+    let mut hero = enduring_hero();
+    hero.fighter.mp = 99;
+    hero.fighter.agility = 999;
+    let mut world = Random::new(2);
+    let mut battle = Battle::new(setup, vec![hero], Surprise::None, 11).unwrap();
+    let tirade = tables.actions.skill(508).unwrap();
+    let report = battle
+        .round(
+            &[Command::Act {
+                skill: tirade,
+                target: Target::Monster(0),
+            }],
+            &mut world,
+        )
+        .unwrap();
+    assert!(report.events.iter().any(|e| matches!(
+        e,
+        Event::Acted {
+            who: Who::Party(0),
+            action: 508,
+            ..
+        }
+    )));
+    assert!(
+        report.events.iter().any(|e| matches!(
+            e,
+            Event::Acted {
+                who: Who::Monster(0),
+                action: 0x1F7,
+                ..
+            }
+        )),
+        "the lost-turn monster's turn is 0x1F7: {:?}",
+        report.events
+    );
+    assert!(battle.status(Who::Monster(0)).lost_turn.is_none());
 }

@@ -132,6 +132,10 @@ pub struct ActionOutcome {
     /// the maximum (`0x0208768c`); `None` for every other kind and for a miss, which raises
     /// nothing. The caller writes it to its status: the kernel reads its fighters.
     pub tension_rises: Vec<Option<u8>>,
+    /// One entry per target, in the order given: whether the blow's wake roll roused it
+    /// (`func_ov000_02157288`, `0x02157340`). The caller clears sleep and confusion on its
+    /// status; the kernel only reads its fighters.
+    pub roused: Vec<bool>,
     /// Draws taken from the generator by this call.
     pub draws: u32,
     /// The generator's state after, for chaining the next action.
@@ -234,7 +238,39 @@ fn roll_accuracy(
         return true;
     }
     let accuracy = if action.scales_accuracy {
-        let scaled = f32::from(action.accuracy_monster) * target.resistance(action.landing_element);
+        let chance = match actor.side {
+            Side::Monster => f32::from(action.accuracy_monster),
+            Side::Party => {
+                // `func_ov000_02156648`: the party's accuracy scales by magical might or mending
+                // (`+0x10` bits 14 and 15) between `scaled_low` and `scaled_high`, interpolating
+                // `party_accuracy_low` to `party_accuracy_high`; with neither bit it is drawn
+                // between the two by `NextRandomFloatBetween` and truncated.
+                let low_stat = f32::from(action.scaled_low);
+                let high_stat = f32::from(action.scaled_high);
+                let low_accuracy = f32::from(action.accuracy_party_low);
+                let high_accuracy = f32::from(action.accuracy_party_high);
+                let scaled_to = |stat: i32| -> f32 {
+                    let stat = stat as f32;
+                    if stat <= low_stat {
+                        low_accuracy
+                    } else if stat >= high_stat {
+                        high_accuracy
+                    } else {
+                        let product = (stat - low_stat)
+                            * ((high_accuracy - low_accuracy) / (high_stat - low_stat));
+                        (product as i32) as f32 + low_accuracy
+                    }
+                };
+                if action.scales_magical_might {
+                    scaled_to(actor.magical_might)
+                } else if action.scales_magical_mending {
+                    scaled_to(actor.magical_mending)
+                } else {
+                    (rng.float_between(low_accuracy, high_accuracy) as i32) as f32
+                }
+            }
+        };
+        let scaled = chance * target.resistance(action.landing_element);
         (0.5f32 + scaled) as i32
     } else {
         STANDING_ACCURACY
@@ -540,6 +576,7 @@ pub(crate) fn resolve_action_with_attack(
         .then(|| roll_critical(&mut rng, actor, action));
     let mut outcomes = Vec::with_capacity(targets.len());
     let mut tension_rises = Vec::with_capacity(targets.len());
+    let mut roused_all = Vec::with_capacity(targets.len());
     for (rank, target) in targets.iter().enumerate() {
         // Action `0x61` forces its target list to two entries, the first selected target twice;
         // every other entry the selection held is dropped (`0x021eb94c`–`0x021eb968`). The port
@@ -558,6 +595,7 @@ pub(crate) fn resolve_action_with_attack(
                 hp_after: target.hp,
             });
             tension_rises.push(None);
+            roused_all.push(false);
             continue;
         }
         // The die kept at `[battle + 0x8e6e]` (0x021ebf28); only a status not modelled reads
@@ -571,6 +609,9 @@ pub(crate) fn resolve_action_with_attack(
         let mut mp_damage = 0;
         let mut fled = false;
         let mut rose = false;
+        let mut roused = false;
+        let mut asleep = target.asleep;
+        let mut confused = target.confused;
         let mut level = target.tension_level;
         // The last pass's flags, which is the staging byte the original leaves.
         let mut flags = (false, false, false, false);
@@ -640,8 +681,30 @@ pub(crate) fn resolve_action_with_attack(
                     && roll_instant_death(&mut rng, target, critical);
                 if action.wakes_target && action.kind == 1 && blow > 0 {
                     // The wake roll (`func_ov000_02157288`, `0x02157340`): drawn even when
-                    // nothing is asleep.
-                    rng.next_max(100);
+                    // nothing is asleep or confused. Asleep rouses a party member with 1.0 and a
+                    // monster with 0.5; else confused rouses 0.5 and 0.25 (`func_02074968`,
+                    // `func_02074978`); otherwise the chance is zero and the draw is still spent.
+                    let draw = rng.next_max(100);
+                    let chance = if asleep {
+                        if target.side == Side::Party {
+                            100.0
+                        } else {
+                            50.0
+                        }
+                    } else if confused {
+                        if target.side == Side::Party {
+                            50.0
+                        } else {
+                            25.0
+                        }
+                    } else {
+                        0.0
+                    };
+                    if (chance as i32) > draw {
+                        roused = true;
+                        asleep = false;
+                        confused = false;
+                    }
                 }
             }
             // The kind-15 handler (`ov_024::021dc93c`) runs once per pass, after the amount: a
@@ -651,7 +714,7 @@ pub(crate) fn resolve_action_with_attack(
                 level = raise_tension(&mut rng, action, level);
                 rose = true;
             }
-            fled = landed && action.number == 0xE1;
+            fled = landed && matches!(action.number, 0xE1 | 0x395);
             hp = match action.kind {
                 1 => {
                     // The rider's ApplyDamage runs before the handler's own
@@ -704,12 +767,14 @@ pub(crate) fn resolve_action_with_attack(
             hp_after: if fled { 0 } else { hp },
         });
         tension_rises.push((action.kind == 15 && rose).then_some(level));
+        roused_all.push(roused);
     }
     Ok(ActionOutcome {
         targets: outcomes,
         mp_spent: i32::from(action.mp_cost),
         tension_spent,
         tension_rises,
+        roused: roused_all,
         draws: rng.draws,
         generator_state: rng.rng.state(),
     })
