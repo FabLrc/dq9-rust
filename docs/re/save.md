@@ -642,7 +642,7 @@ save test runs when `DQ9_SAVE` names one).
 | quest nibbles (`set_quest`, 204) | event block `+0x2cc`, `0x66` | the event block's quest quartets |
 | current track (`set_current_track`) | event block `+0x332` | the event block's selector |
 | party count (`set_party_count`) | 7577 | `party.members.len()` (at most 4) |
-| members (`character_mut`): name glyphs, sex, face, hair, hair colour, skin tone, eye colour and body (`set_face_item`/`set_hair_item`/`set_hair_color`/`set_skin_color`/`set_eye_color`/`set_body`), vocation, 13 levels, 13 experiences, equipment, skill points, the 27 skill-tree bytes (`+0xF6`), skill panel bytes, current HP and MP and their maxima (`set_hp`/`set_mp`/`set_max_hp`/`set_max_mp`, 10-bit fields 7/8 and 9/10 of `+0x14c`) | records `136 + 572 n` | `party.members`, records `standby_count + i` |
+| members (`character_mut`): name glyphs, sex, face, hair, hair colour, skin tone, eye colour and body (`set_face_item`/`set_hair_item`/`set_hair_color`/`set_skin_color`/`set_eye_color`/`set_body`), vocation, 13 levels, 13 revocation counts (`set_revocations`), 13 experiences, equipment, skill points, the 27 skill-tree bytes (`+0xF6`), skill panel bytes, current HP and MP and their maxima (`set_hp`/`set_mp`/`set_max_hp`/`set_max_mp`, 10-bit fields 7/8 and 9/10 of `+0x14c`) | records `136 + 572 n` | `party.members`, records `standby_count + i` |
 | held items (`set_held_items`) | `7578 + 18 i` | `member.held_items` |
 | bag (`set_bag`: capacity, ids, quantities) | `7652`, `0x1d4` bytes | `party.bag` |
 | gold (`set_gold_on_hand`) | 11448 | `party.gold` |
@@ -675,6 +675,13 @@ special guests, party tricks, unlocked vocations, the version string, and every 
 reader leaves opaque (`QuestLog`…`Suspend`, the 12 bytes at `+0x2c0` of the event block). An
 empty equipment, held-item or bag place keeps the empty word it already had (`0` or
 `0xffff`), so a write of unchanged state changes no byte.
+
+The thirteen **revocation counts** (`+0x0F`) are written, unlike the seeds: a revocation
+changes one (`ov_003::02155e38`) and the record carries the marks to the next load
+(`PartyMember_LoadRecord` reads `+0xF` into the live `+0x186`). `Character::revocations` is
+the state's copy; a change of vocation touches neither the counts nor the seeds, so a member
+that only changed vocation round-trips with its seed blocks byte for byte (`party.md`,
+§ "Changing vocation and revocation").
 
 **The look.** The original writes the appearance from the live character on every save,
 normal and suspend: `Save_Serialize` first copies the standby records from the party array

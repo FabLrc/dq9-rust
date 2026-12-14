@@ -39,6 +39,7 @@ mod skillup;
 mod tables;
 mod tactics;
 mod transfer;
+mod vocation;
 use self::actions::{heal_targets, step_living};
 use self::open::inn_labels;
 use self::tables::{equipment_messages, item_rules};
@@ -120,6 +121,9 @@ enum Screen {
     Confession,
     /// The church in mode 2 after a wipe-out: the priest's line 1082, no menu.
     Priest,
+    /// Alltrades Abbey's vocation screen (`ov_003::02154af4`, [`vocation`]): the member, the
+    /// twelve vocations and a revocation.
+    Vocation,
     Notice,
 }
 
@@ -417,6 +421,9 @@ pub struct Services {
     confession: Option<ConfessionState>,
     /// The bank: its lines and where the visit is (`<BANK>`, [`bank`]).
     bank: Option<bank::State>,
+    /// The Abbey's words and the screen while it is open (`ov_003::021560e4`, [`vocation`]).
+    vocation_words: Option<Box<vocation::Words>>,
+    vocation: Option<vocation::State>,
     /// The Confession reached 110: the application ends the session once it is taken.
     end_session: bool,
     priest: Option<PriestState>,
@@ -451,6 +458,7 @@ impl Services {
         self.bank = None;
         self.skillup = None;
         self.tactics = None;
+        self.vocation = None;
         self.pending = None;
         self.held_item = None;
         self.cursor = 0;
@@ -687,6 +695,7 @@ impl Services {
             }
             Screen::SkillUp => self.press_skillup(button, party),
             Screen::Tactics => self.press_tactics(button, party),
+            Screen::Vocation => self.press_vocation(button, party),
             Screen::Misc => {
                 if self.cursor == misc_line::TACTICS_ROW && matches!(button, Button::Confirm) {
                     self.open_tactics(party);

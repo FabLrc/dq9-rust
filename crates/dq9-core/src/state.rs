@@ -449,9 +449,13 @@ impl GameState {
     /// party tricks, unlocked vocations, the version string, and every block the reader leaves
     /// opaque (`Block`'s content beyond the fields above, the 12 bytes at `+0x2c0` of the
     /// event block). The stat block's current HP and MP (fields 7/8) and maxima (9/10)
-    /// **are** written. An empty equipment, held-item or bag place keeps the word it had when
+    /// are written. An empty equipment, held-item or bag place keeps the word it had when
     /// that word was empty too (`0` or [`NO_ITEM`]), so a write of unchanged state changes no
     /// byte.
+    ///
+    /// The thirteen revocation counts (`+0x0F`) are written with the levels and experiences:
+    /// a revocation changes one and the next load reads it back (`func_02082d6c`,
+    /// `func_020830cc`).
     pub fn write_into(&self, slot: &mut SlotMut<'_>) -> Result<Vec<Range<usize>>, StateError> {
         let mut ranges = Vec::new();
         ranges.push(slot.set_area(self.map));
@@ -573,6 +577,9 @@ impl GameState {
                 ranges.push(saved.set_vocation(member.vocation));
                 for (vocation, &level) in member.levels.iter().enumerate() {
                     ranges.extend(saved.set_level(vocation, level));
+                }
+                for (vocation, &count) in member.revocations.iter().enumerate() {
+                    ranges.extend(saved.set_revocations(vocation, count));
                 }
                 for (vocation, &experience) in member.experience.iter().enumerate() {
                     ranges.extend(saved.set_experience(vocation, experience));

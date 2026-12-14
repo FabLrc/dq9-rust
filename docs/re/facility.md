@@ -430,6 +430,61 @@ Evidence: `build/evidence/v3-save-menu/` — the flow log `confession.log`
 and words `message-ids.txt` (`11c227fbdac6`) and the whole file `str_ch0.txt` (`9e8411c6ede4`) —
 and the drawing on both sides in `docs/app/field-menu.md`, § "The Confession's screen".
 
+## Alltrades Abbey — the vocation change (`<DAMA>`)
+
+Implementation: the screen `crates/dq9-app/src/app/services/vocation.rs`, the rules
+`dq9_core::party::Character::change_vocation` / `revoke` and `docs/re/party.md`, § "Changing
+vocation and revocation (Alltrades Abbey)". The files are `data/bin/menu/str_dam.gp2`
+(`str_dam_en.nat`) and `data/bin/menu/bm_dama.gp2` (`bm_dama_wnd.bin`, `bm_dama_txt.bin` and
+`bm_dama_en.bin`).
+
+**The entry** is a talk tag like the shop's: `func_0206f550` (EU `0x0206f560`) strips the
+12-prefix table at `0x020f0afc`; slot 9 is `<DAMA>` and slot 10 `<DAMA_SATORI>`.
+`func_0206f6cc` case 9 calls `ov_017::021c12fc`, which fills a service record (`0x2e`,
+`+0x1e` the mode — 0 for `<DAMA>`, 1 for `<DAMA_SATORI>` — `+0x1f = 0`, `+0x1d = 0xff`) and
+queues it (`ov_017::021c1350`); the task dispatcher `ov_017::021a3544` case `0x2e` runs
+`ov_017::021c1404`, which allocates the 0x33c-byte screen object, calls
+`ov_003::02154720(obj, mode)` and drives `ov_003::02154af4` until it answers done.
+
+**The flow** (`ov_003::02154af4`'s seven-entry step table; step in `svc+0x1f8`, sub-step
+`+0x1f9`; a line put up before the step runs, `ov_003::021552b8`):
+
+| step | function | what happens | `str_dam` lines |
+|---|---|---|---|
+| 0 | `ov_003::021560e4` | loads `str_dam`, `bm_dama`, `str_daj`; flag `0x799` clear → too soon, done; flag `0x796` set → the two-row menu, else the Yes/No question; mode 1 picks the leader and skips the who-list | 0, 1; 0, 2; 0, 4 |
+| 1 | `ov_003::02156ad4` | window 2: Change Vocation → step 2/3, Revocate → step 4 (or line 66 when no member is at level 99); B → 5 | 4, 5 |
+| 2 | `ov_003::02156d40` | the who-list (windows 3–5, a party of 2–4) or the leader alone; the chosen member: fallen → 49, cursed → 8, else 9 and step 3; B → 7 | 6, 3, 49, 8, 9, 7 |
+| 3 | `ov_003::0215704c` | window 6: the twelve vocations with a description panel; the vocation held is listed and refused (48); B → 7; Yes/No (10/11) then the prayer (12) and the ceremony; after the change, HP/MP filled and line 13 | 9, 48, 7, 10, 11, 12, 13 |
+| 4 | `ov_003::021575dc` | revocation: nobody at 99 → 14 then 66; the member not at 99 → 16; fallen → 17 then 65; cursed → 17 then 18; else 17, 19, Yes/No with the cursor on **No** (B → 20, Yes → 21); after the revocation (22) the first one gives the medal (23, 24, 25) | 14–25, 65, 66 |
+| 5 | `ov_003::02158184` | tears the description panel down and ends the visit | |
+| 6 | `ov_003::02158214` | abort for a wireless guest (`Session::IsGuest`) | |
+
+The two menu labels and the windows are `bm_dama`'s: `bm_dama_en.bin` is a `0x67` table of
+`[index, string]` records — 0–11 the twelve vocation names (Warrior, Priest, Mage, Martial
+Artist, Thief, Minstrel, Gladiator, Armamentalist, Paladin, Sage, Luminary, Ranger), 12 Yes,
+13 No, 14 "Change Vocation", 15 "Revocate", 16 "Lv. ", 18 "Vocation" and 19–28 the
+`<tc1>`…`<tc10>` revocation marks. `str_dam 35 + v` names vocation `v` in the lines (36–47)
+and 52 + v its medal (the first revoke), and the twelve words 26–34 and 50–51 are the
+"Voice of Vocation" (code 10); no English talk line uses code 10.
+
+**The rules** are in [`party.md`](party.md), § "Changing vocation and revocation": a change
+resets nothing and takes the member's own level in the vocation; a revocation needs level 99,
+resets only the current vocation to level 1 and no experience, increments its counter at
+`+0x186 + v` held to 10, and fills HP/MP. The list is 1–6, then 7, 9, 8, 12, 10, 11 gated by
+the event flags `0x113F + v` (`ov_003::02156054`; the table at `0x0217f304` is
+`[7, 9, 8, 12, 10, 11, 0]`, `build/evidence/j5-vocations/vocation-order-0217f304.txt`,
+`f7d76b89afec`).
+
+**Not modelled by the port**: the three event gates (`0x799`, `0x796`, `0x113F + v`), the
+`str_dam` ceremony lines (the screen shows port text), a curse, the per-vocation equipment
+blocks, the first revocation's medal, the `0x118B + v` flag and the titles. The screen is
+opened directly (`Services::open_vocation`): `crate::talk::ServiceTag` has no Abbey variant,
+so a talk tag would go through `talk.rs` (outside the batch's `owns`).
+
+Evidence: `build/evidence/j5-vocations/` (`vocation-flow-021575dc.c`,
+`vocation-change-0215582c.c`, `vocation-list-02156054.c`, `vocation-dispatch-0206f6cc.c`,
+`bm_dama-labels.txt`).
+
 ## The bank — `data/bin/menu/str_bank.gp2`
 
 Implementation: `crates/dq9-formats/src/facility/bank.rs` (the file's lines), `crates/dq9-core/src/facility/bank.rs`

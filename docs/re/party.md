@@ -105,6 +105,90 @@ at the current vocation and level. It also fills a new-game hero's maxima and cu
 cached maxima, exactly as the load reads them, and a fallen member (0 HP with a maximum) is
 not stood back up by the tables.
 
+## Changing vocation and revocation (Alltrades Abbey)
+
+Implementation: `Character::change_vocation` / `Character::revoke` (`crates/dq9-core/src/party.rs`)
+and the screen `crates/dq9-app/src/app/services/vocation.rs`. Read on the European image in
+`build/decomp/ov_003.c` (all addresses are the overlay's own, identical to the USA's).
+
+**The entry.** The talk line is nothing but the tag `<DAMA>` (facility code 9 of
+`func_0206f550`'s table); `func_0206f6cc` calls `ov_017::021c12fc`, which writes a service
+record (`+0x00 = 0x2e`, `+0x1e` the mode, `+0x1f = 0`, `+0x1d = 0xff`, `ov_017::021c1350`)
+and queues it. `<DAMA_SATORI>` (code 10) is mode 1 (`func_ov017_021c12fc(?, 1, 0)`), the
+"Voice of Vocation"; no English talk line uses it. The service dispatcher `ov_017::021a3544`
+case `0x2e` runs `ov_017::021c1404`, which calls overlay 3's step dispatcher
+`ov_003::02154af4`; its seven steps are `ov_003::021560e4` (greeting), `02156ad4` (Change
+Vocation / Revocate), `02156d40` (who), `0215704c` (vocation list, confirmation, ceremony and
+the change), `021575dc` (revocation), `02158184` (tear-down) and `02158214` (a wireless
+guest's abort). `ov_003::02154720` keeps mode 1 as bit 0 of `svc+0x1fc`; with a party of two
+or more, `+0x1fb` makes step 0 ask who.
+
+**The list** (`ov_003::02156054`): 1 to 6 written straight in, then the table at `0x0217f304`
+in the Abbey's own order, **7, 9, 8, 12, 10, 11** (the overlay's raw words are
+`07 00 00 00 09 00 00 00 08 00 00 00 0c 00 00 00 0a 00 00 00 0b 00 00 00 00 00 00 00`,
+`build/evidence/j5-vocations/vocation-order-0217f304.txt`, `f7d76b89afec`), each appended only
+when the event flag `0x113F + v` is set (`Flags_Test`; 7 → `0x1146`, 9 → `0x1148`, 8 →
+`0x1147`, 12 → `0x114b`, 10 → `0x1149`, 11 → `0x114a`). Zero is never offered (the Guardian is not a trade to
+take up), and `func_ov003_02155e14`'s per-vocation equipment block exists for 1 to 12 only.
+The three gates are flags `0x799` (the Abbey is open), `0x796` (revocation is offered) and
+`0x113F + v` (`docs/re/facility.md`, § "Alltrades Abbey").
+
+**A change** (`ov_003::0215582c`, after the prayer of step 3):
+- **nothing is reset** — the thirteen levels (`+0x16c`), experiences (`+0x138`), revocation
+  counts (`+0x186`), the skill-point pool (`+0x564`), the 27 tree totals (`+0x464`) and the
+  seed blocks (`+0x850`) are not touched; there is no level requirement and the "has been
+  held" mask `+0x954` is only read to OR the bit;
+- `func_02083ca0` writes `+0x950 = v` and ORs bit `v` into `+0x954`;
+- the current level is the member's **own level in that vocation** (`+0x16c + 2v`), never 1;
+- the outgoing vocation's eight equipment words are stowed at `+0x4a4 + (v − 1) × 16`
+  (`func_ov003_02155e14`), everything worn goes into the bag (`func_0207c378`, for slots
+  whose `+0x194 + i × 0x20` entry has category below 8), and the incoming block is re-equipped
+  only where the bag still holds a copy (`func_0207c7a0`); an accessory 18048 that left the
+  bag takes off the pieces its sex rule had allowed;
+- `func_02083cbc` reads the new vocation's level row into the attributes (`+0x91c`/`+0x920`/
+  `+0x924`), `func_02083e28` adds the seeds and the worn items again, and a Priest takes
+  spell 26 and a Mage spell 0 (`func_02083b60`, the level-one Heal and Frizz);
+- after the ceremony `ov_003::02155740` fills HP and MP: the maxima in mode 0, the same
+  proportions (HP at least 1, MP at least 0, clamped) in mode 1.
+
+The choice already held is refused rather than left out of the list (`func_ov003_02155f40`,
+line 48); a fallen member is refused (line 49, bit 0 of the status word); a cursed one is
+refused for a change (line 8) and a revocation (line 17 then 18, `func_ov003_02155f88`
+tests bit 2).
+
+**A revocation** (`ov_003::02155e38`, from step 4 `021575dc`) touches **only the vocation
+held**: its level becomes 1, its experience 0 and its counter at `+0x186 + v` grows by one,
+held to **10** (`cmp r0, #0xa` / `movhi r0, #0xa`). Attributes come from the level-1 row and
+HP/MP are filled. It asks for level **99** (`func_ov003_02155ffc`, `cmp r0, #0x63`); the
+first revocation of a vocation (flag `0x118B + v` clear) gives the medal from the table at
+`0x0217f2e8` by vocation (18043 to 18054, `str_dam 52 + v`) and, once a counter reaches ten,
+a title from `0x0217f2ce` (101–109, 111, 112, 110) for the **Hero's** counts, whoever was
+revoked.
+
+**Labels.** `data/bin/menu/bm_dama.gp2`'s `bm_dama_en.bin` holds `0x67` records
+`[index, string]`: 0–11 Warrior…Ranger (with `str_dam 35 + v` the same names in the lines),
+12 Yes, 13 No, 14 "Change Vocation", 15 "Revocate", 16 "Lv. ", 18 "Vocation" and 19–28 the
+`<tc1>`…`<tc10>` revocation marks. The window's level is the member's level in each vocation,
+and a revocation mark is printed per count. The labels read from our ROM:
+`build/evidence/j5-vocations/bm_dama-labels.txt` (the full list), extracted with the files'
+own names in `str_dam_en.nat`/`bm_dama_en.bin`.
+
+**What the port does not carry.** The three event gates, a curse (the live status word has no
+model), the per-vocation equipment blocks and the bag moves, the Priest/Mage spell, the first
+revocation's medal and `0x118B + v`, the titles, and mode 1. The port's change recomputes the
+**maxima from the level row alone** (its `stats` never folded in seeds or equipment) while the
+original recomputes them with both: a restored save's maxima therefore come from the table
+after a change, not from its seed-and-item total **[limit]**. Equipment stays as it was, so the
+fighter keeps the old vocation's gear. The screen also says its port lines instead of the
+`str_dam` ceremony.
+
+Tests: `party::tests::a_change_of_vocation_keeps_every_vocation_and_takes_its_own_level`,
+`the_abbey_refuses_what_the_original_refuses`,
+`a_revocation_resets_the_current_vocation_only`,
+`a_changed_vocation_round_trips_through_the_slot`; the screen's
+`services::vocation::tests::{the_vocation_list_comes_from_the_rom_in_the_abbey_order,
+the_screen_changes_and_revokes_a_vocation}`.
+
 ## The party in a checkpoint (`dq9re state --json`)
 
 Batch `j4-parity-party` widened the parity checkpoint to the party and the gold

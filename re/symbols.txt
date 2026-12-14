@@ -1084,6 +1084,23 @@ ov_003::02169eec Bank_AmountWindow  # the four-digit amount window: -1 open, -2 
 ov_003::0217e300 Bank_StartTask     # talk tag code 3 (<BANK>): initialises the kind-0x11 task (gameres+0x3730) and links it into the task list (+0x36fc)
 ov_003::0217e3b8 Bank_TaskUpdate    # the kind-0x11 task's update: loads the screen object, runs Bank_Update, tears it down at mode 6
 
+# --- Vocations: Alltrades Abbey (docs/re/party.md, docs/re/facility.md) ---
+0x020897c4 PartyMember_SetVocation   # (member, level, vocation, .., level table, spell table): writes the current vocation, that vocation's level and experience, the learned bit and the attributes (creation and the Abbey task)
+ov_017::021c12fc Abbey_StartTask     # <DAMA> (tag 9) writes service 0x2e with mode 0 and queues it; <DAMA_SATORI> (10) mode 1
+ov_017::021c1350 Abbey_InitTask      # the 0x2e record: +0 = 0x2e, +0x1e the mode, +0x1f = 0, +0x1d = 0xff
+ov_003::02154720 Abbey_InitScreen    # resets the 0x33c-byte screen object, fills the party's member ids, keeps mode 1 as bit 0 of +0x1fc
+ov_003::02154af4 Abbey_Step          # seven-entry step table: 0 greet, 1 menu, 2 who, 3 list/change, 4 revocation, 5 tear-down, 6 guest abort
+ov_003::0215582c Vocation_Change     # the Abbey's apply: stows/re-equips the per-vocation blocks, sets +0x950 and its +0x954 bit, stats from the level row, Priest 26 / Mage 0
+ov_003::02155e38 Vocation_Revoke     # current vocation to level 1, no experience, +0x186+v +1 held to 10, stats and HP/MP
+ov_003::02155f40 Vocation_IsHeld     # 1 when the member's current vocation is the one the list's cursor names
+ov_003::02155ffc Vocation_IsMaxLevel # 0 when the member's current vocation is level 99 (the revocation's gate), 1 otherwise
+ov_003::02156054 Vocation_List       # 1..6 then 7, 9, 8, 12, 10, 11 (0x0217f304) each gated by event flag 0x113F + v
+ov_003::021560e4 Abbey_StepGreet     # step 0: loads str_dam/bm_dama/str_daj, reads flags 0x799 and 0x796, mode 1's leader path
+ov_003::02156ad4 Abbey_StepMenu      # step 1: window 2, Change Vocation / Revocate
+ov_003::02156d40 Abbey_StepWho       # step 2: the member list; fallen line 49, cursed line 8
+ov_003::0215704c Abbey_StepVocation  # step 3: the list (refusal 48), Yes/No 10/11, prayer 12, the change, line 13
+ov_003::021575dc Abbey_StepRevoke    # step 4: the level-99 checks, the question, the revocation, the first medal and the titles
+
 # --- Cross-checked against DQ9Recompiled (docs/re/dq9recompiled.md; our ROM, European addresses) ---
 0x01ffd348 g_OverlayLoadBank       # DQ9Recompiled dq9_scene.h: u32 bank index of the loaded-overlay table (Overlay_Load 0x020a1950)
 0x01ffd364 g_OverlaySlots          # DQ9Recompiled dq9_scene.h: s8[6] per bank: overlay id in each slot, -1 = none

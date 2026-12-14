@@ -118,6 +118,50 @@ const BAG_HEADER: usize = 12;
 /// `str_tm` 2106).
 pub const NOVICE_VOCATION: u8 = 6;
 
+/// Highest revocation count one vocation holds (`ov_003::02155e38`: `cmp r0, #0xa` / `movhi
+/// r0, #0xa`).
+pub const REVOCATION_MAX: u8 = 10;
+
+/// Level a revocation needs in the vocation (`ov_003::02155ffc`, `cmp r0, #0x63`).
+pub const REVOCATION_LEVEL: u8 = 99;
+
+/// Why the Abbey refused a change of vocation or a revocation (`ov_003::0215582c`,
+/// `ov_003::02155e38` and the flow's checks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VocationError {
+    /// No vocation 0 (the Guardian) and nothing past 12 is offered: the list is 1..=12
+    /// (`ov_003::02156054`), and `func_ov003_02155e14`'s equipment block exists for 1 to 12
+    /// only.
+    UnknownVocation(u8),
+    /// The vocation the member already holds: the list keeps it but choosing it is refused
+    /// (`func_ov003_02155f40`, line 48).
+    AlreadyThatVocation,
+    /// The member has no level in the chosen vocation (a level byte of 0): the game's level
+    /// tables start at 1 and character creation writes 1 in all thirteen (`0x02086450`).
+    NoLevelInVocation(u8),
+    /// A fallen member may not change vocation (`ov_003::02156d40`, line 49).
+    Fallen,
+    /// A revocation needs level [`REVOCATION_LEVEL`] in the current vocation
+    /// (`ov_003::02155ffc`).
+    NotAtMaximumLevel,
+}
+
+impl core::fmt::Display for VocationError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::UnknownVocation(vocation) => write!(f, "vocation {vocation} is not 1 to 12"),
+            Self::AlreadyThatVocation => f.write_str("the member already holds that vocation"),
+            Self::NoLevelInVocation(vocation) => {
+                write!(f, "the member has no level in vocation {vocation}")
+            }
+            Self::Fallen => f.write_str("a fallen member cannot change vocation"),
+            Self::NotAtMaximumLevel => f.write_str("a revocation needs level 99"),
+        }
+    }
+}
+
+impl std::error::Error for VocationError {}
+
 /// Clothes character creation equips (`ov_009` `0x0218636c`, list `0x0218ab78`; the oracle
 /// states' hero wears them, `pro1.ml1`/`pro11.ml1`).
 pub const NEW_GAME_ARMOUR: u16 = 13007;
@@ -326,6 +370,9 @@ pub struct Character {
     pub vocation: u8,
     /// Level in every vocation (`+0x02`).
     pub levels: [u8; VOCATION_COUNT],
+    /// Revocation count of every vocation (`+0x0F`; the live mirror is `+0x186`), capped at
+    /// [`REVOCATION_MAX`] by the Abbey's revocation (`ov_003::02155e38`).
+    pub revocations: [u8; VOCATION_COUNT],
     /// Experience in every vocation (`+0x1C`).
     pub experience: [u32; VOCATION_COUNT],
     /// Current HP and MP, as the save carries them (`+0x14c` fields 7 and 8): the load
@@ -389,6 +436,7 @@ impl Character {
             },
             vocation: record.vocation(),
             levels: core::array::from_fn(|v| record.level(v).unwrap_or(0)),
+            revocations: core::array::from_fn(|v| record.revocations(v).unwrap_or(0)),
             experience: core::array::from_fn(|v| record.experience(v).unwrap_or(0)),
             hp,
             max_hp,
@@ -426,6 +474,7 @@ impl Character {
             sex: Sex::Man,
             vocation: NOVICE_VOCATION,
             levels: [1; VOCATION_COUNT],
+            revocations: [0; VOCATION_COUNT],
             experience: [0; VOCATION_COUNT],
             hp: 0,
             max_hp: 0,
@@ -493,6 +542,99 @@ impl Character {
     /// Experience in the current vocation.
     pub fn current_experience(&self) -> u32 {
         self.experience_in(self.vocation)
+    }
+
+    /// Revocation count of `vocation` (0 outside the thirteen).
+    pub fn revocations_in(&self, vocation: u8) -> u8 {
+        self.revocations
+            .get(usize::from(vocation))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Changes the current vocation the way Alltrades Abbey does (`ov_003::0215582c`,
+    /// reached from step 3 of `ov_003::0215704c`).
+    ///
+    /// **Nothing is reset**: the thirteen levels, the thirteen experiences, the thirteen
+    /// revocation counts, the skill points, the skill trees and the per-vocation seed blocks
+    /// are untouched; the apply routine writes only the current vocation (`func_02083ca0`,
+    /// `+0x950` and its bit in `+0x954`). The new level is the member's own level in that
+    /// vocation ([`Character::level_in`]), never 1: there is no level requirement and no test
+    /// of the "has been held" mask. The base attributes come from the new vocation's level
+    /// table at that level (`func_02083cbc`), the maxima from the same row here, and HP and
+    /// MP are filled after the ceremony (`ov_003::02155740`, mode 0); the original recomputes
+    /// the maxima with the vocation's seeds and worn items (`func_02083e28`) and
+    /// stows/re-equips equipment, which this model does not carry (docs/re/party.md,
+    /// § "Changing vocation").
+    ///
+    /// A fallen member is refused (line 49), the vocation already held (line 48), and 0 or
+    /// 13 and beyond are not in the list at all.
+    ///
+    /// # Errors
+    /// [`VocationError`] when the request is one the Abbey refuses.
+    pub fn change_vocation(
+        &mut self,
+        vocation: u8,
+        tables: &LevelTables,
+    ) -> Result<(), VocationError> {
+        if !(1..VOCATION_COUNT as u8).contains(&vocation) {
+            return Err(VocationError::UnknownVocation(vocation));
+        }
+        if vocation == self.vocation {
+            return Err(VocationError::AlreadyThatVocation);
+        }
+        if self.hp == 0 && self.max_hp != 0 {
+            return Err(VocationError::Fallen);
+        }
+        let level = self.level_in(vocation);
+        let Some(stat) = tables.stat(vocation, level) else {
+            return Err(VocationError::NoLevelInVocation(vocation));
+        };
+        self.vocation = vocation;
+        self.stats = BaseStats::from_level(stat);
+        self.max_hp = stat.max_hp;
+        self.max_mp = stat.max_mp;
+        self.hp = self.max_hp;
+        self.mp = self.max_mp;
+        Ok(())
+    }
+
+    /// Revokes the current vocation (`ov_003::02155e38`, step 4 of the Abbey,
+    /// `ov_003::021575dc`).
+    ///
+    /// Only the vocation held is touched: its level becomes 1, its experience 0 and its
+    /// revocation count grows by one, held to [`REVOCATION_MAX`] (`cmp r0, #0xa`). The other
+    /// twelve vocations, the skill points, the skill trees and the equipment are untouched;
+    /// the base attributes come from the level-1 row and HP and MP are filled. The caller
+    /// checks the member is at level [`REVOCATION_LEVEL`] (`func_ov003_02155ffc`) and the
+    /// first revocation's medal and the `0x118B + v` flag stay with the flow.
+    ///
+    /// # Errors
+    /// [`VocationError::NotAtMaximumLevel`] unless the current vocation is at 99.
+    pub fn revoke(&mut self, tables: &LevelTables) -> Result<(), VocationError> {
+        let vocation = self.vocation;
+        if self.level() != REVOCATION_LEVEL {
+            return Err(VocationError::NotAtMaximumLevel);
+        }
+        let Some(stat) = tables.stat(vocation, 1) else {
+            return Err(VocationError::NoLevelInVocation(vocation));
+        };
+        let Some(level) = self.levels.get_mut(usize::from(vocation)) else {
+            return Err(VocationError::UnknownVocation(vocation));
+        };
+        *level = 1;
+        if let Some(experience) = self.experience.get_mut(usize::from(vocation)) {
+            *experience = 0;
+        }
+        if let Some(count) = self.revocations.get_mut(usize::from(vocation)) {
+            *count = count.saturating_add(1).min(REVOCATION_MAX);
+        }
+        self.stats = BaseStats::from_level(stat);
+        self.max_hp = stat.max_hp;
+        self.max_mp = stat.max_mp;
+        self.hp = self.max_hp;
+        self.mp = self.max_mp;
+        Ok(())
     }
 
     /// Fills the values the game computes from the level table: the base attributes at the
@@ -2066,6 +2208,216 @@ mod tests {
     fn synthetic_tables(file: &[u8]) -> LevelTables {
         let files: [&[u8]; VOCATION_COUNT] = core::array::from_fn(|_| file);
         LevelTables::parse(files).unwrap()
+    }
+
+    /// A level table per vocation whose rows differ by vocation, so a change shows: every
+    /// row is the same within a vocation, with `10 × vocation` added to each attribute.
+    fn vocation_level_file(vocation: u32) -> Vec<u8> {
+        let mut records = Vec::new();
+        for _ in 0..99 {
+            let base = 10 * vocation;
+            let values = [
+                0u32,
+                10 + base,
+                11 + base,
+                12 + base,
+                13 + base,
+                14 + base,
+                15 + base,
+                16 + base,
+                100 + base,
+                200 + base,
+                0,
+            ];
+            let mut record = 0x66u16.to_le_bytes().to_vec();
+            record.push(11);
+            record.extend([0x55, 0x55, 0x15]);
+            record.extend([0xFF, 0xFF]);
+            for v in values {
+                record.extend(v.to_le_bytes());
+            }
+            records.push(record);
+        }
+        let body: Vec<u8> = records.concat();
+        let pool_offset = (0x10 + body.len()).next_multiple_of(16);
+        let mut out = Vec::new();
+        for word in [records.len(), pool_offset, 0, 0] {
+            out.extend((word as u32).to_le_bytes());
+        }
+        out.extend(body);
+        out.resize(pool_offset, 0xFF);
+        out
+    }
+
+    fn distinct_tables() -> LevelTables {
+        let files: [Vec<u8>; VOCATION_COUNT] =
+            core::array::from_fn(|vocation| vocation_level_file(vocation as u32));
+        let files: [&[u8]; VOCATION_COUNT] = files.each_ref().map(Vec::as_slice);
+        LevelTables::parse(files).unwrap()
+    }
+
+    /// Alltrades Abbey's change (`ov_003::0215582c`): the thirteen levels, experiences,
+    /// revocations and the skill points stay, the new level is the member's own level in the
+    /// chosen vocation, and the attributes, maxima and fighter follow that row.
+    #[test]
+    fn a_change_of_vocation_keeps_every_vocation_and_takes_its_own_level() {
+        let tables = distinct_tables();
+        let mut hero = Character::hero();
+        hero.apply_level_tables(&tables);
+        hero.levels = core::array::from_fn(|v| (v + 1) as u8);
+        hero.levels[1] = 12;
+        hero.experience = core::array::from_fn(|v| 1000 * v as u32 + 7);
+        hero.revocations = core::array::from_fn(|v| v as u8);
+        hero.skill_points = 77;
+        hero.skill_trees[1] = 5;
+        hero.hp = 3;
+        hero.mp = 2;
+        let levels = hero.levels;
+        let experience = hero.experience;
+        let revocations = hero.revocations;
+
+        hero.change_vocation(1, &tables).unwrap();
+
+        assert_eq!(hero.vocation, 1);
+        assert_eq!(hero.level(), 12, "the member's own level in the vocation");
+        assert_eq!(hero.levels, levels);
+        assert_eq!(hero.experience, experience);
+        assert_eq!(hero.revocations, revocations);
+        assert_eq!((hero.skill_points, hero.skill_trees[1]), (77, 5));
+        let stat = tables.stat(1, 12).unwrap();
+        assert_eq!(hero.stats, BaseStats::from_level(stat));
+        assert_eq!((hero.max_hp, hero.hp), (stat.max_hp, stat.max_hp));
+        assert_eq!((hero.max_mp, hero.mp), (stat.max_mp, stat.max_mp));
+        let fighter = hero.fighter(&equipment_stats(), &battle_params());
+        assert_eq!(fighter.level, 12);
+        assert_eq!(fighter.attack, i32::from(stat.strength) + 7);
+        assert_eq!(fighter.max_hp, i32::from(stat.max_hp));
+    }
+
+    /// The Abbey's refusals: the vocation already held (line 48), 0 and 13 (the list is
+    /// 1..=12), a level byte of 0 (no table row), a fallen member (line 49) and a revocation
+    /// below level 99 (`ov_003::02155ffc`).
+    #[test]
+    fn the_abbey_refuses_what_the_original_refuses() {
+        let tables = distinct_tables();
+        let mut hero = Character::hero();
+        hero.apply_level_tables(&tables);
+        assert_eq!(
+            hero.change_vocation(NOVICE_VOCATION, &tables),
+            Err(VocationError::AlreadyThatVocation)
+        );
+        assert_eq!(
+            hero.change_vocation(0, &tables),
+            Err(VocationError::UnknownVocation(0))
+        );
+        assert_eq!(
+            hero.change_vocation(13, &tables),
+            Err(VocationError::UnknownVocation(13))
+        );
+        hero.levels[2] = 0;
+        assert_eq!(
+            hero.change_vocation(2, &tables),
+            Err(VocationError::NoLevelInVocation(2))
+        );
+        hero.levels[2] = 1;
+        hero.hp = 0;
+        assert_eq!(hero.change_vocation(2, &tables), Err(VocationError::Fallen));
+        hero.hp = hero.max_hp;
+        assert_eq!(hero.revoke(&tables), Err(VocationError::NotAtMaximumLevel));
+    }
+
+    /// A revocation (`ov_003::02155e38`) touches only the vocation held: level 1, no
+    /// experience, one more mark held to ten, and the level-1 row's attributes and maxima.
+    #[test]
+    fn a_revocation_resets_the_current_vocation_only() {
+        let tables = distinct_tables();
+        let mut hero = Character::hero();
+        hero.apply_level_tables(&tables);
+        hero.levels = core::array::from_fn(|v| 5 + v as u8);
+        hero.levels[usize::from(hero.vocation)] = REVOCATION_LEVEL;
+        hero.experience = core::array::from_fn(|v| 3000 + v as u32);
+        hero.revocations = core::array::from_fn(|v| v as u8);
+        let vocation = usize::from(hero.vocation);
+        let levels = hero.levels;
+        let experience = hero.experience;
+
+        hero.revoke(&tables).unwrap();
+
+        assert_eq!(hero.vocation as usize, vocation);
+        assert_eq!(hero.levels[vocation], 1);
+        assert_eq!(hero.experience[vocation], 0);
+        assert_eq!(hero.revocations[vocation], vocation as u8 + 1);
+        for v in 0..VOCATION_COUNT {
+            if v != vocation {
+                assert_eq!(hero.levels[v], levels[v]);
+                assert_eq!(hero.experience[v], experience[v]);
+                assert_eq!(hero.revocations[v], v as u8);
+            }
+        }
+        let stat = tables.stat(hero.vocation, 1).unwrap();
+        assert_eq!(hero.stats, BaseStats::from_level(stat));
+        assert_eq!((hero.max_hp, hero.hp), (stat.max_hp, stat.max_hp));
+        assert_eq!((hero.max_mp, hero.mp), (stat.max_mp, stat.max_mp));
+        assert_eq!(hero.fighter(&equipment_stats(), &battle_params()).level, 1);
+
+        // The counter holds at ten (`cmp r0, #0xa` / `movhi r0, #0xa`).
+        hero.levels[vocation] = REVOCATION_LEVEL;
+        hero.revocations[vocation] = REVOCATION_MAX;
+        hero.revoke(&tables).unwrap();
+        assert_eq!(hero.revocations[vocation], REVOCATION_MAX);
+    }
+
+    /// A changed member round-trips through the slot: the vocation, the thirteen levels,
+    /// experiences and revocation counts and the per-vocation seed blocks (which no setter
+    /// touches) come back from a write and a reload.
+    #[test]
+    fn a_changed_vocation_round_trips_through_the_slot() {
+        use crate::state::GameState;
+        let tables = distinct_tables();
+        let mut bytes = blank_save();
+        bytes[7577] = 1; // party count
+        let at = 136;
+        bytes[at + 0x50] = NOVICE_VOCATION;
+        for v in 0..VOCATION_COUNT {
+            bytes[at + 0x02 + v] = (v + 1) as u8;
+            bytes[at + 0x0f + v] = v as u8;
+            bytes[at + 0x1c + 4 * v..at + 0x20 + 4 * v]
+                .copy_from_slice(&(1000 * v as u32 + 7).to_le_bytes());
+        }
+        bytes[at + 0x02 + 1] = 12; // the member's level in the Warrior
+        for (i, byte) in bytes[at + 0x58..at + 0x94].iter_mut().enumerate() {
+            *byte = (i as u8).wrapping_mul(13) | 1;
+        }
+        let seeds = bytes[at + 0x58..at + 0x94].to_vec();
+        let save = Save::parse(&bytes).unwrap();
+        let mut state = GameState::from_slot(&save.slot(0).unwrap()).unwrap();
+        assert_eq!(state.party.members[0].revocations[3], 3);
+        state.party.members[0].change_vocation(1, &tables).unwrap();
+
+        let mut rewritten = Save::parse(&bytes).unwrap();
+        {
+            let mut slot = rewritten.slot_mut(0).unwrap();
+            state.write_into(&mut slot).unwrap();
+            slot.seal();
+        }
+        let reloaded = GameState::from_slot(&rewritten.slot(0).unwrap()).unwrap();
+        let member = &reloaded.party.members[0];
+        assert_eq!(member.vocation, 1);
+        assert_eq!(member.level(), 12);
+        assert_eq!(
+            member.levels,
+            core::array::from_fn(|v| { if v == 1 { 12 } else { (v + 1) as u8 } })
+        );
+        assert_eq!(
+            member.experience,
+            core::array::from_fn(|v| 1000 * v as u32 + 7)
+        );
+        assert_eq!(member.revocations, core::array::from_fn(|v| v as u8));
+        assert_eq!(
+            &rewritten.as_bytes()[at + 0x58..at + 0x94],
+            seeds.as_slice(),
+            "the per-vocation seeds are untouched"
+        );
     }
 
     /// A level table whose rows grow with the level: level `i` is reached at `100 (i − 1)`,

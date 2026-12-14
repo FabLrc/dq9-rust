@@ -1620,6 +1620,83 @@ mod tests {
         assert_eq!(Save::parse(&data).unwrap().as_bytes(), &data[..]);
     }
 
+    /// The Abbey's setters touch the words they name and nothing else: a changed vocation,
+    /// the three counters of one vocation and its level/experience leave the other twelve
+    /// levels, experiences, revocation counts and the thirteen seed blocks as they were.
+    #[test]
+    fn a_vocation_edit_keeps_the_other_vocations_and_the_seeds() {
+        let mut save = Save::parse(&blank()).unwrap();
+        {
+            let mut slot = save.slot_mut(0).unwrap();
+            let mut character = slot.character_mut(0).unwrap();
+            character.set_vocation(6);
+            for v in 0..VOCATION_COUNT {
+                character.set_level(v, (v + 1) as u8).unwrap();
+                character.set_revocations(v, v as u8).unwrap();
+                character.set_experience(v, 1000 * v as u32 + 7).unwrap();
+                for s in 0..SEEDS_PER_VOCATION {
+                    character.set_seed(v, s, (100 * v + s) as u16).unwrap();
+                }
+            }
+        }
+        let before = save.slot(0).unwrap();
+        let levels: Vec<u8> = (0..VOCATION_COUNT)
+            .map(|v| before.character(0).unwrap().level(v).unwrap())
+            .collect();
+        let experience: Vec<u32> = (0..VOCATION_COUNT)
+            .map(|v| before.character(0).unwrap().experience(v).unwrap())
+            .collect();
+        let revocations: Vec<u8> = (0..VOCATION_COUNT)
+            .map(|v| before.character(0).unwrap().revocations(v).unwrap())
+            .collect();
+        let seeds: Vec<u16> = (0..VOCATION_COUNT)
+            .flat_map(|v| {
+                (0..SEEDS_PER_VOCATION)
+                    .map(move |s| before.character(0).unwrap().seed(v, s).unwrap())
+            })
+            .collect();
+        let seed_bytes = before.character(0).unwrap().bytes()
+            [SEEDS..SEEDS + SEED_STRIDE * VOCATION_COUNT]
+            .to_vec();
+
+        {
+            let mut slot = save.slot_mut(0).unwrap();
+            let mut character = slot.character_mut(0).unwrap();
+            character.set_vocation(1);
+            character.set_level(1, 42).unwrap();
+            character.set_revocations(1, 3).unwrap();
+            character.set_experience(1, 123_456).unwrap();
+        }
+        let after = save.slot(0).unwrap();
+        let character = after.character(0).unwrap();
+        assert_eq!(character.vocation(), 1);
+        assert_eq!(
+            (character.level(1), character.revocations(1)),
+            (Some(42), Some(3))
+        );
+        assert_eq!(character.experience(1), Some(123_456));
+        for v in 0..VOCATION_COUNT {
+            if v == 1 {
+                continue;
+            }
+            assert_eq!(character.level(v), Some(levels[v]));
+            assert_eq!(character.experience(v), Some(experience[v]));
+            assert_eq!(character.revocations(v), Some(revocations[v]));
+        }
+        for v in 0..VOCATION_COUNT {
+            for s in 0..SEEDS_PER_VOCATION {
+                assert_eq!(
+                    character.seed(v, s),
+                    Some(seeds[v * SEEDS_PER_VOCATION + s])
+                );
+            }
+        }
+        assert_eq!(
+            &character.bytes()[SEEDS..SEEDS + SEED_STRIDE * VOCATION_COUNT],
+            seed_bytes.as_slice()
+        );
+    }
+
     #[test]
     fn sealed_slot_is_valid_and_edits_invalidate() {
         let mut save = Save::parse(&blank()).unwrap();
