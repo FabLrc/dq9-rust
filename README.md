@@ -128,6 +128,8 @@ What works:
 - ROM-backed battle attack/damage/death/flight motions and equipped-weapon motion sets,
   with action windows waiting for the presentation; native GPU regression and an actual
   browser battle check cover lunges, returns and hiding defeated/fled models;
+- the **full party** on the battle scene: one assembled rig per member on its grid slot, each
+  playing its own motion packs and weapon set while the camera frames the member count;
 - the field menu (`I`): items with held-slot swaps and field use, equipment with a live hero
   rebuild, attributes, healing spells; the inn, shop and church screens opened by a talk
   tag, with paid services, resurrection and divination driven in the window and on the Web
@@ -146,8 +148,8 @@ Still missing:
 
 - headless runs still count scripted battles as won unless `--fight` is given, and roaming
   is disabled there to preserve the parity traces;
-- full battle action-script camera/effects and companions on the battle scene; the map screen
-  and party strips of the original's top screen;
+- full battle action-script camera/effects; the map screen and party strips of the original's
+  top screen;
 - comparison with the original over the whole route (the continuous route itself runs in the
   browser, in Edge and on the hosted page, to event 2750; the ±2-step tick offsets of the hosted
   run are unmodelled; see [`docs/status.md`](docs/status.md)).
@@ -157,13 +159,17 @@ Status, limits and evidence: [`docs/status.md`](docs/status.md); plan and milest
 
 ## Quick start
 
-You only need Rust (via [rustup](https://rustup.rs); `rust-toolchain.toml` pins the version) and
-your own ROM. Ghidra, melonDS and the other reverse-engineering tools are optional.
+You need Rust (via [rustup](https://rustup.rs); `rust-toolchain.toml` pins the version) and
+your own ROM. On Debian/Ubuntu the audio crate also needs the ALSA headers
+(`sudo apt-get install -y libasound2-dev`, as CI installs them). Ghidra, melonDS and the
+other reverse-engineering tools are optional.
+
+Put the European ROM (`YDQP01`) in `rom/`, or point `DQ9_ROM` at its absolute path, then:
 
 ```sh
-cargo run -p dq9-app --release -- --new-game   # play from the opening
 cargo dq9re info                               # check the ROM
 cargo test --workspace                         # tests (ROM-based ones skip without a ROM)
+cargo run -p dq9-app --release -- --new-game   # play from the opening (needs a window)
 ```
 
 ## Repository layout
@@ -190,7 +196,8 @@ at the repository root, or given with `--rom <path>` / `DQ9_ROM`.
 
 Requirements: Rust via rustup (version pinned by `rust-toolchain.toml`, `wasm32-unknown-unknown`
 target included). On Windows, host `x86_64-pc-windows-gnu` with MinGW-w64 (WinLibs) in the
-`PATH`. The scripts are PowerShell; on macOS and Linux run them with
+`PATH`. On Debian/Ubuntu, the audio crate needs the ALSA headers (`libasound2-dev`), as the
+CI's `apt` step installs. The scripts are PowerShell; on macOS and Linux run them with
 [`pwsh`](https://learn.microsoft.com/powershell/scripting/install/installing-powershell) (CI
 does so on Linux). The reverse-engineering tool installer is Windows-only.
 
