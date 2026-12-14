@@ -26,7 +26,7 @@ the ending credits roll, the real `<QES>`/`<EXC>` balloon lines and the save-loa
 Confession screen's three DS-measured defects, the next shop (Stornway's weapon shop, `shop 0`), a refreshed
 unknown-marker index, Zoom (`92e3b44`), the quests/accolades tables and Quest List (`d2b0d7b`), the
 bestiary and Battle Records (`fb3be4f`), the alchemy recipe flow and Alchenomicon (`ba6a1a7`), the grotto
-generator (`8052ed3`), the DS capture of the real balloon line (`daf8526`), the battle
+generator (`8052ed3`), the five battle statuses (`81801b6`), the DS capture of the real balloon line (`daf8526`), the battle
 exit/fled oracle capture (`9bed13a`), the `02163c80` wipe-test rule (`9f62c4d`), native 554's text-blip
 voice (`ec28116`), the REA/Linux raw-ARM notes, and the NitroSDK classification.
 **Model policy: DeepSeek only** (user decision 2026-12-13; no Anthropic models).
@@ -36,7 +36,7 @@ voice (`ec28116`), the REA/Linux raw-ARM notes, and the NitroSDK classification.
 | Area | Batches (commit) |
 |---|---|
 | Title, creation, saving | title 7ab28ae; creation b13104c + e834c4f; suspend 4f084cb + 0752ab0 + 8e357ae; appearance 33694a6 |
-| Battle | `v4-` needle a1e5755, metal 025228f, family d2893c1, buff 71022a0, tension 34d7123, psyche 3971480, gone targets 4e6d99d; damage handlers 2d83815; party tactics fede384; companions ed9b711; needle rider 20 c84e220; weapon element 92c305d; combo refutation 093cc4c; action 0x61 ed124cf; reach 8 9113d48; status write-back d3b6b1b |
+| Battle | `v4-` needle a1e5755, metal 025228f, family d2893c1, buff 71022a0, tension 34d7123, psyche 3971480, gone targets 4e6d99d; damage handlers 2d83815; party tactics fede384; companions ed9b711; needle rider 20 c84e220; weapon element 92c305d; combo refutation 093cc4c; action 0x61 ed124cf; reach 8 9113d48; status write-back d3b6b1b; statuses 81801b6 |
 | J5 field and screens | skill points 470483b + 41bbe75; bank 82e4328; talk pivot e21e6b6; map modes ab3a666; map tab e23ef37; map dots c8abaf0; shop 0 e518b7b; airborne follower 89bd056; formation core 2540e85; vocations 84a8a1c + tag 5a7cab1 + gates f309aa2; Quester's Rest 8b19b44; loader mode 87874ec; shop oracle c8b384d; formation wiring 97a49a2; zoom 92e3b44; quests d2b0d7b; records fb3be4f; alchemy ba6a1a7; grottoes 8052ed3 |
 | Render and Web | hero palettes f52f85f; creation preview a8d17c9; hosted title pass 1ec77a3; favicon 71569ec; accessibility 29e0958; Time select 0e94441; live-region announcements ef020aa; credits roll e33d665 |
 | Tooling, CI, docs | `dq9re` gate 0b64d85; cargo-deny ce9422d; macOS job 6c3c89e; docs gate aab4b46; quick start e2d7c16; test stop bf8888e; unknown index 6ffdfe4 + refresh 97bfe4a; DS Confession ef87de5; devcontainer ed23831; map dots bbad32b; REA/Linux 36a7c4e; trigger/stb ch.2 f209d6d; church jingle 4be116b; real balloons f2f0954 + DS capture daf8526; native 554 ec28116; encounter oracle 9bed13a; escape rule 9f62c4d |
@@ -47,7 +47,9 @@ voice (`ec28116`), the REA/Linux raw-ARM notes, and the NitroSDK classification.
   uploaded bytes; the DS's story-word refresh and codes 4/6/7 are not modelled.
 - **Creation**: the preview page and the five size presets are modelled (`a8d17c9`); page 9, the `0xd95`
   mode, the original page-10 view vectors and the keyboard's second glyph page stay open.
-- **Battle**: B13 (tension at 100) is not portable; reach 8 is modelled (Egg On 168/330, action `0xDB`),
+- **Battle**: B13 (tension at 100) is not portable; sleep, paralysis, confusion, poison/envenomation and
+  lost turns are modelled (`81801b6`), while rider-based added effects on kinds 1/3/4/5/9, weapon/equipment
+  added effects, cure-all/resurrection kinds and poison write-back to the party record stay open. Reach 8 is modelled (Egg On 168/330, action `0xDB`),
   but the ROM's Egg On users are all AI mode 2, refused upstream, so its AI arm is unit-pinned; reaches 6
   and 7 remain unmodelled. The acting-unit redirect is unreachable; the 66 damage handlers are inventoried
   but refused; the six tactics are modelled
