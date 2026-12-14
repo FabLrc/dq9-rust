@@ -74,9 +74,10 @@ holds the screen state: `+0x9c1` = mode, `+0x9c2` = load step, `+0x9c3` = active
 
 Mode 0 (`func_02021578`, `minimap.gp2` + `obj_mm.pac`) is the field's own screen: it is the
 only one of the five that loads the party panel pack, and the map the field shows is the
-`.obg` picture of `minimap.gp2` (format in the wiki's *Mini-Map* note). **[hypothesis]** that
-the field picks mode 0 rather than 1/3; the mode setter's callers are reached through the
-field task's indirect calls and were not resolved.
+`.obg` picture of `minimap.gp2` (format in the wiki's *Mini-Map* note). The field passes loader 0
+at both entries (`ov_017::021941fc` at `0x0219438c`, `Field_EnterMap` at `0x0219f604`), so its
+kind-2 maps run the mode-0 loader and draw mode 0; the kind-2 dispatch is `0x020dc214`
+(`re/minimap.md` § 4.2).
 
 | Element | Purpose | Draw / data | Layout (screen pixels) | State read | Confidence |
 |---|---|---|---|---|---|
@@ -255,8 +256,9 @@ Ghidra queries (cache under `build/ghidra-cache/`): `decomp ov_017::021b1564`,
 - Which element draws the floor badge and the "X Menu" text/hand (asset and function). The
   area tab is read: `0x0202428c`, cells `0x18`-`0x1a` of `obj_mm.pac`, palette 8 (`re/minimap.md`
   § 3.2). The draw mode is read (`0x02021578`: kind 0 → mode 3, kind 7 → mode 1, otherwise
-  mode 0; `re/minimap.md` § 4.2); whether the field's areas always take the mode-0 loader stays
-  the previous **[hypothesis]**. Modes 1 and 3 are read and modelled in `map_screen::View`
+  mode 0; `re/minimap.md` § 4.2); the field's two entries pass loader 0, so its areas take the
+  mode-0 loader; only the kind-`0x43` treasure-map task or a kind-0 map with a grotto
+  substitutes another loader. Modes 1 and 3 are read and modelled in `map_screen::View`
   (`re/minimap.md` § 4.3); `app/draw.rs` draws kinds 0 and 7 through it.
 - The **colour** of the party's dots: the cell and the banks are read — cell 5 of
   `obj_mm.pac` (one 8×8 part, tile 320), OAM start `0x58 + slot`, palette bank `4 + slot`
