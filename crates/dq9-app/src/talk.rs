@@ -93,8 +93,8 @@ fn sprite_image(rom: &Rom, path: &str) -> Result<Image> {
 
 /// The first frame of a field sprite's sheet (`data/bin/icon.nsarc`, by its field id):
 /// `ev_mark` and `field_qu` for the two balloons. `func_020675fc` draws the animated sprite
-/// with `SPRSprite::DrawAnimatedNoRotation(sprite, 1)`; the first frame is what the port
-/// shows **[hypothesis: the sheets of the balloons have a single frame]**.
+/// with `SPRSprite::DrawAnimatedNoRotation(sprite, 1)`; the two sheets have a single frame
+/// each (`build/evidence/dialogue-real-balloon/balloon-sheets.txt`), so frame 0 is all there is.
 fn field_sprite_image(rom: &[u8], id: i32) -> Result<Image> {
     let name =
         crate::event::scan::field_sprite(id).with_context(|| format!("no field sprite {id}"))?;
@@ -1811,7 +1811,7 @@ mod balloon_tests {
     use glam::Vec3;
 
     use super::turn_tests::script;
-    use super::{FieldView, SCREEN, Talk};
+    use super::{Button, FieldView, SCREEN, Talk};
 
     /// The partner of [`Talkable::id`] 7, its feet at `position` (`fx32`).
     fn partner(position: [i32; 3]) -> Talkable {
@@ -2293,6 +2293,285 @@ mod balloon_tests {
                 && (bounds[2] + 1) as f32 <= x + w
                 && (bounds[3] + 1) as f32 <= y + h,
             "the enhanced sheet {bounds:?} in its quad {quad:?}"
+        );
+    }
+
+    /// Writes one capture into `DQ9_EVIDENCE_DIR`, the test's evidence hook.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_png(
+        dir: Option<&std::path::Path>,
+        name: &str,
+        pixels: &[u8],
+        (width, height): (u32, u32),
+    ) {
+        let Some(dir) = dir else { return };
+        std::fs::create_dir_all(dir).unwrap();
+        let file = std::fs::File::create(dir.join(name)).unwrap();
+        let mut encoder = png::Encoder::new(file, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(pixels)
+            .unwrap();
+    }
+
+    /// Steps the window, pressing the key at each page, until a balloon code raises one.
+    /// `MsgWin_PollWaitKey`: a page waits for the key; the tag comes on a later page.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn play_to_balloon(talk: &mut Talk) {
+        for _ in 0..4000 {
+            if talk.balloon.is_some() {
+                return;
+            }
+            if talk
+                .active
+                .as_ref()
+                .is_some_and(|dialogue| dialogue.waiting())
+            {
+                talk.press(Button::Confirm);
+            }
+            talk.step();
+        }
+        panic!("the balloon tag was not reached");
+    }
+
+    /// Renders the window with the raised balloon over `npc`, the same window one step before
+    /// it (the sheet is the only difference), then its last tick and the cleared frame 60
+    /// steps later. Captures go to [`DQ9_EVIDENCE_DIR`].
+    #[cfg(not(target_arch = "wasm32"))]
+    fn capture_held_balloon(
+        talk: &mut Talk,
+        npcs: &[Talkable],
+        npc: u16,
+        evidence: Option<&std::path::Path>,
+        prefix: &str,
+    ) {
+        let feet = npcs.iter().find(|n| n.id == npc).unwrap().position;
+        let world = Vec3::new(
+            feet[0] as f32 / 4096.0,
+            feet[1] as f32 / 4096.0,
+            feet[2] as f32 / 4096.0,
+        );
+        let mut cam = camera();
+        cam.target = world;
+        talk.set_view(&cam, false);
+        let (device, queue) = gpu();
+        // 20 steps of the page's text under the sheet (the code precedes every glyph).
+        play(talk, 20);
+        assert_eq!(talk.balloon.map(|b| b.ticks), Some(40));
+        let with = render(talk, &device, &queue, (256, 192), false);
+        save_png(evidence, &format!("{prefix}.png"), &with, (256, 192));
+        let held = talk.balloon.take();
+        let without = render(talk, &device, &queue, (256, 192), false);
+        talk.balloon = held;
+        assert_ne!(with, without, "the sheet is drawn over NPC {npc}");
+        // 39 more steps: the last tick still draws (`func_02065758` clears at zero).
+        play(talk, 39);
+        assert_eq!(talk.balloon.map(|b| b.ticks), Some(1));
+        let last = render(talk, &device, &queue, (256, 192), false);
+        save_png(
+            evidence,
+            &format!("{prefix}-last-tick.png"),
+            &last,
+            (256, 192),
+        );
+        play(talk, 1);
+        assert_eq!(talk.balloon, None, "cleared at the 60th step");
+        assert_eq!(talk.balloon_quad(talk.view.unwrap(), SCREEN), None);
+        let after = render(talk, &device, &queue, (256, 192), false);
+        save_png(
+            evidence,
+            &format!("{prefix}-after-60.png"),
+            &after,
+            (256, 192),
+        );
+    }
+
+    /// The real line of `build/evidence/dialogue-real-balloon/`: `R01Q0/099_en.bin` record 24
+    /// (Pavo, NPC 99 of the Stornway inn), chosen at 19.2.1 beside the counter (outside talk
+    /// zone 80) once the map's trigger forces context 222 (`0x3f(99, flag 161 clear)`,
+    /// `0x24(hero alive)`). Its `<QES>` sits on the second page, after `<WIN_OFF>`: the `?` is
+    /// drawn over Pavo at his map position and held exactly 60 steps (the synthetic capture's
+    /// timer, on a real line).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_real_line_carries_the_question_over_pavo() {
+        let Some(rom) = testrom::load() else { return };
+        let story = dq9_formats::cast::Story {
+            chapter: 19,
+            step: 2,
+            substep: 1,
+            daytime: true,
+            ..Default::default()
+        };
+        let mut loaded = crate::load::load_party(
+            rom,
+            "R01M01",
+            0,
+            &story,
+            None,
+            None,
+            &dq9_formats::hero::HeroLook::new_game(),
+            &[],
+        )
+        .expect("loading R01M01");
+        let mut state = dq9_core::field::initial_state(&story);
+        // This test builds the map preview's state (no save), so it seeds the live hero the
+        // original's `Chara_Get` always has; a save-loaded start gets the same character table
+        // from `load::trigger_state` (`load::saved_party_tests`).
+        state.characters.insert(
+            0,
+            dq9_core::trigger::Member {
+                hp: 1,
+                ..Default::default()
+            },
+        );
+        // Beside the counter, outside the talk zone 80 but within the 1.5 reach: the free
+        // partner route `Talk_NearestNpc` takes for a kind-0 NPC. In the zone the map's other
+        // rule forces context 218 (`dq9re talk --in-zone`), an empty line without the `<QES>`.
+        let hero = Vec3::new(3.12, 0.1, -1.78);
+        state.zones = dq9_core::talk::zones_containing(&loaded.npcs, hero);
+        let target = dq9_core::talk::nearest(&loaded.npcs, hero, std::f32::consts::FRAC_PI_2)
+            .expect("Pavo is within reach");
+        assert_eq!((target.npc, target.context), (99, 0));
+        let mut context = None;
+        if let dq9_core::field::TalkTrigger::Fired(events) =
+            loaded.field.talk(target.npc, target.context, &mut state)
+        {
+            for event in events {
+                if let dq9_core::field::Event::Request(dq9_core::trigger::Request::Talk {
+                    npc: 99,
+                    context: c,
+                }) = event
+                {
+                    context = Some(c);
+                }
+            }
+        }
+        assert_eq!(
+            context,
+            Some(222),
+            "the R01 trigger forces Pavo's first meeting"
+        );
+        let mut talk = Talk::default();
+        talk.set_rom(rom);
+        talk.enter_map(loaded.npcs.clone(), &mut state.talk_counts);
+        talk.start(rom, "R01M01", &mut state, 99, 222)
+            .expect("record 24 of R01Q0/099_en.bin speaks");
+        // Page 1 is `*: ............`; the `<QES>` is the second code of page 2.
+        play_to_balloon(&mut talk);
+        let balloon = talk.balloon.expect("the <QES>");
+        assert_eq!(balloon.kind, BalloonKind::Question);
+        assert_eq!(balloon.ticks, 60);
+        let evidence = std::env::var_os("DQ9_EVIDENCE_DIR").map(std::path::PathBuf::from);
+        capture_held_balloon(&mut talk, &loaded.npcs, 99, evidence.as_deref(), "pavo-qes");
+        // The two sheets' own animation, for the doc's bound on `SPRSprite::DrawAnimatedNoRotation`.
+        if let Some(dir) = evidence.as_deref() {
+            let mut sheet = String::new();
+            for id in super::BALLOON_SPRITES {
+                let name = crate::event::scan::field_sprite(id).unwrap();
+                let bytes = crate::event::scan::field_sprite_bytes(rom, id).unwrap();
+                let sprite = dq9_formats::spr::Sprite::parse(&bytes).unwrap();
+                let animations: Vec<_> = sprite
+                    .animations
+                    .iter()
+                    .map(|animation| {
+                        (
+                            String::from_utf8_lossy(animation.name).to_string(),
+                            animation
+                                .steps
+                                .iter()
+                                .map(|step| (step.frame, step.duration))
+                                .collect::<Vec<_>>(),
+                        )
+                    })
+                    .collect();
+                sheet.push_str(&format!(
+                    "{name}: {} frame(s), animations {animations:?}\n",
+                    sprite.frames.len()
+                ));
+            }
+            std::fs::write(dir.join("balloon-sheets.txt"), sheet).unwrap();
+        }
+    }
+
+    /// The `<EXC>` counterpart: `M11Q0/061_en.bin` record 3 (Bumbles, NPC 61 of `M11M05`),
+    /// chosen at 19.2.1 while quest 62 is in state 1 (the demo save's nibble). With the quest
+    /// log not full, no map rule matches and the free partner gives context 0 (record 3, slot
+    /// 0); a full log gives context 198 (record 2), which carries the same `<EXC>` after its
+    /// own pages. The `!` is drawn over Bumbles and held 60 steps.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_real_line_carries_the_exclamation_over_bumbles() {
+        let Some(rom) = testrom::load() else { return };
+        let story = dq9_formats::cast::Story {
+            chapter: 19,
+            step: 2,
+            substep: 1,
+            daytime: true,
+            ..Default::default()
+        };
+        let mut loaded = crate::load::load_party(
+            rom,
+            "M11M05",
+            0,
+            &story,
+            None,
+            None,
+            &dq9_formats::hero::HeroLook::new_game(),
+            &[],
+        )
+        .expect("loading M11M05");
+        let mut state = dq9_core::field::initial_state(&story);
+        state.quests.insert(62, 1);
+        state.characters.insert(
+            0,
+            dq9_core::trigger::Member {
+                hp: 1,
+                ..Default::default()
+            },
+        );
+        // In front of Bumbles (0.80, 0.11), outside any zone: the free partner context 0.
+        let hero = Vec3::new(0.8, 0.1, 1.6);
+        state.zones = dq9_core::talk::zones_containing(&loaded.npcs, hero);
+        let target = dq9_core::talk::nearest(&loaded.npcs, hero, std::f32::consts::PI)
+            .expect("Bumbles is within reach");
+        assert_eq!((target.npc, target.context), (61, 0));
+        let mut context = None;
+        if let dq9_core::field::TalkTrigger::Fired(events) =
+            loaded.field.talk(target.npc, target.context, &mut state)
+        {
+            for event in events {
+                if let dq9_core::field::Event::Request(dq9_core::trigger::Request::Talk {
+                    npc: 61,
+                    context: c,
+                }) = event
+                {
+                    context = Some(c);
+                }
+            }
+        }
+        // `0x57(1)` (the log full) is the only rule for quest 62 state 1; otherwise the
+        // conversation uses the free partner's 0 (`Talk::begin`).
+        let context = context.unwrap_or(0);
+        let mut talk = Talk::default();
+        talk.set_rom(rom);
+        talk.enter_map(loaded.npcs.clone(), &mut state.talk_counts);
+        talk.start(rom, "M11M05", &mut state, 61, context)
+            .expect("Bumbles speaks");
+        play_to_balloon(&mut talk);
+        let balloon = talk.balloon.expect("the <EXC>");
+        assert_eq!(balloon.kind, BalloonKind::Exclamation);
+        assert_eq!(balloon.ticks, 60);
+        let evidence = std::env::var_os("DQ9_EVIDENCE_DIR").map(std::path::PathBuf::from);
+        capture_held_balloon(
+            &mut talk,
+            &loaded.npcs,
+            61,
+            evidence.as_deref(),
+            "bumbles-exc",
         );
     }
 }

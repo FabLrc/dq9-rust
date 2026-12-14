@@ -114,6 +114,7 @@ pub fn trigger_state(
         return dq9_core::field::initial_state(story);
     };
     let mut state = dq9_core::field::saved_state(game);
+    seed_party(&mut state, &game.party);
     if !story.daytime {
         state.time_of_day = 0;
     }
@@ -129,6 +130,44 @@ pub fn trigger_state(
         }
     }
     state
+}
+
+/// The character table the trigger conditions read (`Chara_Get`, `docs/re/trigger.md`): the
+/// saved party into [`dq9_core::trigger::State::party`] and `characters`, keyed by the save's
+/// member-object id (`Party::order`). Without it the save-loaded world reads character 0 as
+/// absent, so 0x24 always answers "hero down" and 0x31/0x32/0x50/0x56 see no member.
+fn seed_party(state: &mut dq9_core::trigger::State, party: &dq9_core::party::Party) {
+    let members: Vec<_> = party.members.iter().map(trigger_member).collect();
+    for (slot, member) in members.iter().enumerate() {
+        let id = party.order.get(slot).copied().unwrap_or(slot as u8);
+        state.characters.insert(usize::from(id), *member);
+    }
+    state.party = members;
+}
+
+/// One save member as the trigger conditions read it: current HP (`Character.hp`, the record's
+/// `+0x154` field 7), vocation, levels and the live down bit (`+0x130` bit 0, `Status`); the
+/// worn armour, legwear and footwear fill the first three equipment slots as the new-game
+/// path seeds them (`app/flow.rs`), the rest of the unknown attributes stay 0.
+fn trigger_member(character: &dq9_core::party::Character) -> dq9_core::trigger::Member {
+    let mut member = dq9_core::trigger::Member {
+        vocation: character.vocation,
+        levels: character.levels.map(u16::from),
+        hp: character.hp,
+        status_bit0: character.status.is_down(),
+        ..Default::default()
+    };
+    for (slot, item) in [
+        character.look.armour,
+        character.look.legwear,
+        character.look.footwear,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        member.slots[slot] = item.unwrap_or(0);
+    }
+    member
 }
 
 /// Cast settings for the destination room's track (`FUN_02064ba8`).
@@ -531,4 +570,204 @@ pub fn reload_cast(
         .with_context(|| format!("rebuilding the cast of {code}"))?;
     talkables(&rom, id, code.as_bytes(), story)
         .with_context(|| format!("reading the cast of {code}"))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod saved_party_tests {
+    use super::*;
+    use dq9_core::field::{Event, TalkTrigger};
+    use dq9_core::talk;
+    use dq9_core::trigger::Request;
+    use dq9_formats::Gpc2;
+    use dq9_formats::dialogue::{self, Session, TalkState};
+    use dq9_formats::save::{FILE_SIZE, MAGIC, NO_ITEM};
+    use glam::Vec3;
+
+    /// A normal save at story 19.2.1 with one alive hero (75 of 100 HP) and no flags: the demo
+    /// save's state without the cartridge (`build/melonds/dq9.sav` is not in the repository).
+    fn save_bytes() -> Vec<u8> {
+        let mut data = vec![0u8; FILE_SIZE];
+        data[..MAGIC.len()].copy_from_slice(MAGIC);
+        data[21] = 1;
+        let mut save = Save::parse(&data).unwrap();
+        {
+            let mut slot = save.slot_mut(0).unwrap();
+            slot.set_area(109);
+            slot.set_chapter(19);
+            slot.set_scenario_step(2);
+            slot.set_scenario_substep(1);
+            slot.set_party_count(1);
+            slot.set_party_order(&[0]);
+            {
+                let mut flags = slot.event_flags_mut();
+                let mut track = flags.track_mut(0).unwrap();
+                track.set_chapter(19);
+                track.set_step(2);
+                track.set_substep(1);
+            }
+            let mut hero = slot.character_mut(0).unwrap();
+            hero.set_vocation(6);
+            hero.set_level(6, 42).unwrap();
+            hero.set_max_hp(100);
+            hero.set_hp(75);
+            slot.set_held_items(0, &[NO_ITEM; 8]).unwrap();
+            slot.seal();
+        }
+        save.mirror_normal_slot();
+        save.as_bytes().to_vec()
+    }
+
+    fn game() -> GameState {
+        GameState::from_save(&Save::parse(&save_bytes()).unwrap()).unwrap()
+    }
+
+    fn story() -> Story {
+        Story {
+            chapter: 19,
+            step: 2,
+            substep: 1,
+            daytime: true,
+            ..Story::default()
+        }
+    }
+
+    /// `Talk_SelectLine` for the state, as `Talk::start` calls it: the chosen record of the
+    /// NPC's chapter-letter archive.
+    fn chosen(
+        rom: &[u8],
+        map: &str,
+        npc: u16,
+        context: u16,
+        state: &dq9_core::trigger::State,
+    ) -> Option<usize> {
+        let rom = Rom::parse(rom).unwrap();
+        let track = &state.tracks[state.track];
+        let letter = b"ABCDEFGHIJSTKLMNOPQ"[usize::from(track.chapter) - 1] as char;
+        let archive = format!("data/scenario/{}{}0.gp2", &map[..3], letter);
+        let data = rom.file_by_path(&archive).unwrap();
+        let archive = Gpc2::parse(data).unwrap();
+        let member = archive.find(&format!("{npc:03}_en.bin"))?;
+        let bytes = archive.member(member).unwrap();
+        let table = Table::parse(&bytes).unwrap();
+        let lines = dialogue::parse(&table).unwrap();
+        let quests = |q: i32| state.quests.get(&q).copied().unwrap_or(0);
+        let talk_state = TalkState {
+            step: i32::from(track.step),
+            substep: i32::from(track.substep),
+            context: i32::from(context),
+            talk_count: state.talk_counts.get(npc),
+            daytime: state.time_of_day != 0,
+            session: Session {
+                hero_alive: true,
+                ..Session::default()
+            },
+            quest: &quests,
+        };
+        dialogue::select(&lines, &talk_state)
+    }
+
+    /// `Talk_Start`'s event 0 with the free partner's context 0: the context a `0x76` action
+    /// forces, or 0 with no trigger.
+    fn talk_context(
+        field: &mut Field,
+        npc: u16,
+        state: &mut dq9_core::trigger::State,
+    ) -> Option<u16> {
+        match field.talk(npc, 0, state) {
+            TalkTrigger::NoTrigger => Some(0),
+            TalkTrigger::Unsupported(_) => None,
+            TalkTrigger::Fired(events) => events.iter().find_map(|event| match event {
+                Event::Request(Request::Talk { npc: n, context }) if *n == npc => Some(*context),
+                _ => None,
+            }),
+        }
+    }
+
+    /// The trigger world's character table: the saved party's HP, vocation, levels and live
+    /// down bit, the fields conditions 0x24, 0x31, 0x32/0x52, 0x50 and 0x56 read.
+    #[test]
+    fn a_saved_party_seeds_the_trigger_world() {
+        let game = game();
+        let state = trigger_state(Some(&game), &story(), [None; 3]);
+        assert_eq!(state.party.len(), 1);
+        let hero = state.characters.get(&0).expect("the hero is character 0");
+        assert_eq!(hero.hp, 75);
+        assert_eq!(hero.vocation, 6);
+        assert_eq!(hero.levels[6], 42);
+        assert!(!hero.status_bit0, "the demo save's hero is standing");
+
+        let mut down = game;
+        down.party.members[0].status.set_down(true);
+        let state = trigger_state(Some(&down), &story(), [None; 3]);
+        assert!(
+            state.characters[&0].status_bit0,
+            "the live down bit is carried"
+        );
+        down.party.members[0].hp = 0;
+        let state = trigger_state(Some(&down), &story(), [None; 3]);
+        assert_eq!(state.characters[&0].hp, 0, "0x24 reads the character's HP");
+    }
+
+    /// The production path at 19.2.1: a save-loaded `trigger_state` plus `Talk::start` reaches
+    /// `R01Q0/099_en.bin` record 24 (Pavo, talk zone 80, `0x3f` + `0x24(0)` -> context 222);
+    /// a downed hero turns the same talk into record 21 (context 221, the `0x24(1)` rule).
+    #[test]
+    fn a_saved_hero_reaches_pavos_record_24_and_a_down_hero_record_21() {
+        let Some(rom) = testrom::load() else { return };
+        let game = game();
+        let story = story();
+        let mut state = trigger_state(Some(&game), &story, [None; 3]);
+        let mut loaded = load_party(
+            rom,
+            "R01M01",
+            0,
+            &story,
+            None,
+            Some(&game),
+            &HeroLook::new_game(),
+            &[],
+        )
+        .unwrap();
+        // Beside the counter, outside the talk zone 80 but within the 1.5 reach.
+        let hero = Vec3::new(3.12, 0.1, -1.78);
+        state.zones = talk::zones_containing(&loaded.npcs, hero);
+        let target = talk::nearest(&loaded.npcs, hero, std::f32::consts::FRAC_PI_2).unwrap();
+        assert_eq!((target.npc, target.context), (99, 0));
+        let context = talk_context(&mut loaded.field, target.npc, &mut state);
+        assert_eq!(
+            context,
+            Some(222),
+            "the R01 trigger forces the first meeting"
+        );
+        assert_eq!(chosen(rom, "R01M01", 99, 222, &state), Some(24));
+        let mut window = crate::talk::Talk::default();
+        window.set_rom(rom);
+        window.enter_map(loaded.npcs.clone(), &mut state.talk_counts);
+        window
+            .start(rom, "R01M01", &mut state, 99, 222)
+            .expect("record 24 opens");
+        assert!(window.is_active(), "the production window shows record 24");
+
+        let mut down = game;
+        down.party.members[0].hp = 0;
+        down.party.members[0].status.set_down(true);
+        let mut state = trigger_state(Some(&down), &story, [None; 3]);
+        let mut loaded = load_party(
+            rom,
+            "R01M01",
+            0,
+            &story,
+            None,
+            Some(&down),
+            &HeroLook::new_game(),
+            &[],
+        )
+        .unwrap();
+        state.zones = talk::zones_containing(&loaded.npcs, hero);
+        let target = talk::nearest(&loaded.npcs, hero, std::f32::consts::FRAC_PI_2).unwrap();
+        assert_eq!(target.npc, 99);
+        let context = talk_context(&mut loaded.field, target.npc, &mut state);
+        assert_eq!(context, Some(221), "the hero-down rule takes the talk");
+        assert_eq!(chosen(rom, "R01M01", 99, 221, &state), Some(21));
+    }
 }

@@ -417,40 +417,90 @@ sits on the second page), and in the application
 `a_closed_window_freezes_the_balloon_and_the_next_message_clears_it`, and the page break it
 keeps (`a_page_break_keeps_the_balloon`), plus
 `the_balloon_sits_at_the_offset_from_the_partners_projection` (a synthetic camera: centre
-`(116, 33)`, a camera axis 1 unit off a point at 10 units, the 960×540 canvas) and
-`the_drawn_sheet_is_the_one_of_its_tag` (the two sheets' rects from the ROM).
+`(116, 33)`, a camera axis 1 unit off a point at 10 units, the 960×540 canvas),
+`the_drawn_sheet_is_the_one_of_its_tag` (the two sheets' rects from the ROM), and the two real
+lines `a_real_line_carries_the_question_over_pavo` (`R01Q0/099_en.bin` record 24) and
+`a_real_line_carries_the_exclamation_over_bumbles` (`M11Q0/061_en.bin` record 3), which capture
+the sheets and the 60-step hold (`DQ9_EVIDENCE_DIR`), and the save path's
+`a_saved_party_seeds_the_trigger_world` / `a_saved_hero_reaches_pavos_record_24_and_a_down_hero_record_21`
+(the trigger world's character table, record 24/context 222 standing and record 21/221 down).
 
-**[Hypothesis]**, not read from a capture: the 60 ticks are counted one per 60 Hz step (the
-original counts `GetTickCount` deltas and 2 per 30 Hz update in the window); only the sheets'
-first frame is drawn
-(`SPRSprite` animates them); both tags leading keeps `<EXC>` (not in the text: 1 leading
-`<EXC>`, 0 `<QES>`). The offset is the sheet's corner as the code sets its draw position
-(`0x020675fc` adds `−12, −62` to the projected point), not verified pixel by pixel.
-**[Deviation]** the projected point is the partner's map placement
-(`Talkable::position` ÷ 4096), where the original reads the character's current position
-(`func_020406f8`): an NPC a script moves during the conversation would keep its balloon on the
-placement, and a talk to a moved NPC has not been captured.
+**Measured on the two real lines** (`build/evidence/dialogue-real-balloon/`): the balloon
+drops one tick per fixed 60 Hz step and clears at 60 (raised with 60, 59 steps later 1, the
+60th clears it). The original counts `+0x1959` down by the `GetTickCount` delta, and the
+field's window updates every second frame with 2 ticks: 60 ticks = 30 updates = 60 frames = 1 s,
+the same second the port counts. The two sheets (`ev_mark.spr`, `field_qu.spr`) have **one
+frame** each and a single-step `"spr"` animation (`balloon-sheets.txt` `dfd0c5bc8207`):
+`SPRSprite::DrawAnimatedNoRotation` has nothing to animate, so "the first frame only" is the
+sheet's whole content, not a port deviation. **[Hypothesis]** both tags leading keeps `<EXC>`
+(not in the text: 1 leading `<EXC>`, 0 `<QES>`). The offset is the sheet's corner as the code
+sets its draw position (`0x020675fc` adds `−12, −62` to the projected point), not verified
+pixel by pixel against the DS. **[Deviation]** the projected point is the partner's map
+placement (`Talkable::position` ÷ 4096), where the original reads the character's current
+position (`func_020406f8`): an NPC a script moves during the conversation would keep its balloon
+on the placement, and a talk to a moved NPC has not been captured.
 
-**No reachable real line in the prologue or chapter 2** carries either tag over a speaker that
-the map's cast has: the search (`build/evidence/v3-balloons/text-search.txt`) counts the 312
-`<EXC>` and 51 `<QES>` of the English tables and lists every tagged member of each NPC talk
-archive. The prologue and chapter 2 candidates all fail one way or another: `M01A0`/`M01B0`
-`102_en.bin#4` (quest 80) names an NPC M01's cast never places; `X01A0` `119_en.bin#1` needs
-story step 4 and a talk context of exactly 192/193, while NPC 119 of `X01M06` has no talk zone
-and the room's only trigger is an arrival (`dq9re talk … --step 4 --zone 192` does choose it,
-`--zone 0` chooses record 0, so the line is unreachable from the field); `C01*`
-`133_en.bin#8` (the princess) and `030_en.bin` are not in C01's casts; `D01*` `103_en.bin` sits
-in the Hexagon, which places no NPC at chapter 2; `M02B0` `018_en.bin#2/#4` needs quest 106
-state 2 with a context of 197..200 and NPC 18 is not in M02's cast either. Every `<QES>` of the
-NPC tables falls in a chapter C or later archive (`R01C0`..`R04Q0`, `S14Q0`, `H14Q0`); none in a
-`*A0`/`*B0` one. A capture of the balloon is therefore synthetic:
-`balloon_tests::a_capture_shows_the_balloon_for_sixty_steps_and_nothing_after` renders the
-`<EXC>` and `<QES>` windows over a synthetic camera (`DQ9_EVIDENCE_DIR`):
-`balloon-exclamation.png`, `balloon-question.png` and `balloon-after-sixty-steps.png`, the last
-identical to the same window without the sheet, 60 steps after it was raised, and
-`balloon-enhanced.png`, the `?` in the enhanced HUD's 960×540 canvas (the sheet stays where the
-field projects the speaker, while the window is moved to the bottom left). A real capture in
-the window stays open until a save reaches a chapter C map or a forced talk context.
+**A real line at the demo save's story (19.2.1).** The complete inventory is the v3 search's
+(`build/evidence/v3-balloons/text-search.txt`: 312 `<EXC>` and 51 `<QES>`, 1 and 0 leading);
+at the prologue and chapter 2 none of them is reachable (that file's candidate-by-candidate
+check). At 19.2.1 (chapter letter Q) the demo save (`build/melonds/dq9.sav`, 98:32:44,
+`C01M09`) has global flags 161 and 162 **clear** (`slot+11584+0x8c+0x14` = `0x09`,
+`save-flags.txt` `867a5d3a08e6`), and two lines over a cast NPC are reachable:
+
+- **`<QES>`, `R01Q0/099_en.bin` record 24, Pavo** (NPC 99 of the Stornway inn lobby
+  `R01M01`, also `R02M01`..`R04M01`): `triggerR01`'s rule
+  `3.1..19.9 if 0x3f(99, 0xA10002) 0x24(0) then 0x64(161) 0x76(99, 0xDE0000)` fires while the
+  hero is alive and flag 161 is clear, setting it and forcing **context 222**; slot 222 then
+  accepts the record. The line is `<N_TURN>*: ............<PAGE><WIN_OFF><QES><WIN_ON>*:
+  You... You are able to see me?…` (the `<QES>` on the second page). The hero must talk from
+  **outside** Pavo's zone 80: from inside, the map's earlier rule `0x29(1) … 0x76(99, 0xDA0000)`
+  forces context 218 (record 15, an empty line without a tag). A free partner is allowed: NPC
+  99 is kind 0 (`R01npc.bin` gender 0), and `(3.12, −1.78)`, beside the counter, is within the
+  1.5 reach and outside the rectangle `(3.34..5.74, −3.94..−2.04)`. `dq9re talk … --room 50101`
+  chooses context 222/record 24, `--in-zone` 218/15 and `--hero-down` 221/21.
+- **`<EXC>`, `M11Q0/061_en.bin` record 3, Bumbles** (NPC 61 of `M11M05`, Swinedimples
+  Academy Lv 2) at 19.2.1 with **quest 62 in state 1** (the demo save's nibble):
+  `*: Ohhh nooo! … You got an 'ammer skill of thirty or more, en't you? …<PAGE>…<WIN_OFF>
+  <EXC><WIN_ON>*: 'Ang on, I know!…`. With the quest log not full no rule matches and the free
+  partner gives context 0 (record 3, slot 0); a full log gives context 198 (record 2, the same
+  `<EXC>` after its own pages). `dq9re talk … --room 2105 --quest 62=1` chooses record 3.
+
+The other Q-letter candidates fail on the cast or a condition the demo save does not meet
+(`text-search.txt` `a31f981aea22`: `C01Q0`/`C02Q0`/`M01Q0` place no such NPC at 19.2.1,
+`D01Q0`/`H04Q0` have
+no NPC, `S14Q0` needs quest 202 state 1, `H05Q0` needs the quest-log bit 114 clear,
+`H14Q0`/`H16Q0` place only another id, `H19Q0` needs quest 148, `M02Q0` `018` needs quest 106
+state 2 and `026#0` a wireless session (`026#2/#4`, quest 82 state 1, are a third reachable
+`<EXC>` candidate, not captured), `M07Q0` quest 105, and M11's other members quests
+63/75/61/62/56/69/53).
+
+Captures (port window pass, 256×192, the real lines and sheets, a synthetic camera looking at
+each speaker;
+`balloon_tests`, `DQ9_EVIDENCE_DIR=build/evidence/dialogue-real-balloon`): `pavo-qes.png` (the
+`?` over Pavo, "You... You are able to see me?" typing; `adebfd7fee6e`),
+`pavo-qes-last-tick.png` (1 tick left; `30fd63fac8df`), `pavo-qes-after-60.png` (cleared; the
+full line and the wait arrow; `2a56f440aeb3`); `bumbles-exc.png` (the `!` over Bumbles;
+`4aab90b7b400`), `bumbles-exc-last-tick.png` (`8414df7dddf3`), `bumbles-exc-after-60.png`
+(`951143daa6d4`). The synthetic
+capture (`balloon_tests::a_capture_shows_the_balloon_for_sixty_steps_and_nothing_after`,
+`build/evidence/v3-balloons/`) remains the no-map window-pass record (`balloon-exclamation.png`,
+`balloon-question.png`, `balloon-after-sixty-steps.png`, `balloon-enhanced.png`).
+
+**The save path now carries the character table.** The capture exposed that the application's
+trigger world had no characters for a save-loaded session: `load::trigger_state`
+(`crates/dq9-app/src/load.rs`) restored flags, quests and tracks from `GameState` but never
+`State::party`/`characters`; only `App::start_new_game` did, so condition 0x24 read the hero as
+**down** in every save-loaded field (the map preview logged `R01Q0/099_en.bin record 21,
+context 221`, as `dq9re talk … --hero-down` does). `load.rs` now seeds them: `seed_party` /
+`trigger_member` insert every saved member keyed by the save's member-object id
+(`Party::order`), with the current HP (the record's `+0x154` field 7), vocation, levels, the
+live down bit (`+0x130` bit 0) and the three worn items the new-game path also seeds.
+`a_saved_party_seeds_the_trigger_world` pins the fields and the down bit;
+`a_saved_hero_reaches_pavos_record_24_and_a_down_hero_record_21` runs the production path
+(`trigger_state` → `Field::talk` → `Talk::start`): a standing hero reaches context 222 and
+record 24, a downed hero context 221 and record 21. The `--map` preview still starts from
+`initial_state` (no save) and therefore still reads the hero as down, as its map-only start
+documents.
 
 ## Message window
 
@@ -715,11 +765,12 @@ played by `Dialogue`.
 
 ## Remaining
 
-- Balloons `<EXC>`/`<QES>` are drawn (§ "Turned to the hero"): the 60-tick request, the
-  projection and the two sheets are executed and tested, but the only captures are synthetic
-  (no NPC of the prologue or chapter 2 carries a tagged line the cast places), and the 60 ticks
-  counted per 60 Hz step and the sheets' single frame are **[hypothesis]**. **`--screenshot`'s
-  preview feeds the same camera**: `native.rs::write_png` calls `talk.set_view(camera,
+- Balloons `<EXC>`/`<QES>` are drawn (§ "Turned to the hero"): the two real lines are captured
+  (Pavo's `<QES>` at 19.2.1, Bumbles's `<EXC>`), the 60-step hold is measured and the two sheets
+  have one frame each; the DS capture, the pixel-exact `(−12, −62)` offset and the
+  leading-tag order stay open. The save path seeds the trigger world's character table and
+  pins record 24/context 222 (down: 21/221); the map preview keeps its map-only start.
+  **`--screenshot`'s preview feeds the same camera**: `native.rs::write_png` calls `talk.set_view(camera,
   cli.layout.is_reactive())` before the `render_to_rgba_with` closure, as `present_frame` does
   for the window and the Web, so a preview capture carries the balloon; without a balloon the
   image is byte-identical to before that line (`--map M01`, `stacked`, sha256 `4ab94a64…`).
