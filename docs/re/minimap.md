@@ -346,16 +346,38 @@ picture's tilemap blit adds `corner × 8` (§ 4.2) — so the net screen mapping
 Two different fields pick the screen's behaviour, and the note keeps them apart:
 
 - **The loader mode** (`+0x9c1`, which of the five loaders runs) is chosen by `0x020dc214`
-  (`func_020dc214`) from its caller's request (1 → loader 1, 2 → loader 4) and, for the field's
-  own request 0, from `func_0201b588(map id)` (nonzero → loader 3) and the world-map ids
-  (`uRam020dc2c8`, `+100` → loader 4; otherwise loader 0). The field's area plans taking
-  loader 0 remains the **[hypothesis]** it was (`re/bottom-screen.md` § 2.1).
+  (`func_020dc214`) from its caller's request: 1 → loader 1, 2 → loader 4, and request 0
+  through two tests of the current map id (the halfword `func_02012fe4` points at): the range
+  test `func_0201b588(id)` — `id ∈ [40001, 41505]`, the constant at `0x0201b5bc` = **40001**,
+  `+0x5e0` its other bound — takes loader 3; the ids `0x020dc2c8` = **10000** and
+  `0x020dc2c8 + 100` = 10100, the world map, take loader 4; every other id takes loader 0.
+  Both constants are read from the image, not assumed (#49;
+  `build/evidence/re-map-loader-mode/`: `dispatch-020dc214-and-friends.c`,
+  `loader-constants.txt`, `loader-ids.txt`).
+- **The field always passes request 0.** Its two entries into the screen call
+  `func_020dc2d0(0)`: the screen reload `ov_017::021941fc`, which the field's per-frame update
+  `ov_017::0218cbd4` calls (`0x0219438c`), and the map-entry state machine
+  `ov_017::0219e384` (`Field_EnterMap`, `0x0219f604`); the instruction before each `BL` is
+  `mov r0, #0` (`e3a00000`). `func_020dc2d0` substitutes loader 1 only for a field task of
+  kind `0x43` — the treasure-map status flow: its constructor `0x020d8080` is called by
+  `ov_004::02164928` alone and its update loads `data/bin/tms_sta.gp2` — or when a **kind-0**
+  map carries a grotto (`func_0202c508`); a kind-2 map cannot take the second arm. The one
+  other request the field's overlay makes, 3, is `ov_017::021a51a4`'s (loader 4, the world
+  map).
+  `build/evidence/re-map-loader-mode/call-sites.txt` has every call site and its `r0`.
+- **So every kind-2 map takes loader 0.** Chapter 2 (story stage 2.1) runs on ids 100, 1100,
+  1102, 1105, 1107, 1109, 1110, 5101, 6401, 7100, 7101, 7105 and 50101 — kinds 2, 1 and 8,
+  all outside both special ranges — and so do all 383 kind-2 records: none lies in
+  `[40001, 41505]` (that range holds only the 165 kind-6 maps) and none is 10000 or 10100 (the
+  two kind-7 `O` world maps); the kind-2 maps at 51101..51111 sit above 41505
+  (`build/evidence/re-map-loader-mode/chapter2-maps.txt`).
 - **The draw mode** (`+0x14`) is set inside each loader; the mode-0 loader (`0x02021578`)
   derives it from the map record's kind (`+0xc` bits 0–3, `docs/re/maplist.md`): kind 0 → 3,
   kind 7 → 1, every other kind → 0. `M01`, `C01M09` (town kind 2) and `S01M01` (story location
-  kind 2) are therefore **draw mode 0** when the mode-0 loader runs, which is what the port
-  models. Maps that would take another loader (world map, grotto) are not modelled: the port
-  applies the kind mapping to every map.
+  kind 2) are therefore **draw mode 0** when the mode-0 loader runs, which for them the loader
+  bullet above establishes. Maps that take another loader (the world map, the grotto range) are
+  not modelled: the port applies the kind mapping to every map, so its kind-7 `O` maps
+  (`O00`, id 10000) are drawn by mode 1 although the field loads them through loader 4.
 
 Read from the mode-0 draw `0x02024518` (`func_02024518`) and the sub-BG0 offset writer
 `0x02027438` (`func_02027438`):
