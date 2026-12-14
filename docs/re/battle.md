@@ -394,8 +394,10 @@ d2 = d1 + (1 + (float)(dealerLevel / 10)) × level    ; CalculateTensionBonus, 0
 - **A target at the maximum takes half** a landed kind-1 amount (`0x021e7a58`,
   `func_ov024_021dd260` on the target), after the metal steps and before the combo.
 - **The gate**: `+0x10` bit 13 on the action and `[ctx + 0x76]` clear — a blow the original
-  redirected (a bounce, a counter) does not use its dealer's tension. This port never redirects
-  one, so it models the bit alone (`Action::tension_applies`, from the record's `+0x10` bit 13).
+  redirected (a bounce, a counter) does not use its dealer's tension. The port models the bit
+  (`Action::tension_applies`, from the record's `+0x10` bit 13) and clears the gate in the
+  redirected path (`ResolveOptions::tension_allowed`), so a redirected action skips the
+  tension multiply and does not spend the level.
 
 **The spend.** Once, after the action's targets (`ResolveAction`'s tail,
 `0x021ed48c`–`0x021ed564`): for an action that carries the bit, **whatever it came to** — a hit,
@@ -1118,8 +1120,12 @@ of five gates fires, so the caller resolves the action from the other unit:
     `ctx + 0x20/0x28` already holds one), then the swap; `[ctx + 0x77] = 1`; return 0 (the same
     action, redirected).
   - 9 (action 329, name empty in `actname`): `NextRandomMax(5)` and the eight-entry table at
-    `0x021ea4cc`, a fresh target, `*param_2 = *param_3` when it differs, `[ctx + 0x77] = 1`,
-    return 0.
+    `0x021ea4cc`/`0x021ea4c8`; below 2 the list builder takes the target's own side
+    (`0215e9fc` party slots or `0215eb1c` monsters), otherwise the other side, and a fresh
+    target is drawn with `NextRandomMax` unless the target's own record at `ctx + 0x20/0x28`
+    already holds one; `*param_2 = *param_3` when it differs, `[ctx + 0x77] = 1`, return 0.
+    When the drawn target is the target itself (`021e9cb4`, event 10) the ids stay and return 0
+    leaves the tension gate untouched.
 - **Reverse Cycle.** Action `+0x10` bit 2 (0x4), `+0x08` bits 8–9 at 1 (aimed at the opponents),
   the target's `+0x14` bit 26 (0x4000000). That bit is *Reverse Cycle* (`func_02088944`,
   `arm9.c:112033`; expiry line `actmsg` 452): the ids swap and `[ctx + 0x76] = 0`, return 0.
@@ -1127,13 +1133,47 @@ of five gates fires, so the caller resolves the action from the other unit:
 Return 1 tells the caller to use action 1 for the redirected actor; return 0 keeps the action
 record. The caller then re-checks the (possibly redirected) target at `ov_024.c:13663` — action
 kinds `0x12`/`0x21`, or a target that exists and is not gone — and only then resolves the pass
-and writes the `func_0208978c` memory. The port does **not** model this, and cannot: it has no
-Bounce/Reverse Cycle status (its
-`Status` carries the buffs, dazzle, guard and tension only), no queued-action category (Defend is
-the stance, category 1, outside {4, 5, 9}), no reflect trait and no counter way among the
-chapter-2 records the kernel resolves. So no port path reaches a swap, and no vector or route
-battle can move. **[unknown]**: action 329's name (the `actname` string is empty) and what
-`func_0x02156558` reads; the category table covers 11 actions only.
+and writes the `func_0208978c` memory.
+
+**Reachability verdict for the port's model.** The redirect is reachable and is modelled on the
+reachable arms (`crates/dq9-core/src/battle/round.rs`, `resolve_redirected`). The code/data
+path: `func_ov000_021537b8`'s category table (`0x02182e24`) writes `+0x21` at command entry for
+actions 96 (4), 138 (5) and 329 (9); the party's `itembtlprm` `+0x00` bit 18 on worn armours
+13020, 13172, 13173 and 13506 becomes `Fighter::reflect_trait` (`func_02085474`), and skill
+panel 54 (`func_02083b00(live, 0x36)`) with the vocation sets `Fighter::counter_panel` and the
+table byte at `0x02182ab8`. Those inputs are part of `Battle`'s model (synthetic tests
+`queued_counter_wait_and_back_atcha_redirect_the_monsters_blow`,
+`action_329_redirects_the_attack_to_the_drawn_side`,
+`the_reflect_trait_swaps_a_spell_from_a_party_target`,
+`the_counter_panel_rolls_the_vocation_table_and_redirects`, and the party test
+`a_party_fighter_carries_the_reflect_trait_and_counter_panel`). The queued category is written
+for party `Act`/`Item` skills and for monster ways by `set_command_category`/
+`set_monster_category`; a monster record whose way is 96, 138 or 329 therefore also arms it.
+Action 1 is loaded into `BattleSetup::skills` for the return-1 Counter Wait / passive-counter
+blows. Evidence: `build/evidence/battle-acting-redirect/verify.txt` (`41e10caeff80`),
+`parity.txt` (`2e363a5fc976`), `check-docs.txt` (`550a5118e467`).
+
+**Explicit bounds.** Every unmodelled arming or detail refuses/keeps the plain path instead of
+guessing:
+
+- Bounce (kind 31) and Reverse Cycle (kind 32) - actions 55, 137, 104 and 392 - are not in
+  `MODELLED_KINDS`: `validate` refuses them, so the `+0x14` bit 9 / bit 26 gates cannot fire in
+  the port. The unconditional Bounce reflect status gate is likewise unreachable.
+- The target status `+0x18` bit 0x800 (`func_ov024_021e7ba8`), bit 0x2000 (`func_ov024_021e6798`)
+  and bit 0x400 (`func_02156404`) has no setter in the port; the 50..74 stored-die branch of
+  `func_ov000_02156558` is therefore unreachable and not modelled. The reachable passive-counter
+  branch is `func_02083b00(live, 0x36)` + `NextRandomMax(table[vocation]) == 1`.
+- Categories 6 to 8 (Whipping Boy, Selflessness, Forbearance) are outside the redirect's 4/5/9
+  switch and keep the plain pass. Action 0x61 keeps the plain resolver (its two passes are
+  modelled outside the redirect). Actions 0x70/0x48 only draw the extra die of two in the
+  redirected critical branch; their random-target rerolls remain refused.
+- `func_ov000_02155f9c`'s target gate uses the port's `cannot_act` (paralysis, sleep, lost
+  turn) and `alive`; `func_0x02154c68` between the target-pass die and the redirect call is not
+  modelled. The redirect path settles one target at a time; chaining actions against several
+  targets still refuse with `Unsupported::ComboMultiTarget`. `Event::Acted` keeps the original
+  actor and skill number, while its outcome target is the unit actually resolved.
+- **[unknown]**: action 329's name (the `actname` string is empty); the category table covers
+  11 actions only.
 
 ### Monster AI (`ai.rs`)
 

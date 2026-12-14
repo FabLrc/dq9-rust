@@ -1512,3 +1512,216 @@ fn party_scaling_accuracy_uses_magical_might_and_resistance() {
         );
     }
 }
+
+// Shared inputs of the redirect tests.
+fn redirect_physical(number: u16) -> Action {
+    let mut a = plain_attack(number);
+    a.physical_blow = true;
+    a
+}
+
+fn queued_skill(number: u16) -> Skill {
+    let mut a = Action::new(number, 0, Amount::Blow { multiplier: 1.0 });
+    a.reach = Reach::Actor;
+    a.has_command_category = true;
+    Skill::from_action(a)
+}
+
+fn custom_setup(monsters: Vec<Monster>, skills: Vec<Skill>) -> BattleSetup {
+    let mut map = BTreeMap::new();
+    for skill in skills {
+        map.insert(skill.number, skill);
+    }
+    map.entry(1)
+        .or_insert_with(|| Skill::from_action(redirect_physical(1)));
+    map.entry(2)
+        .or_insert_with(|| Skill::from_action(redirect_physical(2)));
+    BattleSetup {
+        monsters,
+        skills: map,
+        set_battle: false,
+    }
+}
+
+fn reflect_spell() -> Skill {
+    let mut a = plain_attack(50);
+    a.physical_blow = false;
+    a.spell_flag = true;
+    a.aims_at_opponents = true;
+    a.accuracy_monster = 100;
+    a.accuracy_party_low = 100;
+    a.accuracy_party_high = 100;
+    Skill::from_action(a)
+}
+
+fn battle_seed(setup: BattleSetup, party: Vec<PartyMember>, seed: u64) -> Battle {
+    Battle::new(setup, party, Surprise::None, seed).unwrap()
+}
+
+fn acted_outcome(report: &RoundReport, who: Who, action: u16) -> (Who, TargetOutcome) {
+    report
+        .events
+        .iter()
+        .find_map(|event| match event {
+            Event::Acted {
+                who: actor,
+                action: number,
+                outcomes,
+            } if *actor == who && *number == action => outcomes.first().cloned(),
+            _ => None,
+        })
+        .expect("the acted event and its outcome")
+}
+
+/// Counter Wait (96, category 4) and Back Atcha (138, category 5) are queued at command entry;
+/// the monster's physical attack into the queued party member is redirected from it.
+#[test]
+fn queued_counter_wait_and_back_atcha_redirect_the_monsters_blow() {
+    for number in [96, 138] {
+        let mut b = battle_seed(
+            custom_setup(vec![slime(0, 5000, 1)], vec![queued_skill(number)]),
+            vec![hero(1000, 100)],
+            1,
+        );
+        let report = b
+            .round(
+                &[Command::Act {
+                    skill: queued_skill(number),
+                    target: Target::Party(0),
+                }],
+                &mut Random::new(1 ^ 0x5555),
+            )
+            .unwrap();
+        assert_eq!(b.party[0].fighter.hp, 1000, "the party member stayed whole");
+        assert!(b.monsters[0].fighter.hp < 5000, "the monster took the blow");
+        let (target, outcome) = acted_outcome(&report, Who::Monster(0), 1);
+        assert_eq!(target, Who::Monster(0));
+        assert_eq!(outcome.hp_after, b.monsters[0].fighter.hp);
+        assert!(outcome.amount > 0);
+        assert_eq!(
+            b.status(Who::Party(0)).guard,
+            0,
+            "the round cleared the category"
+        );
+    }
+}
+
+/// Action 329 (category 9) draws `NextRandomMax(5)` and swings the attack to a unit of the
+/// drawn side (or itself on the event-10 branch); with two monsters and one party member the
+/// drawn party list redirects the monster's blow onto the party member, leaving the monster
+/// untouched.
+#[test]
+fn action_329_redirects_the_attack_to_the_drawn_side() {
+    let mut m0 = slime(0, 5000, 1);
+    m0.ways = [329; 6];
+    let m1 = slime(1, 5000, 1);
+    let mut b = battle_seed(
+        custom_setup(vec![m0, m1], vec![queued_skill(329)]),
+        vec![hero(1000, 100)],
+        7,
+    );
+    let report = b
+        .round(
+            &[Command::Act {
+                skill: Skill::from_action(redirect_physical(1)),
+                target: Target::Monster(0),
+            }],
+            &mut Random::new(7 ^ 0x5555),
+        )
+        .unwrap();
+    assert_eq!(
+        b.monsters[0].fighter.hp, 5000,
+        "the targeted monster was not hit"
+    );
+    assert_eq!(
+        b.monsters[1].fighter.hp, 5000,
+        "the other monster was not hit"
+    );
+    assert!(
+        b.party[0].fighter.hp < 1000,
+        "the party member took the redirected blow"
+    );
+    let (target, outcome) = acted_outcome(&report, Who::Party(0), 1);
+    assert_eq!(target, Who::Party(0));
+    assert!(outcome.hp_after < 1000);
+    assert!(outcome.amount > 0);
+    assert!(b.party[0].fighter.hp <= outcome.hp_after);
+}
+
+/// The reflect trait (`itembtlprm` `+0x00` bit 18 on a worn item) makes a spell aimed at the
+/// opponents reflect from a party target on `NextRandomMax(4) == 0`, resolved from the party
+/// member against the monster; without the trait the caster damages the party member.
+#[test]
+fn the_reflect_trait_swaps_a_spell_from_a_party_target() {
+    let mut pat = slime(0, 5000, 1);
+    pat.ways = [50; 6];
+    let mut p = hero(1000, 100);
+    p.fighter.reflect_trait = true;
+    let mut b = battle_seed(custom_setup(vec![pat], vec![reflect_spell()]), vec![p], 1);
+    let report = b
+        .round(&[Command::Defend], &mut Random::new(1 ^ 0x5555))
+        .unwrap();
+    assert_eq!(
+        b.party[0].fighter.hp, 1000,
+        "the reflected spell spared the party member"
+    );
+    assert!(
+        b.monsters[0].fighter.hp < 5000,
+        "the monster took its own spell"
+    );
+    let (target, outcome) = acted_outcome(&report, Who::Monster(0), 50);
+    assert_eq!(target, Who::Monster(0));
+    assert_eq!(outcome.hp_after, b.monsters[0].fighter.hp);
+
+    let mut pat = slime(0, 5000, 1);
+    pat.ways = [50; 6];
+    let mut b = battle_seed(
+        custom_setup(vec![pat], vec![reflect_spell()]),
+        vec![hero(1000, 100)],
+        1,
+    );
+    let _ = b
+        .round(&[Command::Defend], &mut Random::new(1 ^ 0x5555))
+        .unwrap();
+    assert_eq!(b.monsters[0].fighter.hp, 5000, "no trait, no reflect");
+    assert!(b.party[0].fighter.hp < 1000, "the monster's spell landed");
+}
+
+/// The passive counter fallback (`+0x18` bit 0x400 clear, skill panel 0x36 learned): a
+/// physical blow into the party target rolls `NextRandomMax` over the vocation's table byte and
+/// a 1 swaps the blow to the target against the attacker with action 1 (`returned_one`).
+#[test]
+fn the_counter_panel_rolls_the_vocation_table_and_redirects() {
+    let mut p = hero(1000, 100);
+    p.fighter.counter_panel = true;
+    p.fighter.vocation = 2;
+    let mut b = battle_seed(custom_setup(vec![slime(0, 5000, 1)], vec![]), vec![p], 1);
+    let report = b
+        .round(&[Command::Defend], &mut Random::new(1 ^ 0x5555))
+        .unwrap();
+    assert_eq!(
+        b.party[0].fighter.hp, 1000,
+        "the counter spared the party member"
+    );
+    assert!(
+        b.monsters[0].fighter.hp < 5000,
+        "the monster took the counter blow"
+    );
+    let (target, outcome) = acted_outcome(&report, Who::Monster(0), 1);
+    assert_eq!(target, Who::Monster(0));
+    assert_eq!(outcome.hp_after, b.monsters[0].fighter.hp);
+
+    let mut b = battle_seed(
+        custom_setup(vec![slime(0, 5000, 1)], vec![]),
+        vec![hero(1000, 100)],
+        1,
+    );
+    let _ = b
+        .round(&[Command::Defend], &mut Random::new(1 ^ 0x5555))
+        .unwrap();
+    assert_eq!(
+        b.monsters[0].fighter.hp, 5000,
+        "without the panel the blow landed"
+    );
+    assert!(b.party[0].fighter.hp < 1000);
+}

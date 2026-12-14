@@ -215,6 +215,10 @@ fn skill(r: &ActionRecord<'_>, ranges: &Ranges) -> Skill {
         a.trait_accuracy_die = r.party_trait;
         a.works_on_metal = r.works_on_metal;
         a.aims_at_opponents = (r.word_08 >> 8) & 3 == 1;
+        a.spell_flag = r.word_10 >> 10 & 1 != 0;
+        a.reverse_cycle_flag = r.word_10 >> 2 & 1 != 0;
+        a.physical_blow = r.word_10 >> 7 & 1 != 0;
+        a.has_command_category = r.word_08 >> 28 & 1 != 0;
         Ok(a)
     })();
     Skill {
@@ -363,7 +367,7 @@ impl BattleSetup {
             for &way in record
                 .ways
                 .iter()
-                .chain(&[2])
+                .chain(&[1, 2])
                 .chain(&super::round::FLOW_ACTIONS)
             {
                 if let Entry::Vacant(slot) = skills.entry(way) {

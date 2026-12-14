@@ -795,6 +795,9 @@ impl Character {
                 critical += u32::from(stats.critical);
             }
             if let Some(param) = equipment.find(id as i16) {
+                // `func_02085474`: any worn `itembtlprm` record whose `+0x00` bit 18 is set
+                // (armours 13020, 13172, 13173 and 13506) grants the 1-in-4 spell reflect.
+                fighter.reflect_trait |= (param.flags >> 18) & 1 != 0;
                 for (i, &element) in EQUIPMENT_ELEMENTS.iter().enumerate() {
                     let byte = &mut fighter.resistances[usize::from(element) - 1];
                     let value = i16::from(*byte) + i16::from(param.resistances[i]);
@@ -849,6 +852,10 @@ impl Character {
         fighter.crit_book_bonus = 0.0;
         fighter.crit_trait_11d = false;
         fighter.accuracy_die_trait = false;
+        // The passive counter's vocation chance table (`func_ov000_02156558`, `0x02182ab8`)
+        // and its skill panel `0x36` (54).
+        fighter.vocation = self.vocation;
+        fighter.counter_panel = self.has_skill_panel(54);
         fighter
     }
 
@@ -2280,6 +2287,16 @@ mod tests {
         ItemStats::from_members(&[&data]).unwrap()
     }
 
+    /// `itembtlprm.nat` with one record carrying `flags`.
+    fn params_with_flags(id: u16, flags: u32) -> BattleParams {
+        let mut record = [0u8; 44];
+        record[..4].copy_from_slice(&flags.to_le_bytes());
+        record[0x28..0x2a].copy_from_slice(&(id as i16).to_le_bytes());
+        let mut data = 1u32.to_le_bytes().to_vec();
+        data.extend(record);
+        BattleParams::parse(&data).unwrap()
+    }
+
     #[test]
     fn a_hero_fighter_sums_the_worn_weapon_and_armour() {
         let mut hero = Character::hero();
@@ -2312,6 +2329,28 @@ mod tests {
         assert_eq!(fighter.resistances[7], 100);
         assert_eq!(fighter.weapon_element, 0);
         assert_eq!(fighter.crit_accessory_bonus, 0.0);
+    }
+
+    /// The redirect's two party traits: an `itembtlprm` `+0x00` bit 18 on any worn item sets
+    /// `reflect_trait` (`func_02085474`), and skill panel 54 sets `counter_panel`
+    /// (`func_02083b00(live, 0x36)`), beside the current vocation.
+    #[test]
+    fn a_party_fighter_carries_the_reflect_trait_and_counter_panel() {
+        let mut hero = Character::hero();
+        hero.equipment = Equipment {
+            torso: Some(13007),
+            ..Equipment::default()
+        };
+        assert!(hero.learn_skill_panel(54));
+        hero.vocation = 2;
+        let fighter = hero.fighter(&equipment_stats(), &params_with_flags(13007, 1 << 18));
+        assert!(fighter.reflect_trait);
+        assert!(fighter.counter_panel);
+        assert_eq!(fighter.vocation, 2);
+
+        let plain = hero.fighter(&equipment_stats(), &battle_params());
+        assert!(!plain.reflect_trait);
+        assert!(plain.counter_panel);
     }
 
     /// `Character::fighter` carries the member's live level (`0x021e6d0c` reads the record's

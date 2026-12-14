@@ -168,6 +168,7 @@ struct Strike<'a> {
     target: &'a Fighter,
     action: &'a Action,
     combo_count: u8,
+    tension_allowed: bool,
 }
 
 /// `RollCritical` (`ov_000::02156cc4`): always-critical actions return 1 without a draw, others
@@ -178,6 +179,34 @@ fn roll_critical(rng: &mut Counted<'_>, actor: &Fighter, action: &Action) -> boo
     }
     let threshold = critical_threshold(critical_rate(actor, action));
     rng.next_max(10_000) < threshold
+}
+
+/// One `RollCritical` draw on the battle's generator (the redirect's per-target critical rolls).
+pub(crate) fn roll_critical_draw(rng: &mut Random, actor: &Fighter, action: &Action) -> bool {
+    let mut counted = Counted { rng, draws: 0 };
+    roll_critical(&mut counted, actor, action)
+}
+
+/// Per-call adjustments of the resolver the battle's acting-unit redirect makes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ResolveOptions {
+    /// The loop's `NextRandomMax(100)` was already drawn before the redirect call.
+    pub first_die_drawn: bool,
+    /// The redirect cleared `[ctx + 0x76]`: tension is not applied.
+    pub tension_allowed: bool,
+    /// Pre-rolled shared critical: `None` computes (§ shared), `Some(None)` forces per-target,
+    /// `Some(Some(v))` reuses `v`.
+    pub shared_override: Option<Option<bool>>,
+}
+
+impl Default for ResolveOptions {
+    fn default() -> Self {
+        Self {
+            first_die_drawn: false,
+            tension_allowed: true,
+            shared_override: None,
+        }
+    }
 }
 
 /// `RollEvasion` (`ov_000::02156f98`): `NextRandomMax(100) < (int)rate`, the rate truncated.
@@ -375,6 +404,7 @@ fn final_amount(
         target,
         action,
         combo_count,
+        tension_allowed,
     } = *strike;
     let mut damage = base as f32;
     // The head of `CalculateFinalDamage` (`0x021e6b9c`–`0x021e6d18`): the action carries
@@ -382,7 +412,7 @@ fn final_amount(
     // table entry and a flat bonus is added — the bonus skipped against a metal body
     // (`0x021e6cf8`). `pre_tension` keeps the amount as it came for the critical's floor.
     let pre_tension = damage;
-    let tensioned = action.tension_applies && actor.tension_level > 0;
+    let tensioned = tension_allowed && action.tension_applies && actor.tension_level > 0;
     if tensioned {
         damage *= tension_multiplier(actor.side, actor.tension_level);
         if !target.metal_body {
@@ -558,10 +588,35 @@ pub(crate) fn resolve_action_with_attack(
     combo_count: u8,
     amount_attack: Option<i32>,
 ) -> Result<ActionOutcome, Unsupported> {
+    resolve_action_with_options(
+        rng,
+        actor,
+        action,
+        targets,
+        gone,
+        combo_count,
+        amount_attack,
+        ResolveOptions::default(),
+    )
+}
+
+/// [`resolve_action_with_attack`] with the battle's acting-unit redirect adjustments.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_action_with_options(
+    rng: &mut Random,
+    actor: &Fighter,
+    action: &Action,
+    targets: &[Fighter],
+    gone: Option<&[bool]>,
+    combo_count: u8,
+    amount_attack: Option<i32>,
+    options: ResolveOptions,
+) -> Result<ActionOutcome, Unsupported> {
     validate(actor, action, targets)?;
     // The spend is decided before any draw: the action carries `+0x10` bit 13 and the actor
     // holds a level. It happens whatever the action comes to (`0x021ed48c`).
-    let tension_spent = action.tension_applies && actor.tension_level > 0;
+    let tension_spent =
+        options.tension_allowed && action.tension_applies && actor.tension_level > 0;
     // One copy per action, never per target; the plain path shares the actor itself.
     let amount_actor = amount_attack
         .filter(|&attack| attack != actor.attack)
@@ -571,9 +626,12 @@ pub(crate) fn resolve_action_with_attack(
             fighter
         });
     let mut rng = Counted { rng, draws: 0 };
-    let shared = action
-        .critical_is_shared()
-        .then(|| roll_critical(&mut rng, actor, action));
+    let shared = match options.shared_override {
+        Some(value) => value,
+        None => action
+            .critical_is_shared()
+            .then(|| roll_critical(&mut rng, actor, action)),
+    };
     let mut outcomes = Vec::with_capacity(targets.len());
     let mut tension_rises = Vec::with_capacity(targets.len());
     let mut roused_all = Vec::with_capacity(targets.len());
@@ -616,7 +674,9 @@ pub(crate) fn resolve_action_with_attack(
         // The last pass's flags, which is the staging byte the original leaves.
         let mut flags = (false, false, false, false);
         for pass in 0..passes {
-            rng.next_max(100);
+            if !(options.first_die_drawn && rank == 0 && pass == 0) {
+                rng.next_max(100);
+            }
             let gone_here = gone.is_some_and(|gone| gone.get(rank).copied().unwrap_or(false))
                 || (pass > 0 && hp <= 0);
             if gone_here {
@@ -650,6 +710,7 @@ pub(crate) fn resolve_action_with_attack(
                     target,
                     action,
                     combo_count,
+                    tension_allowed: options.tension_allowed,
                 };
                 // Every kind computes its amount in the game: the kind handler is handed it and
                 // ignores it where the kind changes no number (`docs/re/battle.md`).

@@ -192,6 +192,18 @@ pub struct Fighter {
     /// Confused (status `+0x14` bit 5, `func_ov000_021543f4`): read only by the wake roll,
     /// probability 0.5 for the party and 0.25 for a monster (`func_02074978`).
     pub confused: bool,
+    /// Any worn equipment's `itembtlprm` `+0x00` bit 18 (`func_02085474`, the 1-in-4 spell
+    /// reflect trait; armours 13020, 13172, 13173 and 13506 on the EU ROM). Filled by
+    /// [`Character::fighter`](crate::party::Character::fighter).
+    pub reflect_trait: bool,
+    /// Current vocation 0 to 12 (`live + 0x950`), for the passive counter's vocation chance
+    /// table (`func_ov000_02156558`, `0x02182ab8`). Filled by
+    /// [`Character::fighter`](crate::party::Character::fighter); a monster keeps 0.
+    pub vocation: u8,
+    /// Skill panel 0x36 (54) learned (`func_02083b00(live, 0x36)`): the passive counter chance
+    /// (`func_ov000_02156558`). Filled by
+    /// [`Character::fighter`](crate::party::Character::fighter).
+    pub counter_panel: bool,
 }
 
 impl Fighter {
@@ -230,6 +242,9 @@ impl Fighter {
             instant_death_guard: false,
             asleep: false,
             confused: false,
+            reflect_trait: false,
+            vocation: 0,
+            counter_panel: false,
         }
     }
 
@@ -354,7 +369,7 @@ pub struct Action {
     /// (`CalculateFinalDamage`'s head, `0x021e6b9c`; the spend, `0x021ed48c`). 223 of the 681
     /// EU records carry it — the plain Attack, the attack spells, the weapon skills, six heals —
     /// not Defend, Psyche Up nor the herbs. A blow the original redirected (`[ctx + 0x76]`) is
-    /// skipped there; this port never redirects one.
+    /// skipped there; the redirected path clears `ResolveOptions::tension_allowed`.
     pub tension_applies: bool,
     /// `+0x14` bits 21–27: the critical chance's multiplier in hundredths (100 on the plain
     /// Attack, 50 on the spells, 0 on items).
@@ -442,6 +457,18 @@ pub struct Action {
     /// its own side). The formats crate names this field `metal`: it is the aim, not a metal
     /// flag. The metal body's zeroing tests it.
     pub aims_at_opponents: bool,
+    /// `+0x10` bit 10 (`0x400`): the spell flag the Bounce gate and the party reflect trait test
+    /// (`func_ov024_021e9f68`); 74 EU records carry it.
+    pub spell_flag: bool,
+    /// `+0x10` bit 2 (`0x4`): the Reverse Cycle gate (`func_ov024_021e9f68`); 19 EU records,
+    /// all breaths.
+    pub reverse_cycle_flag: bool,
+    /// `+0x10` bit 7 (`0x80`): the physical blow family the counter gates test; 78 EU records,
+    /// all kind 1.
+    pub physical_blow: bool,
+    /// `+0x08` bit 28: the action enters the command-category table (`func_ov000_021537b8`);
+    /// 12 EU records carry it.
+    pub has_command_category: bool,
 }
 
 impl Action {
@@ -484,7 +511,32 @@ impl Action {
             trait_accuracy_die: false,
             works_on_metal: false,
             aims_at_opponents: false,
+            spell_flag: false,
+            reverse_cycle_flag: false,
+            physical_blow: false,
+            has_command_category: false,
         }
+    }
+
+    /// `func_ov000_021537b8`'s command category (`0x02182e24`), or `None` when the action does
+    /// not enter the table (`+0x08` bit 28 clear). The values 4, 5 and 9 arm the acting-unit
+    /// redirect (`func_ov024_021e9f68`); 1 to 3 are the damage-reducing stances.
+    pub fn command_category(&self) -> Option<u8> {
+        if !self.has_command_category {
+            return None;
+        }
+        Some(match self.number {
+            3 | 134 => 1,
+            135 => 2,
+            237 => 3,
+            96 => 4,
+            138 => 5,
+            146 | 929 => 6,
+            185 => 7,
+            182 => 8,
+            329 => 9,
+            _ => 0,
+        })
     }
 
     /// Whether the critical is rolled once for the whole action (reach All or Group with

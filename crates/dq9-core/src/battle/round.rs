@@ -36,7 +36,10 @@ use super::ai::TacticKit;
 use super::end::{BattleResult, Kind};
 use super::model::{Fighter, Side, Unsupported, WeaponReach};
 use super::random::Random;
-use super::resolve::{TargetOutcome, resolve_action_with_attack};
+use super::resolve::{
+    ResolveOptions, TargetOutcome, resolve_action_with_attack, resolve_action_with_options,
+    roll_critical_draw,
+};
 use super::setup::{BattleSetup, MAX_GROUPS, Monster, SetupError, Skill};
 use crate::party::PARTY_MAX;
 
@@ -289,7 +292,12 @@ pub struct Status {
     pub dazzle_count: u8,
     /// Wear-off rolls left at dazzle (`+0x82`).
     pub dazzle_second: u8,
-    /// Guard level 0 to 3 (`+0x21`): 1 while defending, cleared at the round's end.
+    /// The `+0x21` byte: 0 to 3 are the damage-reducing guard levels (1 Defend / Blockenspiel,
+    /// 2 Defending Champion, 3 action 237); 4, 5 and 9 are the queued counter categories
+    /// (Counter Wait, Back Atcha, action 329) that arm the acting-unit redirect; 6 to 8 are
+    /// Whipping Boy, Selflessness and Forbearance. Written at command entry by
+    /// `func_ov000_021537b8` (`0x02182e24`) and cleared at the round's end
+    /// (`func_ov000_0215e6e8`).
     pub guard: u8,
     /// Tension level 0 to 4 (`+0x24`; 4 is the maximum the game shows as 100 and marks with the
     /// `0x1000000` status bit, 1 to 3 with `0x800000`). The resolver multiplies the damage by
@@ -425,6 +433,46 @@ struct Combo {
     turn: Option<usize>,
     count: u8,
 }
+
+/// The resolution context's per-action redirect state (`[ctx + 0x20]`, `+0x28`, `+0x38`,
+/// `+0x3c`): the cached Back Atcha / action-329 target per target index, and the Counter Wait
+/// state byte (0 untested, 1 redirected, 2 refused).
+#[derive(Clone, Debug)]
+struct RedirectState {
+    party_target: [Option<Who>; 4],
+    monster_target: Vec<Option<Who>>,
+    party_state: [u8; 4],
+    monster_state: Vec<u8>,
+}
+
+impl RedirectState {
+    fn new(monsters: usize) -> Self {
+        Self {
+            party_target: [None; 4],
+            monster_target: vec![None; monsters],
+            party_state: [0; 4],
+            monster_state: vec![0; monsters],
+        }
+    }
+}
+
+/// What `func_ov024_021e9f68` did to the acting and target units for one target pass.
+struct Redirected {
+    actor: Who,
+    target: Who,
+    action: super::model::Action,
+    /// The original returned 1: the caller resolves action 1 (the plain Attack) instead.
+    returned_one: bool,
+    /// `[ctx + 0x77] = 1`: Back Atcha or action 329 redirected the action.
+    redirected: bool,
+    /// `*param_5 = 1`: Bounce or the reflect trait swapped the caster and target.
+    reflected: bool,
+    /// `[ctx + 0x76]`: tension is applied (cleared by every swap).
+    tension_allowed: bool,
+}
+
+/// `func_ov000_02156558`'s vocation chance table (`0x02182ab8`, EU): `NextRandomMax(table) == 1`.
+const COUNTER_CHANCE: [u8; 13] = [0, 32, 64, 128, 32, 64, 64, 16, 32, 32, 64, 64, 32];
 
 /// A battle in progress.
 #[derive(Clone, Debug)]
@@ -635,7 +683,9 @@ impl Battle {
     fn fighter_snapshot(&self, who: Who) -> Fighter {
         let mut fighter = self.fighter(who).clone();
         let status = self.status(who);
-        fighter.guard_level = status.guard;
+        // `+0x21` is the stance/category byte; only values below 4 are guard levels
+        // (`CalculateFinalDamage` tests `if guard < 4`).
+        fighter.guard_level = if status.guard < 4 { status.guard } else { 0 };
         fighter.dazzled = status.dazzle_count > 0;
         fighter.tension_level = status.tension_level;
         fighter.asleep = status.asleep();
@@ -760,16 +810,22 @@ impl Battle {
             match who {
                 Who::Party(i) => {
                     let plan = match &commands[i] {
-                        Command::Act { skill, target } => Plan::Party {
-                            skill: skill.clone(),
-                            target: *target,
-                            item: false,
-                        },
-                        Command::Item { skill, target } => Plan::Party {
-                            skill: skill.clone(),
-                            target: *target,
-                            item: true,
-                        },
+                        Command::Act { skill, target } => {
+                            self.set_command_category(who, skill);
+                            Plan::Party {
+                                skill: skill.clone(),
+                                target: *target,
+                                item: false,
+                            }
+                        }
+                        Command::Item { skill, target } => {
+                            self.set_command_category(who, skill);
+                            Plan::Party {
+                                skill: skill.clone(),
+                                target: *target,
+                                item: true,
+                            }
+                        }
                         Command::Tactic(kit) => Plan::Tactic(kit.clone()),
                         Command::Defend => {
                             // `func_ov024_021e57c0`: Defend is a stance taken up as the round
@@ -789,6 +845,7 @@ impl Battle {
                 }
                 Who::Monster(j) => {
                     let (action, targets) = self.choose_way(j)?;
+                    self.set_monster_category(who, action);
                     report.events.push(Event::Chose {
                         who,
                         action,
@@ -800,6 +857,7 @@ impl Battle {
                     });
                     for _ in 0..self.extra_actions(j)? {
                         let (action, targets) = self.choose_way(j)?;
+                        self.set_monster_category(who, action);
                         report.events.push(Event::Chose {
                             who,
                             action,
@@ -1322,6 +1380,498 @@ impl Battle {
         groups.get(k).copied().unwrap_or(group)
     }
 
+    /// `func_ov000_021537b8` (`0x02182e24`): an action carrying `+0x10` bit 28 writes its
+    /// command category to the actor's `+0x21` at command entry.
+    fn set_command_category(&mut self, who: Who, skill: &Skill) {
+        if let Ok(action) = &skill.action
+            && let Some(category) = action.command_category()
+        {
+            self.status_mut(who).guard = category;
+        }
+    }
+
+    fn set_monster_category(&mut self, who: Who, number: u16) {
+        let category = self
+            .skills
+            .get(&number)
+            .and_then(|skill| skill.action.as_ref().ok())
+            .and_then(|action| action.command_category());
+        if let Some(category) = category {
+            self.status_mut(who).guard = category;
+        }
+    }
+
+    /// Whether one pass of this action can reach `func_ov024_021e9f68`'s redirect body for any
+    /// target: the reflect trait (spells only), or a physical blow against a target that is not
+    /// gone and cannot act (`func_ov000_02155f9c`) and whose `+0x21` holds a counter category
+    /// (4, 5, 9) or, for a party target, whose armor carries the passive counter (`+0x18` bit
+    /// 18). Bounce and Reverse Cycle would also arm the head, but their kinds 31 and 32 are
+    /// refused, so no action carries them. The lone-target limit of the redirect caller is left
+    /// to the per-target path below; action 0x61 keeps the plain resolver (its second pass).
+    fn may_redirect(&self, who: Who, action: &super::model::Action, targets: &[Who]) -> bool {
+        if action.number == 0x61 {
+            return false;
+        }
+        let physical = action.physical_blow;
+        let reflect_candidate = action.spell_flag && action.aims_at_opponents;
+        if !physical && !reflect_candidate {
+            return false;
+        }
+        let action_one_excluded = action.number == 1
+            && matches!(who, Who::Party(i) if self.party[i].fighter.weapon_reach != WeaponReach::One);
+        for &target in targets {
+            if self.gone(target) {
+                continue;
+            }
+            if reflect_candidate
+                && target != who
+                && let Who::Party(i) = target
+                && self.party[i].fighter.reflect_trait
+            {
+                return true;
+            }
+            if !physical || action_one_excluded || self.cannot_act(target) {
+                continue;
+            }
+            if matches!(self.status(target).guard, 4 | 5 | 9) {
+                return true;
+            }
+            if let Who::Party(i) = target
+                && self.party[i].fighter.counter_panel
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn action_by_number(&self, number: u16) -> Option<super::model::Action> {
+        self.skills
+            .get(&number)
+            .and_then(|skill| skill.action.as_ref().ok())
+            .cloned()
+    }
+
+    /// The target list of a side for category 5 and action 329 (`func_ov000_0215e9fc`).
+    fn standing_side(&self, party: bool) -> Vec<Who> {
+        if party {
+            self.party_standing().into_iter().map(Who::Party).collect()
+        } else {
+            self.monsters_standing()
+                .into_iter()
+                .map(Who::Monster)
+                .collect()
+        }
+    }
+
+    /// `func_ov024_021e9f68`: decide for one target pass whether the acting or target unit is
+    /// swapped. The head checks the target is alive (`func_ov024_021e7ba8`'s `+0x18` bit 11 is
+    /// always clear: no modelled status or action sets it), the reflect trait (a spell aimed at
+    /// opponents, target not the actor, `NextRandomMax(4) == 0`), and the two status gates of
+    /// Bounce and Reverse Cycle whose kinds are refused. A physical blow then runs
+    /// `func_ov000_02155f9c`, the `+0x21` category switch and the passive counter fallback.
+    #[allow(clippy::too_many_arguments)]
+    fn redirect_target(
+        &mut self,
+        state: &mut RedirectState,
+        rng: &mut Random,
+        actor: Who,
+        target: Who,
+        action: &super::model::Action,
+        action_one: Option<&super::model::Action>,
+    ) -> Result<Redirected, Unsupported> {
+        let plain = |actor, target, action: &super::model::Action| Redirected {
+            actor,
+            target,
+            action: action.clone(),
+            returned_one: false,
+            redirected: false,
+            reflected: false,
+            tension_allowed: true,
+        };
+        if self.gone(target) {
+            return Ok(plain(actor, target, action));
+        }
+        if action.spell_flag
+            && action.aims_at_opponents
+            && actor != target
+            && let Who::Party(i) = target
+            && self.party[i].fighter.reflect_trait
+            && rng.next_max(4) == 0
+        {
+            return Ok(Redirected {
+                actor: target,
+                target: actor,
+                action: action.clone(),
+                returned_one: false,
+                redirected: false,
+                reflected: true,
+                tension_allowed: false,
+            });
+        }
+        if !action.physical_blow {
+            return Ok(plain(actor, target, action));
+        }
+        let excluded = action.number == 1
+            && matches!(actor, Who::Party(i) if self.party[i].fighter.weapon_reach != WeaponReach::One);
+        if excluded || self.cannot_act(target) {
+            return Ok(plain(actor, target, action));
+        }
+        let swap_to_action_one = |action_one: Option<&super::model::Action>| {
+            action_one.cloned().ok_or(Unsupported::ActionNumber(1))
+        };
+        match self.status(target).guard {
+            4 => {
+                let (party, index) = match target {
+                    Who::Party(i) => (true, i),
+                    Who::Monster(j) => (false, j),
+                };
+                if party {
+                    state.party_state[index] = 1;
+                } else {
+                    state.monster_state[index] = 1;
+                }
+                Ok(Redirected {
+                    actor: target,
+                    target: actor,
+                    action: swap_to_action_one(action_one)?,
+                    returned_one: true,
+                    redirected: false,
+                    reflected: false,
+                    tension_allowed: false,
+                })
+            }
+            5 => {
+                let (party, index) = match target {
+                    Who::Party(i) => (true, i),
+                    Who::Monster(j) => (false, j),
+                };
+                let cached = if party {
+                    state.party_target[index]
+                } else {
+                    state.monster_target[index]
+                };
+                let picked = match cached {
+                    Some(who) => who,
+                    None => {
+                        // Back Atcha lists the target's opponents (`021e9bd4`): the party
+                        // target lists monsters, a monster target lists party slots.
+                        let list = self.standing_side(!party);
+                        if list.is_empty() {
+                            return Ok(plain(actor, target, action));
+                        }
+                        let r = rng.next_max(list.len() as i32) as usize;
+                        let who = list[r];
+                        if party {
+                            state.party_target[index] = Some(who);
+                        } else {
+                            state.monster_target[index] = Some(who);
+                        }
+                        who
+                    }
+                };
+                Ok(Redirected {
+                    actor: target,
+                    target: picked,
+                    action: action.clone(),
+                    returned_one: false,
+                    redirected: true,
+                    reflected: false,
+                    tension_allowed: false,
+                })
+            }
+            9 => {
+                let (party, index) = match target {
+                    Who::Party(i) => (true, i),
+                    Who::Monster(j) => (false, j),
+                };
+                let cached = if party {
+                    state.party_target[index]
+                } else {
+                    state.monster_target[index]
+                };
+                let picked = match cached {
+                    Some(who) => who,
+                    None => {
+                        // Action 329 (`021e9c64`): a die of five; below 2 lists the
+                        // target's own side (`0215e9fc` party slots for a party target,
+                        // `0215eb1c` monsters for a monster target), otherwise the other
+                        // side; the target itself is not excluded.
+                        let draw = rng.next_max(5);
+                        let list_party = if draw < 2 { party } else { !party };
+                        let list = self.standing_side(list_party);
+                        if list.is_empty() {
+                            return Ok(plain(actor, target, action));
+                        }
+                        let r = rng.next_max(list.len() as i32) as usize;
+                        let who = list[r];
+                        if party {
+                            state.party_target[index] = Some(who);
+                        } else {
+                            state.monster_target[index] = Some(who);
+                        }
+                        who
+                    }
+                };
+                if picked == target {
+                    // Event 10 (`021e9cb4`): the target stays the target; the caller's
+                    // `+0x76` is left untouched, so tension still applies.
+                    return Ok(plain(actor, target, action));
+                }
+                Ok(Redirected {
+                    actor: target,
+                    target: picked,
+                    action: action.clone(),
+                    returned_one: false,
+                    redirected: true,
+                    reflected: false,
+                    tension_allowed: false,
+                })
+            }
+            _ => {
+                let Who::Party(slot) = target else {
+                    return Ok(plain(actor, target, action));
+                };
+                match state.party_state[slot] {
+                    0 => {
+                        let success = if self.party[slot].fighter.counter_panel {
+                            let vocation = self.party[slot].fighter.vocation as usize;
+                            let chance = COUNTER_CHANCE.get(vocation).copied().unwrap_or(0);
+                            rng.next_max(i32::from(chance)) == 1
+                        } else {
+                            false
+                        };
+                        if !success {
+                            state.party_state[slot] = 2;
+                            return Ok(plain(actor, target, action));
+                        }
+                        state.party_state[slot] = 1;
+                        Ok(Redirected {
+                            actor: target,
+                            target: actor,
+                            action: swap_to_action_one(action_one)?,
+                            returned_one: true,
+                            redirected: false,
+                            reflected: false,
+                            tension_allowed: false,
+                        })
+                    }
+                    1 => Ok(Redirected {
+                        actor: target,
+                        target: actor,
+                        action: swap_to_action_one(action_one)?,
+                        returned_one: true,
+                        redirected: false,
+                        reflected: false,
+                        tension_allowed: false,
+                    }),
+                    _ => Ok(plain(actor, target, action)),
+                }
+            }
+        }
+    }
+
+    /// The redirected resolution path of `func_ov024_021eb5d0` (`0x021ebf28`–`0x021ec018`):
+    /// every target draws its die of 100, goes through [`Self::redirect_target`], and settles
+    /// its own pass with the acting action or action 1. The original's extra critical draws
+    /// before the redirected pass and the combo reset on a counter/Back Atcha/action-329
+    /// redirect are reproduced. Bounce, Reverse Cycle, Whipping Boy, Selflessness, Forbearance,
+    /// action 0x70/0x48 random targets and action 0x61's double pass remain refused or plain.
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_redirected(
+        &mut self,
+        who: Who,
+        skill: &Skill,
+        action: &super::model::Action,
+        targets: &[Who],
+        turn: usize,
+        report: &mut RoundReport,
+        world: &mut Random,
+        rng: &mut Random,
+    ) -> Result<(), BattleError> {
+        if action.chains_combo && targets.len() > 1 {
+            return Err(Unsupported::ComboMultiTarget.into());
+        }
+        let actor_orig = self.fighter_snapshot(who);
+        let pre_shared = action
+            .critical_is_shared()
+            .then(|| roll_critical_draw(rng, &actor_orig, action));
+        let action_one = self.action_by_number(1);
+        let mut state = RedirectState::new(self.monsters.len());
+        let mut outcomes = Vec::with_capacity(targets.len());
+        let mut tension_spent = false;
+        for &original in targets {
+            // The target-pass die of 100 (`0x021ebf28`) is drawn first, even for a gone
+            // target; the settlement then starts one draw in.
+            rng.next_max(100);
+            if self.gone(original) {
+                let hp = self.fighter(original).hp;
+                outcomes.push((
+                    original,
+                    TargetOutcome {
+                        landed: false,
+                        dodged: false,
+                        blocked: false,
+                        critical: false,
+                        amount: 0,
+                        mp_damage: 0,
+                        fled: false,
+                        hp_before: hp,
+                        hp_after: hp,
+                    },
+                ));
+                continue;
+            }
+            let red = self
+                .redirect_target(&mut state, rng, who, original, action, action_one.as_ref())
+                .map_err(BattleError::from)?;
+            let actual_actor = red.actor;
+            let actual_target = red.target;
+            let actual_action = &red.action;
+            if self.gone(actual_target) {
+                let hp = self.fighter(original).hp;
+                outcomes.push((
+                    original,
+                    TargetOutcome {
+                        landed: false,
+                        dodged: false,
+                        blocked: false,
+                        critical: false,
+                        amount: 0,
+                        mp_damage: 0,
+                        fled: false,
+                        hp_before: hp,
+                        hp_after: hp,
+                    },
+                ));
+                continue;
+            }
+            let switched = red.returned_one || red.redirected || red.reflected;
+            if switched {
+                // `bVar3 = !(action.critical_is_shared() || party action 1 with a weapon
+                // whose reach is not 1)`: the redirected pass rolls the new actor's critical
+                // again; actions 0x70 and 0x48 draw their random-target die of two instead.
+                let excluded_shared = actual_action.critical_is_shared()
+                    || (actual_action.number == 1
+                        && matches!(who, Who::Party(i) if self.party[i].fighter.weapon_reach != WeaponReach::One));
+                if !excluded_shared {
+                    if matches!(actual_action.number, 0x70 | 0x48) {
+                        rng.next_max(2);
+                    } else {
+                        roll_critical_draw(rng, &actor_orig, action);
+                    }
+                }
+            }
+            let shared_override = if switched { None } else { pre_shared.map(Some) };
+            let combo_count = if red.returned_one || red.redirected {
+                // `func_ov000_0215cd80` resets the combo counter before the redirected
+                // resolution: the target is kept, the count goes to 0.
+                self.combo = Combo {
+                    target: self.combo.target,
+                    ..Combo::default()
+                };
+                0
+            } else {
+                self.step_combo(
+                    actual_actor,
+                    actual_action,
+                    std::slice::from_ref(&actual_target),
+                    turn,
+                )?
+            };
+            let actor = self.fighter_snapshot(actual_actor);
+            let victim = self.fighter_snapshot(actual_target);
+            let amount_attack = actual_action.attack_buff_applies.then(|| {
+                buffed_attack(
+                    actor.attack,
+                    self.status(actual_actor).attack_multiplier(),
+                    actor.side,
+                )
+            });
+            let tension_allowed = red.tension_allowed;
+            if tension_allowed && actual_action.tension_applies && actor.tension_level > 0 {
+                tension_spent = true;
+            }
+            let outcome = resolve_action_with_options(
+                rng,
+                &actor,
+                actual_action,
+                std::slice::from_ref(&victim),
+                Some(&[false]),
+                combo_count,
+                amount_attack,
+                ResolveOptions {
+                    first_die_drawn: true,
+                    tension_allowed,
+                    shared_override,
+                },
+            )?;
+            let o = &outcome.targets[0];
+            let before = self.fighter(actual_target).hp;
+            if o.fled {
+                self.fighter_mut(actual_target).hp = 0;
+                if let Who::Monster(j) = actual_target {
+                    self.fled[j] = true;
+                }
+            } else {
+                self.fighter_mut(actual_target).hp = o.hp_after;
+                if o.mp_damage > 0 {
+                    let mp = &mut self.fighter_mut(actual_target).mp;
+                    *mp = (*mp - o.mp_damage).max(0);
+                }
+                if let Some(Some(level)) = outcome.tension_rises.first() {
+                    let status = self.status_mut(actual_target);
+                    status.tension_level = *level;
+                    if *level == 4 {
+                        status.poison = Poison::None;
+                    }
+                }
+                if outcome.roused.first().copied().unwrap_or(false) {
+                    let status = self.status_mut(actual_target);
+                    status.clear_sleep();
+                    status.clear_confusion();
+                }
+                self.apply_kind(
+                    actual_target,
+                    actual_action,
+                    o.landed && !o.dodged && !o.blocked,
+                    world,
+                    report,
+                )?;
+            }
+            if before > 0
+                && o.hp_after <= 0
+                && !o.fled
+                && let Who::Monster(j) = actual_target
+            {
+                self.register_kill(j);
+            }
+            if let (Who::Party(slot), Who::Monster(j)) = (who, actual_target) {
+                let memory = &mut self.last_attackers[j];
+                memory[1] = memory[0];
+                memory[0] = Some(slot);
+            }
+            if !o.landed || o.dodged || o.blocked || o.amount < 1 {
+                self.combo = Combo {
+                    target: self.combo.target,
+                    ..Combo::default()
+                };
+            }
+            outcomes.push((actual_target, o.clone()));
+        }
+        if tension_spent {
+            self.status_mut(who).tension_level = 0;
+        }
+        let mp = &mut self.fighter_mut(who).mp;
+        *mp = (*mp - i32::from(action.mp_cost)).max(0);
+        report.events.push(Event::Acted {
+            who,
+            action: skill.number,
+            outcomes,
+        });
+        Ok(())
+    }
+
     /// Runs the kernel for one action and everything the original does around it: the combo
     /// counter, [`resolve_action`], the HP, MP, statuses and flight applied, the kills
     /// registered, the end test and the actor's status tick.
@@ -1336,6 +1886,18 @@ impl Battle {
         world: &mut Random,
     ) -> Result<(), BattleError> {
         let action = skill.action.clone().map_err(BattleError::from)?;
+        if self.may_redirect(who, &action, &targets) {
+            let actor = self.fighter_snapshot(who);
+            let victims: Vec<Fighter> = targets.iter().map(|&w| self.fighter_snapshot(w)).collect();
+            super::model::validate(&actor, &action, &victims)?;
+            let mut rng = std::mem::replace(&mut self.rng, Random::new(0));
+            let result = self
+                .resolve_redirected(who, skill, &action, &targets, turn, report, world, &mut rng);
+            self.rng = rng;
+            result?;
+            self.finish_action(who, report);
+            return Ok(());
+        }
         let actor = self.fighter_snapshot(who);
         // `GetAttackBaseDamage` (`ov_024::021e7bc0`) reads the base attack (`+0x134` `+0x34`)
         // unless the action carries `+0x10` bit 9 (`0x200`); then it reads the buffed word
@@ -1453,7 +2015,13 @@ impl Battle {
             outcomes,
         });
 
-        // `func_ov000_02157d3c`: the end test, the party's fall first.
+        self.finish_action(who, report);
+        Ok(())
+    }
+
+    /// `func_ov000_02157d3c`'s end test and the actor's status tick (`func_ov000_0215858c`,
+    /// `func_ov000_021599f4`).
+    fn finish_action(&mut self, who: Who, report: &mut RoundReport) {
         if self.party_standing().is_empty() {
             self.result = Some(BattleResult::Lost);
         } else if self.monsters_standing().is_empty() {
@@ -1461,16 +2029,12 @@ impl Battle {
         }
         match self.result {
             Some(result) => report.events.push(Event::End(result)),
-            // `func_ov000_0215858c`: the actor's status tick draws once whatever its state, then
-            // the wear-off rolls of its statuses; `func_ov000_021599f4` then takes a pass off
-            // their counts.
             None => {
                 self.rng.next_max(100);
                 self.tick_status(who);
                 self.decrement_status(who);
             }
         }
-        Ok(())
     }
 
     /// The kind handlers of the chapter 2 actions, once one target's pass is settled: 3 attack
