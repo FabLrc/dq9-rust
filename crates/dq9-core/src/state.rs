@@ -12,11 +12,11 @@ use std::collections::BTreeSet;
 use dq9_formats::hero::{HeroLook, Sex};
 use dq9_formats::map::StartPoint;
 use dq9_formats::save::{
-    EVENT_FLAGS_SIZE, EventFlags, EventFlagsMut, GLOBAL_FLAGS_SIZE, NO_ITEM, QUEST_COUNT, Save,
-    Slot, SlotMut, Warp,
+    CHARACTER_COUNT, EVENT_FLAGS_SIZE, EquipSlot, EventFlags, EventFlagsMut, GLOBAL_FLAGS_SIZE,
+    NO_ITEM, QUEST_COUNT, Save, Slot, SlotMut, Warp,
 };
 
-use crate::party::{HELD_ITEMS, PARTY_MAX, Party};
+use crate::party::{Character, HELD_ITEMS, PARTY_MAX, Party};
 
 /// Length of the in-game day in seconds (`GameState+0x3d0`, 420.0 in RAM).
 pub const DAY_LENGTH: f32 = 420.0;
@@ -441,8 +441,12 @@ impl GameState {
     /// The checksums stay stale ([`SlotMut::seal`]); the ranges returned are the slot-relative
     /// bytes written, sorted and deduplicated.
     ///
-    /// Not written, because the state does not carry them: the standby count and the party
-    /// order (member object ids, not record indices), the per-vocation seeds (`+0x58`), the
+    /// The standby count, the party count and the party order are written too: the two counts
+    /// follow [`Party::standby`] and [`Party::members`], and the order is
+    /// [`Party::party_order`] (the member-object ids the save holds), so a load and a write
+    /// keep the characters' arrangement (`docs/re/save.md`, § "Writing").
+    ///
+    /// Not written, because the state does not carry them: the per-vocation seeds (`+0x58`), the
     /// record's `+0x14c` base attributes (fields 0 to 6 — the original writes them as a cache
     /// of the live attributes **after** seeds and equipment, which the state does not model,
     /// and its load recomputes them anyway), the bank, medals, visited places, special guests,
@@ -501,33 +505,67 @@ impl GameState {
             ranges.push(flags.set_current_track(events.current_track().try_into().unwrap_or(0)));
         }
         let count = self.party.members.len();
-        if count > PARTY_MAX {
+        let standby = self.party.standby.len();
+        if count > PARTY_MAX || standby + count > CHARACTER_COUNT {
             return Err(StateError::BadParty);
         }
+        ranges.push(slot.set_standby_count(standby as u8));
         ranges.push(slot.set_party_count(count as u8));
-        let standby = usize::from(slot.as_slot().standby_count());
-        for (index, member) in self.party.members.iter().enumerate() {
-            let record = standby.checked_add(index).ok_or(StateError::BadParty)?;
+        ranges.push(slot.set_roster_word(self.party.roster_word));
+        let mut order = self.party.order.clone();
+        order.truncate(count);
+        if order.len() != count {
+            order = (0..count as u8).collect();
+        }
+        if count > 0 {
+            ranges.push(slot.set_party_order(&order));
+        }
+        // The save's records hold the characters kept at the inn first, then the party's
+        // (`Save_Serialize` copies `standby_count × 0x23c` from the party array, then writes
+        // each active member), so record `i` is standby `i` and record `standby + i` is party
+        // member `i`.
+        let roster: Vec<(usize, &Character, Option<usize>)> = self
+            .party
+            .standby
+            .iter()
+            .enumerate()
+            .map(|(index, member)| (index, member, None))
+            .chain(
+                self.party
+                    .members
+                    .iter()
+                    .enumerate()
+                    .map(|(index, member)| (standby + index, member, Some(index))),
+            )
+            .collect();
+        for (record, member, held_slot) in roster {
             // An empty place keeps the word it already had when that word is empty too
             // (`0` and `NO_ITEM` both read as empty): a write of unchanged state must not
             // change the representation an input save used.
+            // The "keep the empty word" choices compare against the member's **own source
+            // record**, which `set_record` is about to write: the target index's old words
+            // belong to a different character after a move (`ov_003::0216201c`).
+            let source = dq9_formats::save::Character::from_bytes(&member.record.0);
             let (current_equipment, current_held, current_look): (
                 [u16; 8],
                 [u16; HELD_ITEMS],
-                Option<HeroLook>,
+                HeroLook,
             ) = {
                 let current = slot.as_slot();
-                let character = current.character(record);
                 (
-                    core::array::from_fn(|i| {
-                        character.map_or(0, |c| c.equipment(dq9_formats::save::EquipSlot::ALL[i]))
-                    }),
-                    current.held_items(index).unwrap_or([0; HELD_ITEMS]),
-                    character.map(|c| HeroLook::from_character(&c)),
+                    core::array::from_fn(|i| source.equipment(EquipSlot::ALL[i])),
+                    held_slot
+                        .and_then(|index| current.held_items(index))
+                        .unwrap_or([0; HELD_ITEMS]),
+                    HeroLook::from_character(&source),
                 )
             };
             {
                 let mut saved = slot.character_mut(record).ok_or(StateError::BadParty)?;
+                // The record first, so the fields the model does not own follow the character
+                // when a move rewrites it at another index; every modelled field below then
+                // overlays the live value.
+                ranges.push(saved.set_record(&member.record.0));
                 ranges.push(saved.set_name_raw(&member.name));
                 ranges.push(saved.set_gender(u8::from(member.sex == Sex::Woman)));
                 // The look, from the live member: `func_020830cc` (the writer of
@@ -540,22 +578,13 @@ impl GameState {
                 // unchanged save keeps its bytes (the look's hair colour is clamped to
                 // 0..=9 on read and rewriting it would normalise an out-of-band byte).
                 let look = &member.look;
-                let face = current_look
-                    .as_ref()
-                    .is_none_or(|c| c.face_item != look.face_item);
-                let hair = current_look
-                    .as_ref()
-                    .is_none_or(|c| c.hair_item != look.hair_item);
-                let hair_color = current_look
-                    .as_ref()
-                    .is_none_or(|c| c.hair_color != look.hair_color);
-                let skin = current_look
-                    .as_ref()
-                    .is_none_or(|c| c.skin_tone != look.skin_tone);
-                let eyes = current_look
-                    .as_ref()
-                    .is_none_or(|c| c.eye_color != look.eye_color);
-                let body = current_look.as_ref().is_none_or(|c| c.build != look.build);
+                let source = &current_look;
+                let face = source.face_item != look.face_item;
+                let hair = source.hair_item != look.hair_item;
+                let hair_color = source.hair_color != look.hair_color;
+                let skin = source.skin_tone != look.skin_tone;
+                let eyes = source.eye_color != look.eye_color;
+                let body = source.build != look.build;
                 if face {
                     ranges.push(saved.set_face_item(look.face_item));
                 }
@@ -614,13 +643,15 @@ impl GameState {
                     ranges.push(saved.set_max_mp(member.max_mp));
                 }
             }
-            let held: [u16; HELD_ITEMS] =
-                core::array::from_fn(|slot| match member.held_items[slot] {
-                    Some(item) => item,
-                    None if is_empty_word(current_held[slot]) => current_held[slot],
-                    None => NO_ITEM,
-                });
-            ranges.extend(slot.set_held_items(index, &held));
+            if let Some(held_slot) = held_slot {
+                let held: [u16; HELD_ITEMS] =
+                    core::array::from_fn(|slot| match member.held_items[slot] {
+                        Some(item) => item,
+                        None if is_empty_word(current_held[slot]) => current_held[slot],
+                        None => NO_ITEM,
+                    });
+                ranges.extend(slot.set_held_items(held_slot, &held));
+            }
         }
         // The bag is part of the state (`Party::from_slot` fills it) and the session mutates
         // it: containers, item use and battle drops all go through `Bag`.
@@ -1469,12 +1500,121 @@ mod tests {
     fn a_party_past_the_character_table_is_refused() {
         let bytes = played_save();
         let mut state = GameState::from_save(&Save::parse(&bytes).unwrap()).unwrap();
-        let extra = state.party.members[0].clone();
-        state.party.members.push(extra);
         let mut save = Save::parse(&bytes).unwrap();
-        save.slot_mut(0).unwrap().set_standby_count(12);
         let mut slot = save.slot_mut(0).unwrap();
+        assert!(state.write_into(&mut slot).is_ok());
+        // Five active members.
+        let extra = state.party.members[0].clone();
+        state.party.members = vec![extra.clone(); 5];
         assert_eq!(state.write_into(&mut slot), Err(StateError::BadParty));
+        // The thirteen record slots: ten standby with four active members overflows.
+        state.party.members = vec![extra.clone(); 4];
+        state.party.standby = vec![extra; 10];
+        assert_eq!(state.write_into(&mut slot), Err(StateError::BadParty));
+    }
+
+    /// The Quester's Rest's arrangement is part of the save: the standby count, the party
+    /// count and the order list round-trip, and the standby records sit before the party's
+    /// (`Save_Serialize`'s standby copy then the active members, `docs/re/save.md`).
+    #[test]
+    fn a_save_round_trip_keeps_the_party_counts_and_order() {
+        let bytes = played_save();
+        let mut state = GameState::from_save(&Save::parse(&bytes).unwrap()).unwrap();
+        let extra = state.party.members[0].clone();
+        state.party.standby = vec![extra.clone()];
+        state.party.members.push(extra);
+        state.party.order = vec![0, 1];
+        state.party.roster_word = 4;
+        state.party.members[1].name = [0x30, 0x31, 0, 0, 0, 0, 0, 0, 0, 0];
+
+        let mut save = Save::parse(&bytes).unwrap();
+        {
+            let mut slot = save.slot_mut(0).unwrap();
+            state.write_into(&mut slot).unwrap();
+            slot.seal();
+        }
+        let slot = save.slot(0).unwrap();
+        assert_eq!(slot.standby_count(), 1);
+        assert_eq!(slot.party_count(), 2);
+        assert_eq!(slot.party_order(), [0, 1]);
+        assert_eq!(slot.roster_word(), 4);
+        assert_eq!(
+            slot.character(0).unwrap().name_raw()[..2],
+            state.party.standby[0].name[..2]
+        );
+        assert_eq!(
+            slot.character(2).unwrap().name_raw()[..2],
+            state.party.members[1].name[..2],
+            "record standby + 1 is the second member"
+        );
+
+        let back = Party::from_slot(&slot).unwrap();
+        assert_eq!(back.standby.len(), 1);
+        assert_eq!(back.members.len(), 2);
+        assert_eq!(back.party_order(), [0, 1]);
+        assert_eq!(back.roster_word, 4);
+        assert_eq!(back.standby[0].name, state.party.standby[0].name);
+        assert_eq!(back.members[1].name, state.party.members[1].name);
+    }
+
+    /// The fields the model does not interpret travel with the character: a standby record's
+    /// character id (`+0x00`) and seeds (`+0x58`) are written at the index the member moves
+    /// to, not left behind (`Save_Serialize` copies whole records, `docs/re/party.md`).
+    #[test]
+    fn a_move_carries_the_record_fields_the_model_does_not_read() {
+        let bytes = played_save();
+        let mut state = GameState::from_save(&Save::parse(&bytes).unwrap()).unwrap();
+        let mut standby = state.party.members[0].clone();
+        standby.name = [0x30, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        standby.record[0] = 0x77;
+        standby.record[0x58..0x5c].copy_from_slice(&[9, 8, 7, 6]);
+        state.party.standby = vec![standby];
+        state.party.recruit(0).unwrap();
+        assert_eq!(state.party.members[1].record[0], 0x77);
+
+        let mut save = Save::parse(&bytes).unwrap();
+        {
+            let mut slot = save.slot_mut(0).unwrap();
+            state.write_into(&mut slot).unwrap();
+            slot.seal();
+        }
+        let record = save.slot(0).unwrap().character(1).unwrap().bytes().to_vec();
+        assert_eq!(record[0], 0x77, "the character id follows the move");
+        assert_eq!(
+            &record[0x58..0x5c],
+            [9, 8, 7, 6],
+            "the seeds follow the move"
+        );
+    }
+
+    /// An unequipped word is written as empty even when the target record's word was empty:
+    /// the keep-the-word choice reads the member's own source record, not the target index's.
+    #[test]
+    fn an_unequipped_item_is_cleared_on_a_moved_record() {
+        let bytes = played_save();
+        let mut state = GameState::from_save(&Save::parse(&bytes).unwrap()).unwrap();
+        let mut standby = state.party.members[0].clone();
+        standby.equipment.weapon = None;
+        assert_eq!(
+            u16::from_le_bytes([standby.record[366], standby.record[367]]),
+            20_004,
+            "the source record still holds the weapon"
+        );
+        state.party.standby = vec![standby];
+        state.party.recruit(0).unwrap();
+
+        let mut save = Save::parse(&bytes).unwrap();
+        {
+            let mut slot = save.slot_mut(0).unwrap();
+            state.write_into(&mut slot).unwrap();
+            slot.seal();
+        }
+        let record = save.slot(0).unwrap().character(1).unwrap();
+        assert_eq!(
+            record.equipment(EquipSlot::Weapon),
+            NO_ITEM,
+            "the moved record's weapon is clear"
+        );
     }
 
     #[test]

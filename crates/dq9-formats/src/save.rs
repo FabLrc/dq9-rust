@@ -65,6 +65,12 @@ pub const SEEDS_PER_VOCATION: usize = 9;
 
 const CHARACTER_OFFSET: usize = 136;
 const CHARACTER_SIZE: usize = 572;
+/// Bytes of one character record, [`CHARACTER_SIZE`] in the types' own terms.
+pub const CHARACTER_RECORD_SIZE: usize = CHARACTER_SIZE;
+/// The word that raises the standby list's capacity: `func_ov003_02160c58` reads it from
+/// `GameState+0x3974` (save `Main+0x2c38`), held to 4, and the list holds `min(n + 8, 12)`
+/// (`docs/re/party.md`, § "Party management at the Quester's Rest").
+pub const ROSTER_WORD: usize = 11456;
 const STANDBY_COUNT: usize = 7572;
 const PARTY_ORDER: usize = 7573;
 const PARTY_COUNT: usize = 7577;
@@ -677,6 +683,11 @@ impl<'a> Slot<'a> {
         u32_at(self.0, GOLD_ON_HAND)
     }
 
+    /// The standby list's capacity word (`Main+0x2c38`, [`ROSTER_WORD`]); 0 on the demo.
+    pub fn roster_word(&self) -> u32 {
+        u32_at(self.0, ROSTER_WORD)
+    }
+
     pub fn gold_in_bank(&self) -> u32 {
         u32_at(self.0, GOLD_IN_BANK)
     }
@@ -751,6 +762,14 @@ impl<'a> Slot<'a> {
 /// One character record (572 bytes).
 #[derive(Clone, Copy)]
 pub struct Character<'a>(&'a [u8]);
+
+impl<'a> Character<'a> {
+    /// A view of a whole record's bytes (the caller passes [`CHARACTER_RECORD_SIZE`] bytes):
+    /// used by the writer to read the fields a character's own source record carries.
+    pub fn from_bytes(bytes: &'a [u8]) -> Self {
+        Self(bytes)
+    }
+}
 
 impl core::fmt::Debug for Character<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1068,6 +1087,12 @@ impl SlotMut<'_> {
         GOLD_ON_HAND..GOLD_ON_HAND + 4
     }
 
+    /// The standby list's capacity word (`Main+0x2c38`, [`ROSTER_WORD`]).
+    pub fn set_roster_word(&mut self, word: u32) -> Range<usize> {
+        put_u32(self.0, ROSTER_WORD, word);
+        ROSTER_WORD..ROSTER_WORD + 4
+    }
+
     /// The bag the party carries (`Main+0x1d5c`, `docs/re/party.md`): the capacity at `+8`,
     /// then the ids and quantities of its slots. An empty slot keeps the empty word it
     /// already had (`0` or [`NO_ITEM`]); the pointer words and the block's tail stay as they
@@ -1315,6 +1340,16 @@ impl core::fmt::Debug for CharacterMut<'_> {
 impl CharacterMut<'_> {
     fn range(&self, at: usize, len: usize) -> Range<usize> {
         self.base + at..self.base + at + len
+    }
+
+    /// Copies a whole record (at most [`CHARACTER_RECORD_SIZE`] bytes): the fields the model
+    /// does not interpret (the character id at `+0x00`, the seeds at `+0x58`, the stat cache's
+    /// fields 0-6 and 11-13, the spells at `+0x111` and the per-vocation equipment at `+0x17C`)
+    /// travel with the character when a move rewrites it at another index.
+    pub fn set_record(&mut self, record: &[u8]) -> Range<usize> {
+        let n = record.len().min(CHARACTER_SIZE);
+        self.bytes[..n].copy_from_slice(&record[..n]);
+        self.range(0, CHARACTER_SIZE)
     }
 
     /// Name glyphs ([`Character::name_raw`]): at most [`NAME_LEN`] bytes, zero-padded.

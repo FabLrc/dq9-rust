@@ -70,7 +70,8 @@ not are decoded by `Party`/`Character`.
 
 The hero is the first party member: party slot `i` is record `standby_count + i` (the count is
 `7572`, the party size `7577`). `Slot::party_order` (`7573`) holds the member-object ids the
-game assigns, not record indices, and the model does not need them.
+game assigns, not record indices; `Party::order` keeps the list so a load→save round trip
+reproduces it, and a recruit/leave updates it (§ "Party management at the Quester's Rest").
 
 **The stat block (`+0x14C`)** is five words, fourteen 10-bit fields, three to a word
 (`(bits 0-9, 10-19, 20-29)`). Fields 0 to 6 are the base attributes in the live object's order
@@ -188,6 +189,79 @@ Tests: `party::tests::a_change_of_vocation_keeps_every_vocation_and_takes_its_ow
 `a_changed_vocation_round_trips_through_the_slot`; the screen's
 `services::vocation::tests::{the_vocation_list_comes_from_the_rom_in_the_abbey_order,
 the_screen_changes_and_revokes_a_vocation}`.
+
+## Party management at the Quester's Rest
+
+Implementation: `crates/dq9-core/src/party.rs` (`Party::standby`, `Party::order`,
+`Party::recruit`, `Party::leave`, `PartyRefusal`), the write-back in
+`crates/dq9-core/src/state.rs`, and the screen `crates/dq9-app/src/app/services/partners.rs`.
+The tag and the overlay were read on the European image; the addresses are the overlay's own
+(identical in both releases).
+
+**The entry.** The talk tag is **`<LUIDA>`**, code 5 of `func_0206f550`'s table at
+`0x020f0afc` (`<LUIDA>`'s string at `0x020f0aa8`; code 1 `<INN=`, 2 `<CHURCH=`, 3 `<BANK>`,
+4 `<SHOP=`, 6 `<RIKKA>`, 9 `<DAMA>`). `func_0206f6cc` case 5 calls
+`ov_017::021b65e0(?, 0)`, which writes service record `0x17` with mode 0 at `+0x1c`
+(`ov_017::021b6790`) and queues it; `<LAVIELL>` (code 8) is the same launcher with mode 1. The
+dispatcher `ov_017::021b688c` builds overlay 3's party object (`func_ov003_0215f9c0`; its
+`+0x464` bits 16-17 are set when the mode is non-zero) and steps it. The real line is NPC 210
+(Patty) of `R01C0`, `210_en.bin` record 2, exactly `<LUIDA>\n<TURN=0.00>`; the other `R01`…`R04`
+files carry the same line (the local text dump under `build/scratch/challenger-msg/text/en/`).
+
+**The menu** is `bm_lui` window `0x1E` (`0x1D` when the party is the Hero alone), whose item
+ids the step switch of `ov_003::0216201c` tests: `0xb9` Call Up a Friend, `0xba` Drop Off a
+Friend, `0xbb` Part With a Friend, `0xbc` Cancel (`bm_lui_en.bin`'s records of that index).
+The words are `str_lui` (`str_lui_en.nat`): 0 the greeting, 4/76 the lists, 5/6 the full party,
+7/10 the drop-off question, 8/80 a join, 11/81 a leave, 12 the fallen refusal, 69 the full
+list, 72 the empty list, 68 the farewell.
+
+**The limits, read from the overlay:**
+
+- **Four in the party** (`cmp r0, #4` at `0x021621a4`, `0x021628a4`, `0x0216322c`,
+  `0x021632f0`).
+- **The standby list holds `min(n + 8, 12)`** (`func_ov003_02160c58`), `n` at
+  `GameState+0x3974` held to 4. **`n` is in the save at `Main+0x2c38` (slot 11456)**:
+  `func_020a95a4` copies it to `+0xf70` and `Save_Serialize` writes it back; the demo's is 0
+  (capacity 8). `free = capacity − standby_count`, the byte at `GameState+0x5690`
+  (`func_020a95a4` copies it from the save's `7572`): the party's records are not in the list.
+  The `Main` block's 13 record slots are a separate hard limit, `standby + party ≤ 13`.
+- **The moves**: a call-up removes the record from the standby list and appends it to the
+  party (`ov_003::0216253c`); a drop-off appends it to the list and closes the party's ranks
+  (`ov_003::02162ba8`). A drop-off needs a free list place (line 69); a **fallen** member is
+  refused (`[obj+0x130] & 1`, line 12); the member's held items go into the bag (lines 14/86;
+  `func_ov017_021b6bb8` **discards the bag add's result**, so a full bag loses what does not
+  fit and the member still leaves), the worn equipment stays on the record.
+- **No cost**: no step reads or writes the purse.
+
+**The save.** `standby_count` `7572`, the order `7573` (four bytes, member-object ids; the
+demo's is `[0, 3, 2, 1]`), the party count `7577`, the capacity word `11456`; the records hold
+`[standby][party]`, party slot `i` at `standby_count + i`. `Party::from_slot` reads the
+standby records with no held items; `GameState::write_into` writes the two counts, the order
+and the word (the loaded values unchanged, or the updated list after a move) and both groups'
+records. The demo's `[0, 3, 2, 1]` proves the ids are not record indices: a write must not
+renumber them. `Character::record` keeps the source record, and the writer copies it before
+overlaying the modelled fields, so a character id (`+0x00`), seeds (`+0x58`), the stat
+cache's fields 0-6 and 11-13, the spells (`+0x111`) and the per-vocation equipment (`+0x17C`)
+follow a move instead of staying at the old index.
+
+**The port.** `Party::recruit`/`Party::leave` apply the rules and return `PartyRefusal`
+(`PartyFull`, `Leader`, `LastMember`, `Fallen`, `RosterFull`, `NoSuchStandby`,
+`NoSuchMember`); `Party::roster_capacity` is `min(n + 8, 12)` from the save's word (0 on the
+demo, so 8), and the drop-off tests `standby == capacity` as the original tests `free == 0`
+(a malformed save above the capacity is not refused). Recruiting appends the first free
+member-object id; leaving drops the entry. The capacity word is written as loaded; the
+original clamps it to 4 when `func_ov003_02160c58` runs, so a word above 4 is not normalised
+here **[limit]**.
+**Not modelled**: "Recruit a Friend" (overlay 9's character creation), "Part With a Friend" (a
+permanent deletion), the guest lists, Egg On, and the original's window layout. The original's
+second refusal in `ov_003::02162ba8` (the record's `+0x56b >> 4` being 2, 3 or 4 → lines
+0x54/0x55) is not modelled; its meaning is not established.
+
+Tests: `party::tests::{a_recruit_appends_and_a_leave_moves_the_member_to_standby,
+the_party_limits_and_refusals_are_the_originals}`,
+`state::tests::a_save_round_trip_keeps_the_party_counts_and_order`, and the app's
+`services::partners::tests` plus
+`facility::tests::the_luida_service_opens_pattys_screen_and_calls_a_member_up`.
 
 ## The party in a checkpoint (`dq9re state --json`)
 

@@ -35,6 +35,7 @@ mod bank;
 pub(crate) mod containers;
 mod draw;
 mod open;
+mod partners;
 mod skillup;
 mod tables;
 mod tactics;
@@ -124,6 +125,9 @@ enum Screen {
     /// Alltrades Abbey's vocation screen (`ov_003::02154af4`, [`vocation`]): the member, the
     /// twelve vocations and a revocation.
     Vocation,
+    /// Patty's Party Planning Place (`<LUIDA>`, service `0x17`, [`partners`]): call a standby
+    /// character up, drop a member off, or leave.
+    Party,
     Notice,
 }
 
@@ -424,6 +428,8 @@ pub struct Services {
     /// The Abbey's words and the screen while it is open (`ov_003::021560e4`, [`vocation`]).
     vocation_words: Option<Box<vocation::Words>>,
     vocation: Option<vocation::State>,
+    /// Patty's words and where the visit is (`<LUIDA>`, [`partners`]).
+    partners: Option<partners::State>,
     /// The Confession reached 110: the application ends the session once it is taken.
     end_session: bool,
     priest: Option<PriestState>,
@@ -459,6 +465,7 @@ impl Services {
         self.skillup = None;
         self.tactics = None;
         self.vocation = None;
+        self.partners = None;
         self.pending = None;
         self.held_item = None;
         self.cursor = 0;
@@ -696,6 +703,10 @@ impl Services {
             Screen::SkillUp => self.press_skillup(button, party),
             Screen::Tactics => self.press_tactics(button, party),
             Screen::Vocation => self.press_vocation(button, party),
+            Screen::Party => {
+                self.press_partners(button, party);
+                Effect::None
+            }
             Screen::Misc => {
                 if self.cursor == misc_line::TACTICS_ROW && matches!(button, Button::Confirm) {
                     self.open_tactics(party);

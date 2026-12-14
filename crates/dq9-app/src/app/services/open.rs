@@ -1,5 +1,5 @@
-//! Opening a screen: the field menu, a shop, an inn, a church, the bank, Alltrades Abbey and
-//! the priest's line.
+//! Opening a screen: the field menu, a shop, an inn, a church, the bank, Alltrades Abbey,
+//! Patty's party planning and the priest's line.
 
 use super::ChurchState;
 use super::InnState;
@@ -102,6 +102,7 @@ impl Services {
             ServiceTag::Church(number) => self.open_church(number, rom, party)?,
             ServiceTag::Bank => self.open_bank(rom, party)?,
             ServiceTag::Vocation => self.open_vocation(rom, party)?,
+            ServiceTag::Party => self.open_partners(rom, party)?,
         }
         Ok(())
     }

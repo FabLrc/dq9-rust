@@ -214,9 +214,10 @@ impl HeroIdentity {
 }
 
 /// A service tag ending a talk line (`func_0206f550`, wiki *Text events*): `<INN=n>`,
-/// `<CHURCH=n>`, `<SHOP=n>`, `<BANK>` and `<DAMA>`. The compiler drops the inn, church and
-/// shop tags from the displayed text (`dq9_formats::message::SKIPPED`); the conversation
-/// keeps every tag here so that the application opens the facility once the window closes.
+/// `<CHURCH=n>`, `<SHOP=n>`, `<BANK>`, `<LUIDA>` and `<DAMA>`. The compiler drops the inn,
+/// church and shop tags from the displayed text (`dq9_formats::message::SKIPPED`); the
+/// conversation keeps every tag here so that the application opens the facility once the
+/// window closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServiceTag {
     /// `<INN=n>` opens `str_in<n − 1>`.
@@ -233,15 +234,21 @@ pub enum ServiceTag {
     /// whose step dispatcher `ov_003::02154af4` is `Services::open_vocation`'s screen.
     /// `<DAMA_SATORI>` (code 10, mode 1) is no English talk line and stays unparsed.
     Vocation,
+    /// `<LUIDA>`, tag code 5: Patty's Party Planning Place (`ov_017::021b65e0` mode 0,
+    /// service `0x17`). Opens `str_lui` and `bm_lui` (`docs/re/party.md`,
+    /// § "Recruitment — Patty's Party Planning Place").
+    Party,
 }
 
 /// Whether a talk line is only a service tag with no words to say: the 48 bank lines
-/// (`<BANK>`, NPC 212 of the `R01`..`R04` talk files) and the abbey's `<DAMA>` lines (NPC 17
-/// of `X02F0`, `X02G0`, `X02K0` and `X02Q0`), all read so (`docs/re/facility.md`).
+/// (`<BANK>`, NPC 212 of the `R01`..`R04` talk files), the abbey's `<DAMA>` lines (NPC 17 of
+/// `X02F0`, `X02G0`, `X02K0` and `X02Q0`) and Patty's `<LUIDA>` line (NPC 210 of the `R01`
+/// files, record 2), all read so (`docs/re/facility.md`, `docs/re/party.md`).
 fn bare_service(text: &[u8]) -> Option<ServiceTag> {
     match text.trim_ascii() {
         b"<BANK>" => Some(ServiceTag::Bank),
         b"<DAMA>" => Some(ServiceTag::Vocation),
+        b"<LUIDA>" => Some(ServiceTag::Party),
         _ => None,
     }
 }
@@ -249,7 +256,8 @@ fn bare_service(text: &[u8]) -> Option<ServiceTag> {
 /// The first service tag of a talk line, as `func_0206f550` strips it: the table's prefixes
 /// are tried at every `<` in the text, so the earliest tag in the line wins. Tags are matched
 /// as written on the cartridge (upper case); `<INN=`, `<CHURCH=` and `<SHOP=` read their
-/// number up to `>` (a tag with no digits names nothing), `<BANK>` and `<DAMA>` carry none.
+/// number up to `>` (a tag with no digits names nothing), `<BANK>`, `<LUIDA>` and `<DAMA>`
+/// carry none.
 pub fn service_tag(text: &[u8]) -> Option<ServiceTag> {
     let mut rest = text;
     // Another tag (`<PAGE>`, `<,>`…) or a stray `<` is stepped over.
@@ -261,6 +269,7 @@ pub fn service_tag(text: &[u8]) -> Option<ServiceTag> {
             (b"<BANK>".as_slice(), 2),
             (b"<SHOP=".as_slice(), 3),
             (b"<DAMA>".as_slice(), 4),
+            (b"<LUIDA>".as_slice(), 5),
         ] {
             if !rest.starts_with(prefix) {
                 continue;
@@ -270,6 +279,9 @@ pub fn service_tag(text: &[u8]) -> Option<ServiceTag> {
             }
             if kind == 4 {
                 return Some(ServiceTag::Vocation);
+            }
+            if kind == 5 {
+                return Some(ServiceTag::Party);
             }
             let mut number = 0u32;
             let mut read = false;

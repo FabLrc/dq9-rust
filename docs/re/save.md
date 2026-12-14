@@ -98,7 +98,8 @@ cross-checked with the code's copy lengths. Raw access: `Slot::block(Block)`.
 
 `Main` in detail (slot offsets): characters `136 + 572 n`; `7572` characters in
 reserve; `7573` party order (4); `7577` party size; `7578 + 18 n` held items
-(8 × u16 + 2 bytes); `11448` gold on hand; `11452` gold in bank; `11460` mini medals;
+(8 × u16 + 2 bytes); `11448` gold on hand; `11452` gold in bank; **`11456` the standby
+list's capacity word** (`n` of `min(n + 8, 12)`); `11460` mini medals;
 `11476` current map id (109 in the demo; `Save_LoadSlot` copies it to
 `GameState+0x7e74`, and the observed map `C01M09` has id 109); `7652` bag (0x1d4 bytes,
 see "Unknown"); settings and starting data `11488..11519`; the byte `11562` (buffer
@@ -641,8 +642,12 @@ save test runs when `DQ9_SAVE` names one).
 | global flags (`set_global_flag`, all 4,512 bits) | event block `+0x8c`, `0x234` | the event block's flag array |
 | quest nibbles (`set_quest`, 204) | event block `+0x2cc`, `0x66` | the event block's quest quartets |
 | current track (`set_current_track`) | event block `+0x332` | the event block's selector |
+| standby count (`set_standby_count`) | 7572 | `party.standby.len()` |
 | party count (`set_party_count`) | 7577 | `party.members.len()` (at most 4) |
-| members (`character_mut`): name glyphs, sex, face, hair, hair colour, skin tone, eye colour and body (`set_face_item`/`set_hair_item`/`set_hair_color`/`set_skin_color`/`set_eye_color`/`set_body`), vocation, 13 levels, 13 revocation counts (`set_revocations`), 13 experiences, equipment, skill points, the 27 skill-tree bytes (`+0xF6`), skill panel bytes, current HP and MP and their maxima (`set_hp`/`set_mp`/`set_max_hp`/`set_max_mp`, 10-bit fields 7/8 and 9/10 of `+0x14c`) | records `136 + 572 n` | `party.members`, records `standby_count + i` |
+| party order (`set_party_order`) | 7573 | `party.party_order()` (the loaded ids, or the list after a move) |
+| standby capacity word (`set_roster_word`) | 11456 | `party.roster_word` |
+| standby records (`set_record` + `character_mut`) | records `136 + 572 n`, `n < standby` | `party.standby` |
+| members (`set_record`, then `character_mut`): name glyphs, sex, face, hair, hair colour, skin tone, eye colour and body (`set_face_item`/`set_hair_item`/`set_hair_color`/`set_skin_color`/`set_eye_color`/`set_body`), vocation, 13 levels, 13 revocation counts (`set_revocations`), 13 experiences, equipment, skill points, the 27 skill-tree bytes (`+0xF6`), skill panel bytes, current HP and MP and their maxima (`set_hp`/`set_mp`/`set_max_hp`/`set_max_mp`, 10-bit fields 7/8 and 9/10 of `+0x14c`) | records `136 + 572 n` | `party.members`, records `standby_count + i` |
 | held items (`set_held_items`) | `7578 + 18 i` | `member.held_items` |
 | bag (`set_bag`: capacity, ids, quantities) | `7652`, `0x1d4` bytes | `party.bag` |
 | gold (`set_gold_on_hand`) | 11448 | `party.gold` |
@@ -657,10 +662,11 @@ from `member.hp`/`mp`/`max_hp`/`max_mp`, so a round trip reproduces the record. 
 0 in the state means "not established yet" (a new game's hero before the tables): the
 record's own value and the current value beside it are then kept rather than zeroed.
 
-The base attributes (fields 0 to 6) are **not** written: the record holds the values **with
+The base attributes (fields 0 to 6) are **not recomputed**: the record holds the values **with
 the seeds and the worn equipment's modifiers** (`func_02083e28`, e.g. the demo's Sage 91 has
 246 strength for a table value of 186), while the state's copy (`apply_level_tables`) is the
-level row only, so writing it would replace the game's total with a smaller one. The original
+level row only, so writing it would replace the game's total with a smaller one. The source
+record is copied instead, so the cache keeps its value. The original
 writes that cache on every save and its **load** never reads it back (§ "Fields typed by
 `dq9_formats::save`") — it recomputes the same total — so leaving the cache alone changes no
 value either side reads; it only shows to the save editor, where the fields stay one level
@@ -668,13 +674,26 @@ behind when the port grants a level **[limit]**. The port's own `Character::stat
 level row, not the original's seed-and-equipment total (a separate, pre-existing limit of
 `party.md`).
 
-Kept **byte for byte**, because the state does not carry them: the standby count and the
-party order (member object ids, not record indices), the per-vocation **seeds** (`+0x58`),
-the record's `+0x14c` base attributes (fields 0 to 6), the bank, medals, visited places,
-special guests, party tricks, unlocked vocations, the version string, and every block the
-reader leaves opaque (`QuestLog`…`Suspend`, the 12 bytes at `+0x2c0` of the event block). An
-empty equipment, held-item or bag place keeps the empty word it already had (`0` or
-`0xffff`), so a write of unchanged state changes no byte.
+The **standby count, the party count, the party order and the capacity word** are written too,
+from `Party::standby`, `Party::members`, `Party::party_order` and `Party::roster_word`: the
+records keep the characters kept at the inn first and the party's after (`Save_Serialize`'s
+standby copy, then `func_020830cc` per active member, § "The look" below), and the order list
+is the loaded one, so an unchanged save keeps its bytes (the demo's `[0, 3, 2, 1]`) while a
+recruit or a leave updates it (`docs/re/party.md`, § "Party management at the Quester's
+Rest"). A save whose standby and party records pass the thirteen record slots is refused
+(`StateError::BadParty`), like five members; the standby list's own capacity
+(`min(n + 8, 12)`, `n` at `11456`) is the screen's rule, not the writer's.
+
+Each record is written from `Character::record`, the record the character was read from,
+before the modelled fields overlay it: the character id (`+0x00`), the per-vocation **seeds**
+(`+0x58`), the `+0x14c` stat cache's fields 0-6 and 11-13, the spells at `+0x111` and the
+per-vocation equipment at `+0x17C` are therefore kept byte for byte on an unchanged save and
+**follow the character** when a recruit or a leave rewrites it at another index. Kept **byte
+for byte** for the same reason: the bank, medals, visited places, special guests, party tricks,
+unlocked vocations, the version string, and every block the reader leaves opaque
+(`QuestLog`…`Suspend`, the 12 bytes at `+0x2c0` of the event block). An empty equipment,
+held-item or bag place keeps the empty word it already had (`0` or `0xffff`), so a write of
+unchanged state changes no byte.
 
 The thirteen **revocation counts** (`+0x0F`) are written, unlike the seeds: a revocation
 changes one (`ov_003::02155e38`) and the record carries the marks to the next load

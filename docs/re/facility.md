@@ -227,7 +227,8 @@ A `.nat` file in the system-strings layout (wiki *System Strings*; the reader is
 elsewhere, 0 in `str_in14` (the soft bed, `<INN=15>`). The price is a head's price times the
 **living** (`0x0215d0d4`–`0x0215d108`; a member with HP 0 needs no bed, `func_02061bd8`). The
 Quester's Rest counter charges a flat 3 a head, a constant in code (`0x0215d0c4`), and its
-words are `str_rki`, not a `str_in` (v0.3).
+words are `str_rki`, not a `str_in`; the counter's own Stay/Rest menu is not wired to this
+inn model (only Patty's party management is, § "Patty's Party Planning Place").
 
 **EU only:** in `str_in3` to `str_in13`, line 1000 prints the price as `<val_1>`, the bed count,
 where its talk lines' copies say `<val_2>` — checked in all 11 files; the wiki reads it as a
@@ -1005,7 +1006,9 @@ smoke drives real windows; the browser capture is the coordinator's.
   whether the shop offers a partial purchase.
 - The field menu's own no-effect line (the copy is kept silently) and whether the church
   would show anything for a coffin if mode 20 were ever set.
-- The Quester's Rest's own flow (v0.3), and the inn's guest lines (no session here).
+- The Quester's Rest counter's own Stay/Rest menu (`<RIKKA>`, `str_rkm` 92, `str_rki`'s
+  lines), the counter's canvassing and guestbook, and the inn's guest lines (no session
+  here). Patty's party management is modelled (§ "Patty's Party Planning Place").
 
 - Field-menu and facility screens (`build/evidence/j4-field-services/`, native windows on
   the European ROM, `manifest.json`): `field-menu.png` (`6669e1ad98e4`), `items.png`
@@ -1107,6 +1110,70 @@ record), and the battle that opens the postgame sets 109 (wiki *Travel*). The ap
 holds it in `App::revival_map` and `start_new_game` sets 1106; there is no save writer yet
 (v0.3), so the field is documented and nothing more is done here.
 
+## Patty's Party Planning Place — `<LUIDA>`
+
+The party is managed at the Quester's Rest, at Patty's counter. The tag is **`<LUIDA>`, code 5**
+of the table at `0x020f0afc` (`<LUIDA>` at `0x020f0aa8`; the table's bytes are read, `docs/re/
+party.md`). `func_0206f6cc` case 5 calls `ov_017::021b65e0(?, 0)`, which writes service `0x17`
+(mode 0 at `+0x1c`, `ov_017::021b6790`) and queues it; `<LAVIELL>` (code 8) is the same launcher
+with mode 1. The dispatcher `ov_017::021b688c` builds overlay 3's tiny party screen object
+(`func_ov003_0215f9c0`, whose `+0x464` bits 16-17 are set when the mode is non-zero) and steps
+it. The top menu is `bm_lui` window
+`0x1E` (`0x1D` drops one row when the party is the Hero alone): the item ids `0xb9` Call Up a
+Friend, `0xba` Drop Off a Friend, `0xbb` Part With a Friend and `0xbc` Cancel, which
+`ov_003::0216201c` switches on (`0xb4` to `0xbf`). **The visit costs nothing**: no step reads
+or writes the purse.
+
+The real line in the European release is **NPC 210 (Patty) of `R01C0`, `210_en.bin` record 2**,
+exactly `<LUIDA>\n<TURN=0.00>`; 48 files `R01`…`R04` carry one, `docs/re/party.md` names the
+others. NPC 210's records 0 and 1 are her welcome, record 2 the counter.
+
+**The limits, read from the overlay:**
+
+- **The party is four** (`cmp r0, #4` at `0x021621a4`, `0x021628a4`, `0x0216322c` and
+  `0x021632f0`). Calling a standby member up with four active is refused (`str_lui` 5/6).
+- **The standby list holds `min(n + 8, 12)`** (`func_ov003_02160c58`): `n`
+  is the word at `GameState+0x3974`, held to 4 (`if (4 < n) n = 4`), and it is **in the save**
+  at `Main+0x2c38` (slot 11456; `func_020a95a4` copies it to `+0xf70`, `Save_Serialize`
+  writes it back). The 13 record slots of the `Main` block are a separate hard limit:
+  `standby + party ≤ 13`.
+- **Dropping off needs a free list place** (`func_ov003_02160c58` returns
+  `capacity − standby_count`, `GameState+0x5690` being the standby count; zero → line 69,
+  "your list's full already"). The party's records are not in this list, so a full party of
+  four does not consume a standby place.
+- **A fallen member cannot be left** (`ov_003::02162ba8` tests the status word's bit 0,
+  `[obj+0x130] & 1`, → line 12, "does this place look like a morgue?").
+- **The moves**: a call-up removes the record from the list and appends it to the party
+  (`ov_003::0216253c`); a drop-off appends it to the list and closes the party's ranks
+  (`ov_003::02162ba8`). The member's **held items go into the bag** (lines 14 and 86;
+  `func_ov017_021b6bb8` ignores the bag add's result, so a full bag loses the rest and the
+  member still leaves); the worn equipment stays on the record.
+- **The save writes** `7572` (standby count), `7577` (party count), `7573` (the order list)
+  and `11456` (the capacity word); the records are `[standby][party]` (`Save_Serialize` copies
+  the standby block, then writes each active member), `docs/re/save.md` § "Writing". A move
+  copies the **whole record** (character id, seeds, stat cache, spells and per-vocation
+  equipment), so the fields the model does not interpret follow the character.
+
+**The port.** `dq9_core::party::Party::{recruit, leave}` implement the moves and their
+refusals (`PartyRefusal`); `Party::standby` and `Party::order` carry the save's arrangement,
+and `GameState::write_into` writes the counts and the order. The screen is
+`crates/dq9-app/src/app/services/partners.rs` (`<LUIDA>` → `ServiceTag::Party`), with the
+greeting and answers from `str_lui` and the three rows from `bm_lui`. **Not modelled**:
+"Recruit a Friend" (overlay 9's character creation), "Part With a Friend" (a permanent
+deletion), the multi-player guest lists and the story's Egg On, and the original's window
+layout. The port reads `n` from the save (0 on the demo, so capacity 8) and applies
+`min(n + 8, 12)`; a person's name in the standby list is drawn from the record's glyphs
+through the font, and the lines' `<TARGET>` is the name the screen opened with (a list index
+shifts, the record does not). A standby character the app did not open with prints
+`Member N` on its join line: the names the application hands the screen cover the party, and
+the screen has no font at the key. **[limit]**
+
+Tests: `party::tests::{a_recruit_appends_and_a_leave_moves_the_member_to_standby,
+the_party_limits_and_refusals_are_the_originals}`, `state::tests::
+a_save_round_trip_keeps_the_party_counts_and_order`, and the app's
+`services::partners::tests` (the real line, the two moves, the party-full and fallen
+refusals) and `facility::tests::the_luida_service_opens_pattys_screen_and_calls_a_member_up`.
+
 ## Symbols
 
 Names added to `re/symbols.txt` by this batch (each is a function start in
@@ -1119,7 +1186,11 @@ Names added to `re/symbols.txt` by this batch (each is a function start in
 `Talk_StripServiceTags` `0x0206f560`, `Talk_OpenService` `0x0206f6dc`, `Bank_Update`
 `ov_003::02168438`, `Bank_AmountFlow` `ov_003::02168d3c`, `Bank_AdjustPurse` `ov_003::02169938`,
 `Bank_AmountWindow` `ov_003::02169eec`, `Bank_StartTask` `ov_003::0217e300` and `Bank_TaskUpdate`
-`ov_003::0217e3b8`.
+`ov_003::0217e3b8`; by `j5-questers-rest`: `PartyMenu_OccupiedSlots` `ov_003::02160b84`,
+`Party_RecordByIndex` `ov_003::02160bd0`, `Party_ListCapacity` `ov_003::02160c58`,
+`PartyMenu_TopMenu` `ov_003::0216201c`, `PartyMenu_CallUp` `ov_003::0216253c`,
+`PartyMenu_DropOff` `ov_003::02162ba8`, `PartyMenu_Update` `ov_017::021b688c` and
+`Patty_StartTask` `ov_017::021b65e0`.
 
 Still proposed:
 
@@ -1179,3 +1250,12 @@ releases (`AGENTS.md`); they are still unconfirmed against `re/functions.txt`.
   and a save round trip); `verify.log` (`e87666cc2fa0`, `verify.ps1 -RequireRom` all green) and `parity.log`
   (`dcf21655992d`, 2/2). The decompiled functions of the screen (`ov_003::02168438`..`02169eec`) were read
   from the corpus, not kept; the amount window's Up/Down direction was not established.
+- Patty's counter (`build/evidence/j5-questers-rest/`, `manifest.json`): `tag-and-line.txt`
+  (`8b436fcb40b8`), the twelve tag strings of the ARM9 table and the `R01C0` NPC 210 record 2;
+  `partners-tests.log` (`1f11afecaa85`), the screen's four tests on the real line; `headless-menu.log`
+  (`6571f2b075ca`), the headless open and call-up; `core-party-tests.log` (`b4f415bab994`), the
+  limits and moves; `save-round-trip.log` (`04fe38d704e2`), `record-carry.log`
+  (`78e1eea0d97e`, the character id and seeds follow a move) and `unequip-move.log`
+  (`96dcb0ad4002`, an unequipped word clears on a moved record); `real-save-round-trip.log`
+  (`c476d1b8ebe9`, `demo.sav` byte-identical); `verify.log` (`e701449d5489`, all green) and
+  `parity.log` (`1f13e8ab66ea`, 2/2).

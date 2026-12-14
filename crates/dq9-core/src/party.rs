@@ -33,8 +33,8 @@ use dq9_formats::hero::{HeroLook, Sex};
 use dq9_formats::item::ItemStats;
 use dq9_formats::level::{LevelStat, LevelTables};
 use dq9_formats::save::{
-    Block, Character as SaveCharacter, EquipSlot, NAME_LEN, NO_ITEM, SKILL_TREE_COUNT, Slot,
-    VOCATION_COUNT,
+    Block, CHARACTER_RECORD_SIZE, Character as SaveCharacter, EquipSlot, NAME_LEN, NO_ITEM,
+    SKILL_TREE_COUNT, Slot, VOCATION_COUNT,
 };
 
 use crate::battle::model::{Fighter, Side, WeaponReach};
@@ -44,6 +44,10 @@ use crate::movement::Hero;
 
 /// Characters a party holds (`cmp r0, #4`, `ov_003::021621a4` and its neighbours).
 pub const PARTY_MAX: usize = 4;
+/// Character records the game keeps: `func_ov003_02160c58` holds the list to
+/// `min(word + 8, 12)` (`0x02160c70`-`0x02160c80`), and the save's `Main` block has thirteen
+/// records (`docs/re/save.md`), one more than that cap (`docs/re/party.md`).
+pub const ROSTER_CAPACITY: usize = 12;
 /// Held items a party member carries (`7578 + 18 i`, 8 × u16).
 pub const HELD_ITEMS: usize = 8;
 /// Bytes of the learned skill panels (`+0x11A`): one bit per panel, 36 bytes for the 287
@@ -405,6 +409,40 @@ pub struct Character {
     /// (`HeroLook::from_character`, `docs/re/characters.md` § "The hero"). It is read once,
     /// from the same record as the equipment, by [`Character::from_record`].
     pub look: HeroLook,
+    /// The record the character came from, byte for byte. `GameState::write_into` copies it
+    /// before overlaying every field the model owns, so the fields it does not interpret (the
+    /// character id at `+0x00`, the seeds at `+0x58`, the stat cache's fields 0-6 and 11-13,
+    /// the spells at `+0x111`, the per-vocation equipment at `+0x17C`) follow a recruit or a
+    /// leave instead of staying at the index it left.
+    pub record: RecordBytes,
+}
+
+/// A character record's bytes, outside the state the model interprets. Two of them compare
+/// equal whatever they hold: a reloaded character is the same character although its record
+/// has been rewritten by a save.
+#[derive(Debug, Clone)]
+pub struct RecordBytes(pub [u8; CHARACTER_RECORD_SIZE]);
+
+impl PartialEq for RecordBytes {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for RecordBytes {}
+
+impl core::ops::Deref for RecordBytes {
+    type Target = [u8; CHARACTER_RECORD_SIZE];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for RecordBytes {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 impl Character {
@@ -427,6 +465,8 @@ impl Character {
         let mut skill_panels = [0u8; SKILL_PANELS_BYTES];
         let copied = flags.len().min(SKILL_PANELS_BYTES);
         skill_panels[..copied].copy_from_slice(&flags[..copied]);
+        let mut source = [0u8; CHARACTER_RECORD_SIZE];
+        source.copy_from_slice(&bytes[..CHARACTER_RECORD_SIZE]);
         Self {
             name: core::array::from_fn(|i| record.name_raw()[i]),
             sex: if record.gender() & 1 == 1 {
@@ -450,6 +490,7 @@ impl Character {
             skill_trees: core::array::from_fn(|t| record.skill_tree_point(t).unwrap_or(0)),
             held_items: held.map(worn),
             look: HeroLook::from_character(record),
+            record: RecordBytes(source),
         }
     }
 
@@ -488,6 +529,7 @@ impl Character {
             skill_trees: [0; SKILL_TREE_COUNT],
             held_items: [None; HELD_ITEMS],
             look: HeroLook::new_game(),
+            record: RecordBytes([0; CHARACTER_RECORD_SIZE]),
         }
     }
 
@@ -955,10 +997,22 @@ fn worn(id: u16) -> Option<u16> {
     (id != NO_ITEM && id != 0).then_some(id)
 }
 
-/// The party a save restores: members in order (the leader first), gold and bag.
+/// The party a save restores: members in order (the leader first), the characters kept at
+/// the inn, gold and bag.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Party {
     pub members: Vec<Character>,
+    /// The characters not in the party, kept with Patty (`func_02086778` appends a record to
+    /// the same array; the save writes them before the party's, `docs/re/party.md`). The
+    /// save's `standby_count` is their number.
+    pub standby: Vec<Character>,
+    /// The save's party order (`7573`): entry `i` is the member-object id the game gives party
+    /// slot `i`; the hero is id 0. The port has no member objects, so a recruit appends the
+    /// first free id and a leave drops its entry.
+    pub order: Vec<u8>,
+    /// The save's standby capacity word (`Main+0x2c38`, `GameState+0x3974`): the list holds
+    /// `min(n + 8, 12)` characters (`func_ov003_02160c58`). 0 on the demo.
+    pub roster_word: u32,
     /// Gold on hand (`Main+0x2c30`, `GameState+0x3970`).
     pub gold: u32,
     /// Gold in the bank (`Main+0x2c34`, `GameState+0x396c`; `docs/re/facility.md`, § "The bank").
@@ -973,6 +1027,9 @@ impl Party {
     pub fn new_game() -> Self {
         Self {
             members: vec![Character::hero()],
+            standby: Vec::new(),
+            order: vec![0],
+            roster_word: 0,
             gold: 0,
             gold_in_bank: 0,
             bag: Bag::empty(BAG_CAPACITY),
@@ -988,6 +1045,14 @@ impl Party {
             return Err(PartyError::TooManyMembers);
         }
         let standby = usize::from(slot.standby_count());
+        if standby + count > ROSTER_CAPACITY + 1 {
+            return Err(PartyError::MissingCharacter);
+        }
+        let mut kept = Vec::with_capacity(standby);
+        for index in 0..standby {
+            let record = slot.character(index).ok_or(PartyError::MissingCharacter)?;
+            kept.push(Character::from_record(&record, [NO_ITEM; HELD_ITEMS]));
+        }
         let mut members = Vec::with_capacity(count);
         for i in 0..count {
             let index = standby.checked_add(i).ok_or(PartyError::MissingCharacter)?;
@@ -1001,8 +1066,15 @@ impl Party {
             }
             members.push(member);
         }
+        let mut order = slot.party_order().to_vec();
+        if order.len() != count {
+            order = (0..count as u8).collect();
+        }
         Ok(Self {
             members,
+            standby: kept,
+            order,
+            roster_word: slot.roster_word(),
             gold: slot.gold_on_hand(),
             gold_in_bank: slot.gold_in_bank(),
             bag: Bag::from_main(slot.block(Block::Main))?,
@@ -1015,11 +1087,93 @@ impl Party {
         self.members.first()
     }
 
-    /// Applies the level tables to every member.
+    /// The save's party order list (`7573`).
+    pub fn party_order(&self) -> &[u8] {
+        &self.order
+    }
+
+    /// The characters kept with Patty, in list order.
+    pub fn standby(&self) -> &[Character] {
+        &self.standby
+    }
+
+    /// The standby list's capacity: `min(n + 8, 12)` with `n` held to 4
+    /// (`func_ov003_02160c58`).
+    pub fn roster_capacity(&self) -> usize {
+        (self.roster_word.min(4) as usize + 8).min(ROSTER_CAPACITY)
+    }
+
+    /// Applies the level tables to every member, the characters kept at the inn included.
     pub fn apply_level_tables(&mut self, tables: &LevelTables) {
         for member in &mut self.members {
             member.apply_level_tables(tables);
         }
+        for member in &mut self.standby {
+            member.apply_level_tables(tables);
+        }
+    }
+
+    /// Calls a standby character up (`ov_003::0216253c`, the "Call Up a Friend" list): it
+    /// joins at the end of the party, so the order list gains a free member-object id. The
+    /// original refuses when the party already holds four (`cmp r0, #4`, `0x021621a4`) and for
+    /// a member in a state its own list turns down; this model tests the party limit.
+    pub fn recruit(&mut self, standby: usize) -> Result<(), PartyRefusal> {
+        if standby >= self.standby.len() {
+            return Err(PartyRefusal::NoSuchStandby);
+        }
+        if self.members.len() >= PARTY_MAX {
+            return Err(PartyRefusal::PartyFull);
+        }
+        let member = self.standby.remove(standby);
+        self.members.push(member);
+        let id = (0..=u8::MAX)
+            .find(|id| !self.order.contains(id))
+            .unwrap_or(self.order.len() as u8);
+        self.order.push(id);
+        Ok(())
+    }
+
+    /// Drops a party member off with Patty (`ov_003::02162ba8`): the member moves to the end
+    /// of the standby list, the party closes its ranks and the member's eight held items go
+    /// into the bag (message 14/86, "all `<TARGET>`'s unequipped items").
+    ///
+    /// The original's refusals: the party of one (`0x021621a4`'s neighbours), the fallen
+    /// member (`[obj+0x130] & 1`, line 12, "does this place look like a morgue?"), and a full
+    /// list (`func_ov003_02160c58` returns no free record, line 69).
+    pub fn leave(&mut self, member: usize) -> Result<(), PartyRefusal> {
+        if member >= self.members.len() {
+            return Err(PartyRefusal::NoSuchMember);
+        }
+        if member == 0 {
+            return Err(PartyRefusal::Leader);
+        }
+        if self.members.len() == 1 {
+            return Err(PartyRefusal::LastMember);
+        }
+        if self.members[member].hp == 0 {
+            return Err(PartyRefusal::Fallen);
+        }
+        // `func_ov003_02160c58` returns `capacity − standby_count` and the drop-off asks for
+        // `free == 0`; the party's records are not in this list, so only the standby count
+        // counts (a malformed save above the capacity is not refused, as the original only
+        // tests the equality).
+        if self.standby.len() == self.roster_capacity() {
+            return Err(PartyRefusal::RosterFull);
+        }
+        // `func_ov017_021b6bb8` adds each held item to the bag and **discards the result**
+        // (`func_020a095c`), then `ov_003::02162ba8` appends the record whatever happened: a
+        // full bag takes what it can and the rest is lost.
+        let index = member;
+        for item in self.members[index].held_items.iter().flatten() {
+            self.bag.add(*item);
+        }
+        let mut member = self.members.remove(index);
+        member.held_items = [None; HELD_ITEMS];
+        self.standby.push(member);
+        if index < self.order.len() {
+            self.order.remove(index);
+        }
+        Ok(())
     }
 
     /// Applies a won battle's experience, gold and drops, and levels the members up, with
@@ -1658,6 +1812,41 @@ fn wears_experience_bonus(member: &Character, equipment: Option<&BattleParams>) 
     })
 }
 
+/// Why Patty turns a party change down (`ov_003::0216201c`, `ov_003::02162ba8`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartyRefusal {
+    /// The party index is past its members.
+    NoSuchMember,
+    /// The standby index is past the characters kept at the inn.
+    NoSuchStandby,
+    /// Four members are already in the party (`cmp r0, #4`, `0x021621a4`).
+    PartyFull,
+    /// The leader (the hero) cannot be left with Patty.
+    Leader,
+    /// The party would hold nobody (`0x021621a4`'s own count test).
+    LastMember,
+    /// A fallen member cannot be dropped off (line 12).
+    Fallen,
+    /// The character list holds no free record (`func_ov003_02160c58`, line 69).
+    RosterFull,
+}
+
+impl core::fmt::Display for PartyRefusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::NoSuchMember => "no such party member",
+            Self::NoSuchStandby => "no standby character",
+            Self::PartyFull => "the party already holds four",
+            Self::Leader => "the leader cannot leave the party",
+            Self::LastMember => "the party would hold nobody",
+            Self::Fallen => "a fallen member cannot be left at the inn",
+            Self::RosterFull => "the character list is full",
+        })
+    }
+}
+
+impl std::error::Error for PartyRefusal {}
+
 /// Why a party could not be read from a slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PartyError {
@@ -1712,6 +1901,7 @@ mod tests {
 
         let mut bytes = blank_save();
         bytes[7572] = 1; // standby
+        bytes[7573..7575].copy_from_slice(&[0, 1]); // party order
         bytes[7577] = 2; // party count
         for (i, id) in [22159u16, NO_ITEM].iter().enumerate() {
             let at = 7578 + 2 * i;
@@ -1861,6 +2051,83 @@ mod tests {
             Party::from_slot(&save.slot(0).unwrap()),
             Err(PartyError::MissingCharacter)
         );
+    }
+
+    /// Patty's two moves keep the save's arrangement: a recruit appends at the end and takes
+    /// the first free order id; a leave closes the ranks, drops the order entry and puts the
+    /// member's held items in the bag (`ov_003::0216253c`, `ov_003::02162ba8`).
+    #[test]
+    fn a_recruit_appends_and_a_leave_moves_the_member_to_standby() {
+        let save = party_save();
+        let mut party = Party::from_slot(&save.slot(0).unwrap()).unwrap();
+        assert_eq!(party.party_order(), [0, 1]);
+
+        party.recruit(0).unwrap();
+        assert_eq!(party.members.len(), 3);
+        assert!(party.standby.is_empty());
+        assert_eq!(party.party_order(), [0, 1, 2]);
+
+        party.members[1].held_items[0] = Some(22000);
+        let before = party.bag.count(22000);
+        party.leave(1).unwrap();
+        assert_eq!(party.members.len(), 2);
+        assert_eq!(party.standby.len(), 1);
+        assert_eq!(party.party_order(), [0, 2]);
+        assert_eq!(party.bag.count(22000), before + 1);
+        assert_eq!(party.members[1].held_items, [None; HELD_ITEMS]);
+    }
+
+    /// The original's refusals: a full party, a full list, the leader, a fallen member and a
+    /// bag that cannot take the held items.
+    #[test]
+    fn the_party_limits_and_refusals_are_the_originals() {
+        let save = party_save();
+        let start = Party::from_slot(&save.slot(0).unwrap()).unwrap();
+
+        let mut party = start.clone();
+        assert_eq!(party.recruit(1), Err(PartyRefusal::NoSuchStandby));
+        let mut four = start.clone();
+        four.members = vec![Character::hero(); PARTY_MAX];
+        four.order = vec![0, 1, 2, 3];
+        assert_eq!(four.clone().recruit(0), Err(PartyRefusal::PartyFull));
+
+        let mut party = start.clone();
+        assert_eq!(party.leave(0), Err(PartyRefusal::Leader));
+        let mut alone = start.clone();
+        alone.members.truncate(1);
+        alone.order.truncate(1);
+        assert_eq!(alone.clone().leave(0), Err(PartyRefusal::Leader));
+
+        let mut fallen = start.clone();
+        fallen.members[1].hp = 0;
+        assert_eq!(fallen.leave(1), Err(PartyRefusal::Fallen));
+
+        // The list holds min(n + 8, 12): n = 0 caps it at 8, and the drop-off asks for a free
+        // one whatever the party holds (the party's records are not in this list).
+        let mut full = start.clone();
+        full.standby = vec![Character::hero(); 8];
+        assert_eq!(full.leave(1), Err(PartyRefusal::RosterFull));
+        let mut room = start.clone();
+        room.roster_word = 4; // capacity 12
+        room.standby = vec![Character::hero(); 10];
+        room.leave(1).unwrap();
+        assert_eq!(room.standby.len(), 11);
+
+        // `func_ov017_021b6bb8` ignores its bag add's result: a full bag loses the held
+        // items but the member still leaves.
+        let mut tight = start.clone();
+        tight.bag = Bag::empty(0);
+        tight.members[1].held_items[0] = Some(22000);
+        tight.leave(1).unwrap();
+        assert_eq!(tight.members.len(), 1);
+        assert_eq!(tight.standby.len(), start.standby.len() + 1);
+        assert_eq!(tight.bag.count(22000), 0, "the item is lost");
+
+        // The original tests `free == 0`, not `standby > capacity`.
+        let mut above = start.clone();
+        above.standby = vec![Character::hero(); 9];
+        above.leave(1).unwrap();
+        assert_eq!(above.standby.len(), 10);
     }
 
     #[test]

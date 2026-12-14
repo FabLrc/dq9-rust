@@ -220,7 +220,7 @@ fn confession_answer_quads(atlas: &Atlas, font: &Font<'_>, choice: usize, out: &
     }
 }
 /// Draws a titled window with its rows, the cursor's row highlighted, and a footer.
-fn draw_rows(
+pub(super) fn draw_rows(
     atlas: &Atlas,
     font: &Font<'_>,
     title: &[u8],
@@ -376,6 +376,8 @@ impl Services {
                 cursor = Some(view.cursor);
                 footer = view.footer;
             }
+            // Patty's screen is its own window: lines, the menu or a list ([`partners`]).
+            Screen::Party => return Some(self.partners_quads(atlas, font, party)),
             Screen::Items => {
                 title.extend_from_slice(
                     format!("Items  bag {}  gold {}", self.bag_rows(party), party.gold).as_bytes(),

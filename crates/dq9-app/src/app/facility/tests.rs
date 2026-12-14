@@ -815,3 +815,38 @@ fn cancelling_a_confession_question_answers_no() {
     assert_eq!(app.services.confession_line(), Some(1012));
     assert!(app.services.is_open(), "the visit goes on with 1013");
 }
+
+/// Patty's counter (`<LUIDA>`, service `0x17`): the screen opens from the real tag, the
+/// greeting leads to the menu, and "Call Up a Friend" moves a standby character into the
+/// party — headless, without a window, the state an end-to-end run leaves.
+#[test]
+fn the_luida_service_opens_pattys_screen_and_calls_a_member_up() {
+    let Some(rom) = testrom::load() else {
+        eprintln!("skipping: DQ9_ROM missing");
+        return;
+    };
+    let mut app = app_with_save(rom, None);
+    let mut standby = app.party.members[0].clone();
+    standby.name = [0x30, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    standby.hp = 12;
+    standby.max_hp = 20;
+    app.party.standby.push(standby);
+    assert_eq!(app.party.members.len(), 1);
+    assert_eq!(app.party.standby.len(), 1);
+
+    assert!(app.open_service(crate::talk::ServiceTag::Party));
+    assert!(app.services.is_open(), "str_lui opened the screen");
+    // The greeting has two pages (message 0's `<PAGE>`), then the menu.
+    app.service_button(Button::Confirm);
+    app.service_button(Button::Confirm);
+    // Call Up a Friend, then the first character of the list.
+    app.service_button(Button::Confirm);
+    app.service_button(Button::Confirm);
+    assert_eq!(app.party.members.len(), 2, "the standby character joined");
+    assert!(app.party.standby.is_empty());
+    assert_eq!(app.party.party_order().len(), 2);
+    // The two join lines (8 and 80), then the menu again.
+    app.service_button(Button::Confirm);
+    app.service_button(Button::Confirm);
+    assert!(app.services.is_open(), "the menu is back");
+}
