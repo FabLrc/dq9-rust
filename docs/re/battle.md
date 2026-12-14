@@ -689,9 +689,8 @@ decompilation and its disassembly (evidence `build/evidence/v4-metal-rules/accur
    are the `Fighter` inputs `metal_bonus` and `poison_needle`, filled from the equipped weapon's
    record by `Character::fighter` (`party.rs`, `func_ov017_021b3780` + `func_02085128` /
    `func_020851d8`). Still absent, named: action `0xDB`'s zeroing
-   without the aim gate (its reach 8 is refused anyway); action `0x61`'s second blow, which
-   bypasses the whole accuracy roll (`ResolveAction`'s `param_7`, so it would hit a metal body at
-   full damage). The combo gate has no second bit: neither the code nor the data reads bit 26
+   without the aim gate (its reach 8 is refused anyway). Action `0x61`'s second blow is modelled
+   now (the next section). The combo gate has no second bit: neither the code nor the data reads bit 26
    (above, "The combo gate is bit 27 alone"). The weapon's
    element is modelled now (above, "The weapon's element"): on the ROM's metal bodies it is an
    exact `× 1.0`, so the 0-or-1 coin and the maximum's 0-or-6 stand; an element a metal body is
@@ -729,6 +728,65 @@ is unchanged: `verify.ps1 -Only long` re-ran the pilot to event 2750 with the pi
 `d721c11fd0d2…`, 964 checkpoints (`build/evidence/v4-metal-rules/route-2750.jsonl`), and
 `chapter_two_coverage_lists_what_the_kernel_and_the_ai_resolve` now asserts that no chapter-2
 monster is metal and that action `0x150` is not one of its ways.
+
+### Propeller Blade's second blow (`ov_024::021eb5d0`, `ov_000::02156648`)
+
+Action `0x61` (97, Propeller Blade; `actdt_b`, kind 1, reach 2, MP 2, `+0x10` bits 3/4/5/6/11/
+13/24, `+0x1C` bits 14–18 **0**, a 1,999 cap) is the one action `ResolveAction` strikes **twice**
+at a single target, and its second blow cannot miss, be dodged, be blocked or be a critical.
+
+- **The target list.** Before the per-target loop the function builds the selection's list
+  (`func_0x021540c8` / `func_0x0215440c` fill `local_1c4`), then at `0x021eb948`–`0x021eb968`
+  reads the action number: on `0x61` it sets the count to **2** and copies `local_1c4[0]` into
+  `local_1c4[1]` (`addeq r0,sp,#0xcc` / `ldrsheq r1,[r0,#0x48]` / `moveq r11,#0x2` /
+  `strheq r1,[r0,#0x4a]`). `func_ov024_021e8dc0` (`0x021e8dc0`) then repeats every entry by the
+  action's **hit code** — 1 for 0, 2 for 1, 4 for 6, 5 for 9, a die of 3–4 / 6–8 for 3 / 11 — so
+  the ROM's code 0 leaves exactly `[t, t]`. Any other target the selection held is discarded;
+  the action reaches one anyway (reach 2).
+- **The forced pass.** The loop keeps a counter at `[ctx + 0x18]`, cleared at `0x021ebda0`
+  before the loop and stepped after each pass (`0x021ed0f8`–`0x021ed104`). At
+  `0x021ec438`–`0x021ec48c` it reads the
+  action number again: when it is `0x61` and the counter is **above 0**, it sets the local passed
+  as `RollAccuracy`'s seventh argument to 1 and clears the target's staging byte `+0x1C` bits
+  `0x2` (dodge), `0x4` (block) and `0x80` (critical) — after that pass's evasion and block rolls
+  have already set them.
+- **No accuracy draw.** The seventh argument (`param_7`) is tested at `0x0215678c`–`0x02156798`
+  (`ldrb r0,[sp,#0x38]` / `cmp r0,#0x0` / `movne r0,#0x1` / `bne` the return): nonzero returns
+  **1** with no draw. The metal-body early miss (`0x0215679c`–`0x021567c4`) and the die of 100
+  (`0x021567d4`) come *after* that branch, so the forced pass skips both, as it does the
+  needle's auto-hit, the scaling accuracy and the dazzle's die of eight. The two status gates
+  above the branch (`0x02156698`–`0x02156710`) still run; the port does not model them on either
+  pass.
+- **Everything else repeats.** The per-pass die of 100 (`0x021ebf28`, stored at
+  `[battle + 0x8e6e]`), the critical roll (`0x021ec32c`), the evasion roll (`0x021ec388`) and
+  the block roll when not dodged (`0x021ec3f8`) happen again; `GetAttackBaseDamage` and
+  `CalculateFinalDamage` then run on a **clean, non-critical** blow, so the damage takes no
+  dodge/block zero and no critical multiplier. The wake bit draws its roll again after each pass
+  that deals at least 1, and the rank factor, tension, guard, coin, combo table and cap all apply
+  per blow. The rider dispatch runs per pass too; this record's rider is 0.
+- **The death check is per pass.** The head-of-pass guard — `func_0x021536e0` (no such
+  combatant), `0x02010098` (the live record's gone bit) and `func_ov024_021e6798` (`+0x18` bit
+  0x2000) at `0x021ebfec`–`0x021ec01c` — runs **after** that pass's die of 100. A target the
+  first blow killed therefore costs the second pass one die of 100 and nothing else.
+- **The port.** `battle/resolve.rs`'s `SECOND_BLOW` gives action `0x61` two passes over the same
+  `Fighter`: the die, the critical, evasion and block rolls repeat, `landed` is forced with no
+  draw, and the amount and HP of the two blows add up. `TargetOutcome`'s flags describe the
+  last pass that ran (the forced one on a surviving target), the staging state the original
+  leaves. Two limits: the kernel carries one outcome per target, so the DS's two damage popups
+  are reported as one total; and the original drops any target past the first — unreachable,
+  since the reach-2 selection yields one.
+
+Tests: `battle/tests.rs::propeller_blade_takes_a_second_pass_with_no_second_accuracy_die` (128
+seeds, both blows replayed by hand: the total, the HP, the staging bits and the generator state,
+including seeds where the first blow was dodged or blocked),
+`the_forced_second_blow_hits_a_metal_body_that_the_first_missed` (the metal gate is behind the
+`param_7 == 0` branch, so the forced pass draws no accuracy die and deals full damage) and
+`a_second_blow_at_a_target_the_first_blow_killed_costs_only_its_die`;
+`tests/battle_rom.rs::propeller_blade_carries_the_second_blow_and_resolves_two_passes` (the
+record's fields, hit code 0, two passes at a 5,000-HP slime with seven more draws each seed, and
+a 1-HP target's one extra die). The 306 oracle vectors replay the plain Attack, Crack, Crackle,
+Woosh and Heal, none of them action `0x61`, so they cannot move (`actions_match_battle_emulator`
+still agrees on all of them).
 
 ### Action fields (EU action tables, read with `cargo dq9re gp2 data/prm/actdt_b.gp2`)
 

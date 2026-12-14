@@ -37,6 +37,19 @@ fn blow() -> Action {
     a
 }
 
+/// Propeller Blade as the EU record carries it (`docs/re/battle-data.md`, action `97`): kind 1,
+/// dodgeable, blockable, wakes, works on metal, a blow. Its critical chance is set to 0 here so
+/// the hand replays know the damage; the roll is still drawn.
+fn propeller() -> Action {
+    let mut a = Action::new(0x61, 1, Amount::Blow { multiplier: 1.0 });
+    a.element = 8;
+    a.dodgeable = true;
+    a.blockable = true;
+    a.wakes_target = true;
+    a.critical_percent = 0;
+    a
+}
+
 /// A range action whose amount is exactly `amount`: no spread, so one draw that changes nothing.
 fn flat(amount: u16) -> Action {
     let range = ActionRange {
@@ -1181,6 +1194,185 @@ fn the_poison_needle_auto_hits_after_the_die_of_one_hundred_before_the_die_of_ei
         "five faces of eight miss: {misses_bare} of 64"
     );
     assert_eq!(misses_bare, misses_unflagged);
+}
+
+/// Action `0x61` (Propeller Blade) twice at the same target: `ResolveAction` sets its target
+/// count to 2 and copies slot 0 into slot 1 (`0x021eb948`–`0x021eb968`), and the pass whose
+/// counter `[ctx + 0x18]` is above 0 (`0x021ec44c`) clears the staging dodge, block and critical
+/// bits (`0x021ec460`–`0x021ec48c`) and calls `RollAccuracy` with a seventh argument of 1
+/// (`0x021ec4e0`), which returns a hit with **no draw** (`ov_000::02156648` `0x02156ae4`) — the
+/// metal miss included. The second pass still spends the die at `0x021ebf28`, the critical roll
+/// and the evasion and block rolls, then its own amount and wake roll.
+#[test]
+fn propeller_blade_takes_a_second_pass_with_no_second_accuracy_die() {
+    let actor = party();
+    let mut target = monster();
+    target.evasion_rate = 4.0;
+    target.block_rate = 1.5;
+    let action = propeller();
+    let mut first_lost = 0;
+    for seed in 0..128u64 {
+        let mut by_hand = Random::new(seed);
+        by_hand.next_max(100); // the die kept at `[battle + 0x8e6e]`
+        by_hand.next_max(10_000); // the critical roll (threshold 0)
+        let dodged = by_hand.next_max(100) < 4;
+        let blocked = !dodged && (by_hand.next_max(100) as f32) < 1.5;
+        by_hand.next_max(100); // the accuracy die: unscaled 100, so a hit
+        let base = calculate_physical_damage(100, 40, &mut by_hand) as i32;
+        let first = if dodged || blocked { 0 } else { base };
+        if first > 0 {
+            by_hand.next_max(100); // the wake roll
+        }
+        // The forced pass: the die, the critical, the evasion and block rolls again, no accuracy
+        // die, then its own amount and wake roll.
+        by_hand.next_max(100);
+        by_hand.next_max(10_000);
+        let forced_dodged = by_hand.next_max(100) < 4;
+        if !forced_dodged {
+            by_hand.next_max(100);
+        }
+        let second = calculate_physical_damage(100, 40, &mut by_hand) as i32;
+        by_hand.next_max(100);
+
+        let mut rng = Random::new(seed);
+        let outcome =
+            resolve_action(&mut rng, &actor, &action, std::slice::from_ref(&target), 0).unwrap();
+        let got = &outcome.targets[0];
+        assert_eq!(
+            (got.amount, got.hp_after),
+            (first + second, target.hp - (first + second)),
+            "seed {seed}"
+        );
+        assert_eq!(
+            (got.landed, got.dodged, got.blocked, got.critical),
+            (true, false, false, false),
+            "seed {seed}: the forced pass clears the staging bits"
+        );
+        assert_eq!(
+            rng, by_hand,
+            "seed {seed}: no die of 100 under the forced accuracy"
+        );
+        assert_eq!(outcome.generator_state, by_hand.state());
+        first_lost += i32::from(first == 0);
+    }
+    assert!(
+        first_lost > 0,
+        "some seeds dodge or block the first blow while the second still lands"
+    );
+}
+
+/// The forced pass's `param_7` skips the metal gate too: an action that does not work on a metal
+/// body misses it outright in the first pass, before any die of 100, and the second pass hits at
+/// full damage — the zeroing's gate also needs `works_on_metal` (`0x021e77a4`).
+#[test]
+fn the_forced_second_blow_hits_a_metal_body_that_the_first_missed() {
+    let actor = party();
+    let mut action = propeller();
+    action.works_on_metal = false;
+    let mut target = monster();
+    target.metal_body = true;
+    target.evasion_rate = 2.0;
+    let mut over_one = 0;
+    for seed in 0..64u64 {
+        let mut by_hand = Random::new(seed);
+        // The first pass: the metal miss comes before the accuracy die.
+        by_hand.next_max(100);
+        by_hand.next_max(10_000);
+        let dodged = by_hand.next_max(100) < 2;
+        if !dodged {
+            by_hand.next_max(100);
+        }
+        // The forced pass: the same rolls, the amount, the wake roll, no accuracy die.
+        by_hand.next_max(100);
+        by_hand.next_max(10_000);
+        let forced_dodged = by_hand.next_max(100) < 2;
+        if !forced_dodged {
+            by_hand.next_max(100);
+        }
+        let second = calculate_physical_damage(100, 40, &mut by_hand) as i32;
+        by_hand.next_max(100);
+
+        let mut rng = Random::new(seed);
+        let outcome =
+            resolve_action(&mut rng, &actor, &action, std::slice::from_ref(&target), 0).unwrap();
+        let got = &outcome.targets[0];
+        assert_eq!(
+            (got.landed, got.amount),
+            (true, second),
+            "seed {seed}: the forced pass lands at full damage on metal"
+        );
+        // The zeroing's 0-or-1 does not run: the gate also needs `works_on_metal`.
+        assert!(got.amount > 1, "seed {seed}: not the zeroing's 0 or 1");
+        assert!(
+            (10..=11).contains(&outcome.draws),
+            "seed {seed}: four + six or seven, no accuracy die"
+        );
+        assert_eq!(rng, by_hand, "seed {seed}");
+        over_one += 1;
+    }
+    assert_eq!(over_one, 64);
+}
+
+/// The guard at the head of each pass (`0x021ebfec`–`0x021ec01c`) skips a target the first pass
+/// killed: the second pass costs the die of 100 (`0x021ebf28`, drawn before the guard) and no
+/// critical, evasion, block, amount or wake draw.
+#[test]
+fn a_second_blow_at_a_target_the_first_blow_killed_costs_only_its_die() {
+    let actor = party();
+    let mut target = monster();
+    target.hp = 10;
+    target.max_hp = 10;
+    target.evasion_rate = 2.0;
+    let action = propeller();
+    let mut killed_first = 0;
+    for seed in 0..128u64 {
+        let mut by_hand = Random::new(seed);
+        by_hand.next_max(100);
+        by_hand.next_max(10_000);
+        let dodged = by_hand.next_max(100) < 2;
+        if !dodged {
+            by_hand.next_max(100); // the block roll, rate 0
+        }
+        by_hand.next_max(100); // accuracy
+        let base = calculate_physical_damage(100, 40, &mut by_hand) as i32;
+        let first = if dodged { 0 } else { base };
+        let hp = (target.hp - first).max(0);
+        if first > 0 {
+            by_hand.next_max(100); // the wake roll
+        }
+        let second = if hp > 0 {
+            by_hand.next_max(100);
+            by_hand.next_max(10_000);
+            let forced_dodged = by_hand.next_max(100) < 2;
+            if !forced_dodged {
+                by_hand.next_max(100);
+            }
+            let second = calculate_physical_damage(100, 40, &mut by_hand) as i32;
+            by_hand.next_max(100);
+            second
+        } else {
+            by_hand.next_max(100);
+            killed_first += 1;
+            0
+        };
+
+        let mut rng = Random::new(seed);
+        let outcome =
+            resolve_action(&mut rng, &actor, &action, std::slice::from_ref(&target), 0).unwrap();
+        let got = &outcome.targets[0];
+        // The target's HP floors at 0: the second blow can only be the killing one or skipped.
+        assert_eq!(
+            (got.amount, got.hp_after),
+            (first + second, (hp - second).max(0)),
+            "seed {seed}"
+        );
+        assert_eq!(rng, by_hand, "seed {seed}");
+        assert_eq!(outcome.generator_state, by_hand.state());
+    }
+    assert!(
+        killed_first > 0,
+        "the first blow kills the 10-HP target on most seeds"
+    );
 }
 
 #[test]

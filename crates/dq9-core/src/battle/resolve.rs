@@ -13,7 +13,14 @@
 //!    several-target falloff of the rank (no draw), the final damage
 //!    (`CalculateFinalDamage`, `ov_024::021e6a90`: a critical's draw, a coin) and, for a
 //!    blow that deals damage and carries the wake bit, the wake roll; then the kind-15 handler
-//!    (`ov_024::021dc93c`) if the action is one, whose step to the maximum draws a die of two.
+//!    (`ov_024::021dc93c`) if the action is one, whose step to the maximum draws a die of two;
+//! 3. action `0x61`'s second pass over the **same** target: the list holds it twice
+//!    (`0x021eb948`–`0x021eb968`), so the die, the critical, evasion and block rolls, the amount,
+//!    the final damage and the wake roll all happen again; `RollAccuracy`'s seventh argument is
+//!    1, which returns a hit with no draw (`0x021ec444`–`0x021ec4e0`), and the staging dodge,
+//!    block and critical bits are cleared, so the blow is clean and never critical
+//!    (`0x021ec45c`–`0x021ec48c`). A target the first pass killed costs the second pass's die of
+//!    100 and nothing else (`0x021ebfec`). `docs/re/battle.md`, "Propeller Blade's second blow".
 //!
 //! What follows a blow in the game and is **not** modelled: a monster's provocation draws
 //! (`func_ov024_021eb08c`), the rider, the counters and everything after the wake roll and the
@@ -42,6 +49,13 @@ const METAL_ZEROING_EXEMPT: [u16; 2] = [0x205, 0x82];
 
 /// The multipliers of the combo table (`0x021fe778`), indexed by the counter held to 3.
 const COMBO_TABLE: [f32; 4] = [1.0, 1.2, 1.5, 2.0];
+
+/// Propeller Blade `0x61`, the action `ResolveAction` strikes twice at one target: it sets the
+/// target count to 2 and copies slot 0 into slot 1 (`0x021eb948`–`0x021eb968`), then the pass
+/// whose counter `[ctx + 0x18]` is above 0 is the forced one (`0x021ec444`–`0x021ec4e0`). The
+/// action's hit code (`+0x1C` bits 14–18) is 0 on the EU record, so `func_ov024_021e8dc0`
+/// (`0x021e8dc0`) replicates the two entries once and the list holds exactly two.
+const SECOND_BLOW: u16 = 0x61;
 
 /// The tension multipliers by level and dealer kind, read on the EU ARM9 at `0x020e8908`
 /// (`GetTensionMultiplier`, `0x02074748`; the USA table is `0x020e88f8`): party
@@ -72,10 +86,13 @@ const FALLOFF_TABLE: [f32; 5] = [1.0, 0.8, 0.6, 0.4, 0.2];
 /// The number of targets whose rank has its own entry: past it the last multiplier stays.
 const FALLOFF_RANKS: usize = FALLOFF_TABLE.len();
 
-/// What happened to one target.
+/// What happened to one target. For action `0x61` two passes strike it (`docs/re/battle.md`,
+/// "Propeller Blade's second blow"): the flags describe the **last** pass that ran — the
+/// second one, whose staging dodge, block and critical bits the original clears — and the amount
+/// and HP are the sum of both.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TargetOutcome {
-    /// The accuracy roll succeeded.
+    /// The accuracy roll succeeded (the second pass's `param_7` makes it a hit outright).
     pub landed: bool,
     /// The target dodged (evasion roll).
     pub dodged: bool,
@@ -84,7 +101,8 @@ pub struct TargetOutcome {
     /// The blow or spell was a critical.
     pub critical: bool,
     /// Damage dealt (kind 1), HP restored (kind 2) or MP taken (kind 57), after the cap. 0 for a
-    /// dodged or blocked blow, and for every kind that changes no number.
+    /// dodged or blocked blow, and for every kind that changes no number. The two passes of
+    /// action `0x61` add up here.
     pub amount: i32,
     /// MP taken (kind 57), held under what the target had.
     pub mp_damage: i32,
@@ -522,10 +540,11 @@ pub(crate) fn resolve_action_with_attack(
     let mut outcomes = Vec::with_capacity(targets.len());
     let mut tension_rises = Vec::with_capacity(targets.len());
     for (rank, target) in targets.iter().enumerate() {
-        // The die kept at `[battle + 0x8e6e]`; only a status not modelled reads it. It comes
-        // before `func_ov000_02154c68` and the loop's guard, so a gone target costs it.
-        rng.next_max(100);
-        if gone.is_some_and(|gone| gone.get(rank).copied().unwrap_or(false)) {
+        // Action `0x61` forces its target list to two entries, the first selected target twice;
+        // every other entry the selection held is dropped (`0x021eb94c`–`0x021eb968`). The port
+        // keeps one outcome per target given: past the first, such a target gets no pass and no
+        // draw (the reach-2 selection never holds one).
+        if rank > 0 && action.number == SECOND_BLOW {
             outcomes.push(TargetOutcome {
                 landed: false,
                 dodged: false,
@@ -540,111 +559,150 @@ pub(crate) fn resolve_action_with_attack(
             tension_rises.push(None);
             continue;
         }
-        let critical = match shared {
-            Some(critical) => critical,
-            None => roll_critical(&mut rng, actor, action),
-        };
-        let mut dodged = action.dodgeable && roll_evasion(&mut rng, target);
-        let mut blocked = action.blockable && !dodged && roll_block(&mut rng, target);
-        // The poison needle's blow cannot be dodged or blocked: `CalculateFinalDamage` clears the
-        // staging flags (`0x021e6e40`), so the hit is reported as a normal one.
-        let needle = actor.side == Side::Party && action.weapon_element && actor.poison_needle;
-        if needle {
-            dodged = false;
-            blocked = false;
-        }
-        let landed = roll_accuracy(&mut rng, actor, action, target);
+        // The die kept at `[battle + 0x8e6e]` (0x021ebf28); only a status not modelled reads
+        // it. It comes before `func_ov000_02154c68` and the loop's guard, so a gone target costs
+        // it — and action `0x61`'s second pass costs it again, before its own guard
+        // (`0x021ebfec`–`0x021ec01c`) skips a target the first pass killed.
+        let passes = if action.number == SECOND_BLOW { 2 } else { 1 };
+        let mut hp = target.hp;
+        let mut mp = target.mp;
         let mut amount = 0;
-        let mut instant_death = false;
-        if landed {
-            let strike = Strike {
-                actor,
-                target,
-                action,
-                combo_count,
-            };
-            // Every kind computes its amount in the game: the kind handler is handed it and
-            // ignores it where the kind changes no number (`docs/re/battle.md`).
-            let base = base_amount(
-                amount_actor.as_ref().unwrap_or(actor),
-                target,
-                action,
-                &mut rng,
-            );
-            // The several-target falloff (`0x021ec6ec`): the base amount as `GetAttackBaseDamage`
-            // and the damage handler left it, `_fflt`/`_fmul`/`_ffix`-ed — truncated — before
-            // `CalculateFinalDamage`, so before the critical, the resistance, the family bonus,
-            // the guard, the coin, the combo and the cap.
-            let base = if falloff_applies(actor, action) {
-                (base as f32 * falloff_factor(rank)) as i32
-            } else {
-                base
-            };
-            amount = final_amount(&mut rng, &strike, base, critical, dodged || blocked, needle);
-            // The instant-death rider (`func_ov024_021e4604`), dispatched by the kind-1 handler
-            // only on a clean hit and before the wake roll. It draws nothing on a non-metal
-            // target whose added-effect resistance is 0 (all 438 records): the metal gate
-            // (`0x021e4640`) is what lets it fire in practice.
-            instant_death = !dodged
-                && !blocked
-                && action.kind == 1
-                && action.rider == RIDER_INSTANT_DEATH
-                && roll_instant_death(&mut rng, target, critical);
-            if action.wakes_target && action.kind == 1 && amount > 0 {
-                // The wake roll (`func_ov000_02157288`, `0x02157340`): drawn even when nothing
-                // is asleep.
-                rng.next_max(100);
+        let mut mp_damage = 0;
+        let mut fled = false;
+        let mut rose = false;
+        let mut level = target.tension_level;
+        // The last pass's flags, which is the staging byte the original leaves.
+        let mut flags = (false, false, false, false);
+        for pass in 0..passes {
+            rng.next_max(100);
+            let gone_here = gone.is_some_and(|gone| gone.get(rank).copied().unwrap_or(false))
+                || (pass > 0 && hp <= 0);
+            if gone_here {
+                continue;
             }
-        }
-        // The kind-15 handler (`ov_024::021dc93c`) runs once per target, after the amount: a
-        // landed action raises the target's level, a miss raises nothing. It is the last draw
-        // this resolver models (the die of two on the step to 4).
-        let tension_after = (action.kind == 15 && landed)
-            .then(|| raise_tension(&mut rng, action, target.tension_level));
-        tension_rises.push(tension_after);
-        let fell = landed && action.number == 0xE1;
-        let (hp_after, mp_damage) = match action.kind {
-            1 => {
-                // The rider's ApplyDamage runs before the handler's own (`0x021e4700`–`0x021e4760`):
-                // a kill leaves 0; a target holding `+0x14` bit 22 is left at 1 HP first
-                // (`func_02088b34`), then the ordinary damage applies.
-                let hp_after = if instant_death {
-                    if target.instant_death_guard {
-                        (1 - amount).max(0)
-                    } else {
-                        0
-                    }
-                } else {
-                    (target.hp - amount).max(0)
+            // The pass after the first is action `0x61`'s forced one.
+            let forced = pass > 0;
+            let critical = (match shared {
+                Some(critical) => critical,
+                None => roll_critical(&mut rng, actor, action),
+            }) && !forced;
+            let mut dodged = action.dodgeable && roll_evasion(&mut rng, target);
+            let mut blocked = action.blockable && !dodged && roll_block(&mut rng, target);
+            // The poison needle's blow cannot be dodged or blocked: `CalculateFinalDamage`
+            // clears the staging flags (`0x021e6e40`), so the hit is reported as a normal one.
+            let needle = actor.side == Side::Party && action.weapon_element && actor.poison_needle;
+            // The forced pass clears the staging dodge and block too (`0x021ec460`–`0x021ec47c`).
+            if needle || forced {
+                dodged = false;
+                blocked = false;
+            }
+            // `RollAccuracy` (`0x021ec4e0`): its seventh argument is 1 on the forced pass, and
+            // `ov_000::02156648` returns a hit from `0x02156ae4` with **no draw** — no die of
+            // 100, no metal miss, no scaling accuracy, no dazzle die of eight.
+            let landed = forced || roll_accuracy(&mut rng, actor, action, target);
+            let mut blow = 0;
+            let mut instant_death = false;
+            if landed {
+                let strike = Strike {
+                    actor,
+                    target,
+                    action,
+                    combo_count,
                 };
-                (hp_after, 0)
-            }
-            2 => {
-                // The heal handler (`ov_024::021db3a4`) replaces the incoming amount for
-                // Fullheal and Omniheal after the normal base/final calculations and draws.
-                if matches!(action.number, 0x21 | 0x310) {
-                    amount = target.max_hp;
+                // Every kind computes its amount in the game: the kind handler is handed it and
+                // ignores it where the kind changes no number (`docs/re/battle.md`).
+                let base = base_amount(
+                    amount_actor.as_ref().unwrap_or(actor),
+                    target,
+                    action,
+                    &mut rng,
+                );
+                // The several-target falloff (`0x021ec6ec`): the base amount as
+                // `GetAttackBaseDamage` and the damage handler left it, `_fflt`/`_fmul`/
+                // `_ffix`-ed — truncated — before `CalculateFinalDamage`, so before the critical,
+                // the resistance, the family bonus, the guard, the coin, the combo and the cap.
+                // The forced pass is rank 1 in the duplicated list.
+                let base = if falloff_applies(actor, action) {
+                    (base as f32 * falloff_factor(rank + pass)) as i32
+                } else {
+                    base
+                };
+                blow = final_amount(&mut rng, &strike, base, critical, dodged || blocked, needle);
+                // The instant-death rider (`func_ov024_021e4604`), dispatched by the kind-1
+                // handler only on a clean hit and before the wake roll. It draws nothing on a
+                // non-metal target whose added-effect resistance is 0 (all 438 records): the
+                // metal gate (`0x021e4640`) is what lets it fire in practice.
+                instant_death = !dodged
+                    && !blocked
+                    && action.kind == 1
+                    && action.rider == RIDER_INSTANT_DEATH
+                    && roll_instant_death(&mut rng, target, critical);
+                if action.wakes_target && action.kind == 1 && blow > 0 {
+                    // The wake roll (`func_ov000_02157288`, `0x02157340`): drawn even when
+                    // nothing is asleep.
+                    rng.next_max(100);
                 }
-                // `ov_000::0215a16c` applies the amount under the target's maximum HP.
-                (target.hp.max((target.hp + amount).min(target.max_hp)), 0)
             }
-            // Weird Dance (`func_ov024_021e0bf4`): the amount is taken from MP, held under what
-            // the target has.
-            57 => (target.hp, amount.max(0).min(target.mp.max(0))),
-            // Kinds 0, 3, 4, 5, 12, 15 and 19 change no HP or MP here (kind 15's rise is above).
-            _ => (target.hp, 0),
-        };
+            // The kind-15 handler (`ov_024::021dc93c`) runs once per pass, after the amount: a
+            // landed action raises the target's level, a miss raises nothing. It is the last
+            // draw this resolver models (the die of two on the step to 4).
+            if action.kind == 15 && landed {
+                level = raise_tension(&mut rng, action, level);
+                rose = true;
+            }
+            fled = landed && action.number == 0xE1;
+            hp = match action.kind {
+                1 => {
+                    // The rider's ApplyDamage runs before the handler's own
+                    // (`0x021e4700`–`0x021e4760`): a kill leaves 0; a target holding `+0x14` bit
+                    // 22 is left at 1 HP first (`func_02088b34`), then the ordinary damage
+                    // applies.
+                    if instant_death {
+                        if target.instant_death_guard {
+                            (1 - blow).max(0)
+                        } else {
+                            0
+                        }
+                    } else {
+                        (hp - blow).max(0)
+                    }
+                }
+                2 => {
+                    // The heal handler (`ov_024::021db3a4`) replaces the incoming amount for
+                    // Fullheal and Omniheal after the normal base/final calculations and draws.
+                    if matches!(action.number, 0x21 | 0x310) {
+                        blow = target.max_hp;
+                    }
+                    // `ov_000::0215a16c` applies the amount under the target's maximum HP.
+                    hp.max((hp + blow).min(target.max_hp))
+                }
+                // Weird Dance (`func_ov024_021e0bf4`): the amount is taken from MP, held under
+                // what the target has.
+                57 => {
+                    let taken = blow.max(0).min(mp.max(0));
+                    mp -= taken;
+                    mp_damage += taken;
+                    hp
+                }
+                // Kinds 0, 3, 4, 5, 12, 15 and 19 change no HP or MP here (kind 15's rise is
+                // above).
+                _ => hp,
+            };
+            amount += blow;
+            flags = (landed, dodged, blocked, critical);
+        }
         outcomes.push(TargetOutcome {
-            landed,
-            dodged,
-            blocked,
-            critical,
+            landed: flags.0,
+            dodged: flags.1,
+            blocked: flags.2,
+            critical: flags.3,
             amount,
             mp_damage,
-            fled: fell,
+            fled,
             hp_before: target.hp,
-            hp_after: if fell { 0 } else { hp_after },
+            hp_after: if fled { 0 } else { hp },
         });
+        tension_rises.push((action.kind == 15 && rose).then_some(level));
     }
     Ok(ActionOutcome {
         targets: outcomes,

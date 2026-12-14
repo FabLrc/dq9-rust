@@ -1343,6 +1343,117 @@ fn the_metal_body_rules_read_the_rom_records() {
     assert!(!missed.targets[0].landed);
 }
 
+/// Propeller Blade `0x61` on the EU record. `func_ov024_021e8dc0` (`0x021e8dc0`) repeats the
+/// target list by the action's hit code (`+0x1C` bits 14–18), which is **0** here, so the two
+/// entries the action forces (`0x021eb948`–`0x021eb968`: count 2, slot 1 = slot 0) become
+/// exactly two passes at one target. The same record with its number changed to `0x60` resolves
+/// one pass: the second pass adds its own draws — the die, the critical, evasion, block, the
+/// amount's two and the wake roll, seven — and never an accuracy die (`0x021ec4e0`). A target
+/// the first pass kills costs that pass only its die of 100 (`0x021ebf28` before
+/// `0x021ebfec`).
+#[test]
+fn propeller_blade_carries_the_second_blow_and_resolves_two_passes() {
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let data = Data::load(&rom);
+    let tables = data.tables();
+    let skill = tables.actions.skill(0x61).unwrap();
+    assert_eq!(
+        (skill.number, skill.kind, skill.hit_code, skill.reach),
+        (0x61, 1, 0, 2),
+        "hit code 0 makes the duplicated list two entries, and the reach selects one target"
+    );
+    let action = skill.action.unwrap();
+    assert!(
+        action.dodgeable
+            && action.blockable
+            && action.wakes_target
+            && action.works_on_metal
+            && action.chains_combo,
+        "the flags the rule and the draws read"
+    );
+    assert_eq!((action.max_damage, action.critical_percent), (1999, 50));
+    let hero = hero();
+    assert!(validate(&hero.fighter, &action, &[Fighter::new(Side::Monster)]).is_ok());
+
+    let mut target = BattleSetup::set_battle(&tables, &[(1, 1)])
+        .unwrap()
+        .monsters[0]
+        .fighter
+        .clone();
+    target.hp = 5000;
+    target.max_hp = 5000;
+    let mut one = action.clone();
+    one.number = 0x60; // no second blow: the number is the only trigger
+    for seed in 0..40u64 {
+        let single = resolve_action(
+            &mut Random::new(seed),
+            &hero.fighter,
+            &one,
+            std::slice::from_ref(&target),
+            0,
+        )
+        .unwrap();
+        let double = resolve_action(
+            &mut Random::new(seed),
+            &hero.fighter,
+            &action,
+            std::slice::from_ref(&target),
+            0,
+        )
+        .unwrap();
+        let (a, b) = (&single.targets[0], &double.targets[0]);
+        assert!(a.amount >= 1, "seed {seed}: the one-pass blow");
+        assert!(
+            b.amount > a.amount,
+            "seed {seed}: the second pass adds its blow"
+        );
+        assert!(
+            b.landed && !b.critical && !b.dodged && !b.blocked,
+            "seed {seed}: the forced pass's staging bits"
+        );
+        assert_eq!(
+            double.draws - single.draws,
+            7,
+            "seed {seed}: die, critical, evasion, block, two amount draws, wake"
+        );
+        assert_eq!(b.hp_before - b.hp_after, b.amount, "seed {seed}");
+    }
+
+    let mut frail = target.clone();
+    frail.hp = 1;
+    frail.max_hp = 1;
+    for seed in 0..40u64 {
+        let single = resolve_action(
+            &mut Random::new(seed),
+            &hero.fighter,
+            &one,
+            std::slice::from_ref(&frail),
+            0,
+        )
+        .unwrap();
+        let double = resolve_action(
+            &mut Random::new(seed),
+            &hero.fighter,
+            &action,
+            std::slice::from_ref(&frail),
+            0,
+        )
+        .unwrap();
+        assert!(single.targets[0].amount >= 1, "seed {seed}");
+        assert_eq!(
+            double.targets[0].amount, single.targets[0].amount,
+            "seed {seed}: the second pass is skipped after the kill"
+        );
+        assert_eq!(double.targets[0].hp_after, 0, "seed {seed}");
+        assert_eq!(
+            double.draws - single.draws,
+            1,
+            "seed {seed}: the skipped pass costs its die of 100 alone"
+        );
+    }
+}
+
 /// The weapon behind the two metal flags. `func_02085128` (the "+1 against metal") tests bit 4 of
 /// the `itembtlprm` `+0x00` word `func_ov017_021b3780` copies to the character's `+0x2F4`, and
 /// `func_020851d8` (the poison needle) bit 10; the copy puts the weapon first (live slot 8, the
