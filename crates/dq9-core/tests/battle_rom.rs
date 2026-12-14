@@ -2588,3 +2588,184 @@ fn the_five_statuses_apply_and_clear_on_the_chapter_two_rom() {
     );
     assert!(battle.status(Who::Monster(0)).lost_turn.is_none());
 }
+
+/// The tension-100 immunity on the real chapter-2 records: monster 23 casts the four status
+/// actions on the hero, who raises its own tension with 337 (to 3) or 338 (to 4) first; below
+/// the maximum the status lands, at it the status is refused. The two lost-turn exceptions
+/// (`func_02088418` / `func_02088474`) are the EU actions 508 Roaring Tirade (`0x1FC`) and 527
+/// Disco Tech (`0x20F`), while 92 Trip of a Deathtime is not.
+#[test]
+fn the_tension_maximum_resists_the_five_statuses_on_the_chapter_two_rom() {
+    let Some(bytes) = testrom::load() else { return };
+    let rom = Rom::parse(bytes).unwrap();
+    let data = Data::load(&rom);
+    let tables = data.tables();
+    let names = dq9_formats::battle::action::ActionNames::parse(
+        rom.file_by_path("data/prm/actname.nat").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(names.name(508), Some(&b"Roaring Tirade"[..]));
+    assert_eq!(names.name(527), Some(&b"Disco Tech"[..]));
+    for (number, source) in [(92u16, 2i16), (508, 5), (527, 4)] {
+        let action = tables.actions.skill(number).unwrap().action.unwrap();
+        assert_eq!(
+            (action.kind, action.rider, action.stat_change_rider),
+            (10, 1, source),
+            "action {number} is the lost-turn record with source {source}"
+        );
+    }
+
+    let active = |b: &Battle, which: u8| -> bool {
+        let s = b.status(Who::Party(0));
+        match which {
+            0 => s.poison == Poison::Envenomated,
+            1 => s.asleep(),
+            2 => s.confused(),
+            _ => s.paralysed(),
+        }
+    };
+    let raise_skill = |tension: u8| -> Skill {
+        let number = if tension == 4 { 338u16 } else { 337u16 };
+        tables.actions.skill(number).unwrap()
+    };
+    // Round 1: the hero raises its tension (agility 999 acts first), then monster 23 casts
+    // `skill` at it (its six ways are that record, AI mode 0).
+    let status_round =
+        |apply_number: u16, skill: &Skill, tension: u8, seed: u64| -> (Battle, RoundReport) {
+            let raise = raise_skill(tension);
+            let raise_number = raise.number;
+            let mut setup = BattleSetup::set_battle(&tables, &[(23, 1)]).unwrap();
+            setup.skills.insert(apply_number, skill.clone());
+            setup.skills.insert(raise_number, raise.clone());
+            setup.monsters[0].ways = [apply_number; 6];
+            setup.monsters[0].ai_mode = 0;
+            let mut hero = enduring_hero();
+            hero.fighter.mp = 99;
+            hero.fighter.agility = 999;
+            let mut battle = Battle::new(setup, vec![hero], Surprise::None, seed).unwrap();
+            let mut world = Random::new(1);
+            let report = battle
+                .round(
+                    &[Command::Act {
+                        skill: raise,
+                        target: Target::Party(0),
+                    }],
+                    &mut world,
+                )
+                .unwrap();
+            let hero_raised = report.events.iter().position(|e| {
+                matches!(
+                    e,
+                    Event::Acted {
+                        who: Who::Party(0),
+                        action,
+                        ..
+                    } if *action == raise_number
+                )
+            });
+            let monster_cast = report.events.iter().position(|e| {
+                matches!(
+                    e,
+                    Event::Acted {
+                        who: Who::Monster(0),
+                        action,
+                        ..
+                    } if *action == apply_number
+                )
+            });
+            assert!(
+                hero_raised.is_some() && monster_cast.is_some() && hero_raised < monster_cast,
+                "the hero raised tension before monster 23 cast {apply_number}"
+            );
+            (battle, report)
+        };
+
+    // Venom Mist (envenomation), Kasnooze (sleep), Fuddle Dance (confusion), Burning Breath
+    // (paralysis): a seed where the action lands below the maximum, and no seed among 128 where
+    // it lands at the maximum (the monster casts every time).
+    for (apply_number, which) in [(271u16, 0u8), (54, 1), (566, 2), (272, 3)] {
+        let skill = tables.actions.skill(apply_number).unwrap();
+        let applied_below = (0..256u64).any(|seed| {
+            let (battle, _) = status_round(apply_number, &skill, 3, seed);
+            active(&battle, which)
+        });
+        assert!(
+            applied_below,
+            "action {apply_number} never landed below tension 100"
+        );
+        for seed in 0..128u64 {
+            let (battle, _) = status_round(apply_number, &skill, 4, seed);
+            assert!(
+                !active(&battle, which),
+                "action {apply_number} landed at tension 100 (seed {seed})"
+            );
+            assert_eq!(
+                battle.status(Who::Party(0)).tension_level,
+                4,
+                "the maximum is left untouched"
+            );
+        }
+    }
+
+    // The lost turn: monster 23 raises its own tension with 338/337 in round 1 (`reach 1`
+    // means the caster), then the hero's action lands on 0x1F7 below the maximum for all three
+    // records; at the maximum only 508 and 527 land, clearing the level, while 92 is refused.
+    let lost_turn_round =
+        |number: u16, skill: &Skill, tension: u8, seed: u64| -> (Battle, RoundReport) {
+            let raise = raise_skill(tension);
+            let raise_number = raise.number;
+            let mut setup = BattleSetup::set_battle(&tables, &[(23, 1)]).unwrap();
+            setup.skills.insert(number, skill.clone());
+            setup.skills.insert(raise_number, raise);
+            setup.monsters[0].ways = [raise_number; 6];
+            setup.monsters[0].ai_mode = 0;
+            let mut hero = enduring_hero();
+            hero.fighter.mp = 99;
+            hero.fighter.agility = 999;
+            let mut battle = Battle::new(setup, vec![hero], Surprise::None, seed).unwrap();
+            let mut world = Random::new(1);
+            battle.round(&[Command::Defend], &mut world).unwrap();
+            assert_eq!(
+                battle.status(Who::Monster(0)).tension_level,
+                tension,
+                "monster 23's own kind-15 record raised it to {tension}"
+            );
+            let report = battle
+                .round(
+                    &[Command::Act {
+                        skill: skill.clone(),
+                        target: Target::Monster(0),
+                    }],
+                    &mut world,
+                )
+                .unwrap();
+            (battle, report)
+        };
+    for (number, allowed) in [(92u16, false), (508, true), (527, true)] {
+        let skill = tables.actions.skill(number).unwrap();
+        for (tension, should_land) in [(3u8, true), (4, allowed)] {
+            let (battle, report) = lost_turn_round(number, &skill, tension, 11);
+            let lost = report.events.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Acted {
+                        who: Who::Monster(0),
+                        action: 0x1F7,
+                        ..
+                    }
+                )
+            });
+            assert_eq!(lost, should_land, "action {number} at tension {tension}");
+            let s = battle.status(Who::Monster(0));
+            if should_land {
+                assert_eq!(
+                    s.tension_level, 0,
+                    "action {number} clears the tension level"
+                );
+            } else {
+                assert_eq!(s.tension_level, 4, "action {number} at the maximum");
+                assert!(s.lost_turn.is_none());
+            }
+        }
+    }
+}

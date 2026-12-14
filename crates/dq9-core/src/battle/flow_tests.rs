@@ -1151,57 +1151,83 @@ fn poison_weak_and_strong_follow_the_gates() {
 
 #[test]
 fn b13_the_five_statuses_respect_the_tension_maximum() {
+    // The weak and strong poisons (`func_020885e0` / `func_02088540`), sleep (`func_0208830c`),
+    // confusion (`func_020883ac`) and paralysis (`func_0208824c`) all refuse a target at the
+    // maximum (`+0x14` bit 24, `tension_level == 4`) and accept one below it.
     let cases = [
-        (status_attack(229, 6, 16, 0), 0u8),
-        (status_attack(270, 6, 16, 1), 0),
-        (status_attack(53, 8, 10, 0), 1),
-        (status_attack(51, 21, 13, 0), 2),
-        (status_attack(272, 24, 17, 0), 3),
+        (status_attack(229, 6, 16, 0), 0u8, Poison::Poison),
+        (status_attack(270, 6, 16, 1), 0, Poison::Envenomated),
+        (status_attack(53, 8, 10, 0), 1, Poison::None),
+        (status_attack(51, 21, 13, 0), 2, Poison::None),
+        (status_attack(272, 24, 17, 0), 3, Poison::None),
     ];
-    for (skill, which) in cases {
-        let mut hero = hero(200, 1);
-        hero.fighter.mp = 99;
-        hero.fighter.agility = 999;
-        let monster = slime(0, 500, 1);
-        let mut battle = status_battle(vec![monster], vec![hero], 5, std::slice::from_ref(&skill));
-        battle.monster_status[0].tension_level = 4;
-        let mut world = Random::new(9);
-        battle
-            .round(&[act(skill, Target::Monster(0))], &mut world)
-            .unwrap();
-        let s = battle.status(Who::Monster(0));
-        match which {
-            0 => assert_eq!(s.poison, Poison::None),
-            1 => assert!(!s.asleep()),
-            2 => assert!(!s.confused()),
-            _ => assert!(!s.paralysed()),
+    for (skill, which, poison) in cases {
+        for (level, lands) in [(4u8, false), (3, true)] {
+            let mut hero = hero(200, 1);
+            hero.fighter.mp = 99;
+            hero.fighter.agility = 999;
+            let monster = slime(0, 500, 1);
+            let mut battle =
+                status_battle(vec![monster], vec![hero], 5, std::slice::from_ref(&skill));
+            battle.monster_status[0].tension_level = level;
+            let mut world = Random::new(9);
+            battle
+                .round(&[act(skill.clone(), Target::Monster(0))], &mut world)
+                .unwrap();
+            let s = battle.status(Who::Monster(0));
+            match which {
+                0 => {
+                    let expected = if lands { poison } else { Poison::None };
+                    assert_eq!(s.poison, expected, "tension {level}");
+                }
+                1 => assert_eq!(s.asleep(), lands, "tension {level}"),
+                2 => assert_eq!(s.confused(), lands, "tension {level}"),
+                _ => assert_eq!(s.paralysed(), lands, "tension {level}"),
+            }
+            if !lands {
+                assert_eq!(s.tension_level, 4, "a refusal leaves the maximum untouched");
+            }
         }
     }
-    // A lost turn refuses the maximum except from 0x1FC and 0x20F; those two clear the tension
-    // maximum and the level (`func_02088418` / `func_02088474`).
+    // A lost turn refuses the maximum except from actions 0x1FC (`0x02088480` = 0x20F, 527) and
+    // 0x20F (`0x02088504` = 0x20F, 527): Roaring Tirade 508 and Disco Tech 527. Those two clear
+    // the tension level (`func_02088474`), as does every landing below the maximum.
     for (number, source, allowed) in [(92u16, 2i16, false), (508, 5, true), (527, 4, true)] {
-        let skill = lost_turn_attack(number, source);
-        let mut hero = hero(200, 1);
-        hero.fighter.agility = 999;
-        let mut battle = status_battle(
-            vec![slime(0, 500, 1)],
-            vec![hero],
-            5,
-            std::slice::from_ref(&skill),
-        );
-        battle.monster_status[0].tension_level = 4;
-        let mut world = Random::new(9);
-        battle
-            .round(&[act(skill, Target::Monster(0))], &mut world)
-            .unwrap();
-        let s = battle.status(Who::Monster(0));
-        if allowed {
-            assert_eq!(s.tension_level, 0, "action {number} clears the maximum");
-            // The monster acts after the hero and spends the lost turn (503) in the same round,
-            // so its tick clears the bit; the tension clear remains the witness.
-        } else {
-            assert_eq!(s.tension_level, 4);
-            assert!(s.lost_turn.is_none());
+        for (level, lands) in [(4u8, allowed), (3, true)] {
+            let skill = lost_turn_attack(number, source);
+            let mut hero = hero(200, 1);
+            hero.fighter.agility = 999;
+            let mut battle = status_battle(
+                vec![slime(0, 500, 1)],
+                vec![hero],
+                5,
+                std::slice::from_ref(&skill),
+            );
+            battle.monster_status[0].tension_level = level;
+            let mut world = Random::new(9);
+            let report = battle
+                .round(&[act(skill, Target::Monster(0))], &mut world)
+                .unwrap();
+            let s = battle.status(Who::Monster(0));
+            // The monster acts after the hero and spends a landed lost turn on 0x1F7 in the
+            // same round, so its event is the witness; its tick then clears the bit.
+            let lost = report.events.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Acted {
+                        who: Who::Monster(0),
+                        action: 0x1F7,
+                        ..
+                    }
+                )
+            });
+            assert_eq!(lost, lands, "action {number} at tension {level}");
+            if lands {
+                assert_eq!(s.tension_level, 0, "action {number} clears the tension");
+            } else {
+                assert_eq!(s.tension_level, 4, "action {number} at the maximum");
+                assert!(s.lost_turn.is_none());
+            }
         }
     }
 }

@@ -420,13 +420,26 @@ setter's gate:
 | paralysis (`+0x14` bit 3) | `func_0208826c` | `func_0208824c` |
 | a lost turn (`+0x14` bit 19, `0x80000`) | `func_02088474` | `func_02088418` |
 
-The lost turn is the one exception pair: `func_02088418` still lets it land from actions
-**`0x1FC`** and **`0x20F`** (`iRam02088480` = 527 = `0x20F`) — the "two abilities" of the
-encyclopedia, the coups of `Ability-Handlers.md` § "The lost turn"; `func_02088474` clears the
-maximum and the level as those two land. **Modelled since the batch `battle-statuses`** (below,
-"The five statuses"): the five statuses exist in `Status`, their gates read the tension level,
-and `Unsupported::Tension` still refuses only a level above 4. Reaching level 4 through the
-kind-15 rise clears both poisons (`func_02088150`: `+0x14` bit 1 and `+0x22` bits 0–1).
+The gates are exact tests of `+0x14`: all five refuse a dead target (bit 0) and the maximum
+(bit 24, `0x1000000`); `func_0208830c` (sleep) also refuses paralysis (bit 3), and
+`func_02088418` (lost turn) also refuses bit 3 and the same source kind (`+0x22` bits 2–5);
+`func_020885e0` further refuses an already envenomated target (`+0x22` bits 0–1 at 2). The lost
+turn is the one exception pair: `func_02088418` tests its `param_3` action number against
+`0x1FC`, otherwise replaces `param_4` with the literal at `0x02088480` (`0x20F`, 527) and tests
+`param_3` against it — actions **508 Roaring Tirade** (`0x1FC`) and **527 Disco Tech** (`0x20F`,
+also the literal at `0x02088504` in `func_02088474`), the "two abilities" of the encyclopedia,
+the coups of `Ability-Handlers.md` § "The lost turn" (names from `actname.nat` and the records'
+kind 10, rider 1). `func_02088474` clears guard, the old lost turn, `+0x14` bit 23 and the level
+for any landing, and the maximum too for those two actions. **Modelled since the batch
+`battle-statuses`** (below, "The five statuses"), pinned by the batch `battle-tension-immunity`:
+`battle/round.rs::apply_kind` gates kinds 6 (both poisons), 8, 21, 24 and 10 on
+`Status::tension_level == 4`, lets only action numbers `0x1FC` and `0x20F` through the lost-turn
+gate, and leaves the other tension effects unchanged; `Unsupported::Tension` still refuses only
+a level above 4. Reaching level 4 through the kind-15 rise clears both poisons (`func_02088150`:
+`+0x14` bit 1 and `+0x22` bits 0–1). Tests: `b13_the_five_statuses_respect_the_tension_maximum`
+(at 4 and 3 for all five statuses and both exceptions) and the real-ROM
+`the_tension_maximum_resists_the_five_statuses_on_the_chapter_two_rom` (actions 271/54/566/272
+and 92/508/527 on monster 23).
 
 **The rise (batch `v4-psyche-up`).** The kind-15 handler is `ov_024::021dc93c`, the fifteenth
 entry of the kind table whose base pointer is the word at `0x021ec3c0` (entry 15 = the handler,

@@ -1607,10 +1607,11 @@ impl Battle {
             10 if standing => {
                 // `ov_024::021dc0b8` dispatches rider 1 on a landed pass; the lost-turn rider
                 // (`ov_024::021e2bd0`) takes no chance on kind 10. `func_02088418` refuses the
-                // maximum of tension except for actions 0x1FC/0x20F, a paralysed target and the
-                // same source kind; `func_02088474` clears the guard, the old lost turn and
-                // the tension (maximum too on those two actions) and sets bit 19 with the
-                // source in `+0x22` bits 2–5.
+                // maximum of tension (`+0x14` bit 24) except for actions 0x1FC Roaring Tirade
+                // and 0x20F Disco Tech (its literals at 0x02088480 and 0x02088504 are 0x20F),
+                // a paralysed target and the same source kind; `func_02088474` clears the
+                // guard, the old lost turn and the tension (maximum too on those two actions)
+                // and sets bit 19 with the source in `+0x22` bits 2–5.
                 if action.rider != 1 {
                     return Ok(());
                 }
