@@ -88,6 +88,7 @@ mod title;
 mod window;
 
 #[cfg(test)]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod test_support;
 pub use self::window::UserEvent;
 
